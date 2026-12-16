@@ -1,0 +1,30 @@
+/* Mariko UI texts. Russian is the only localization, so these are always shown. */
+
+"Choose Video" = "Выбрать видео";
+"Choose Another Video" = "Выбрать другое видео";
+"Recognition" = "Распознавание";
+"Speech Language" = "Язык речи";
+"Recognize Speech" = "Распознать речь";
+"Text" = "Текст";
+"Subtitles (%lld) — edit, or swipe to delete" = "Субтитры (%lld) — можно исправить или удалить свайпом";
+"Burn In and Save to Photos" = "Наложить и сохранить в «Фото»";
+"Result" = "Результат";
+"Share" = "Поделиться";
+"Loading video…" = "Загружаю видео…";
+"Recognizing speech…" = "Распознаю речь…";
+"Burning in subtitles…" = "Накладываю субтитры…";
+"Video saved to Photos" = "Видео сохранено в «Фото»";
+
+"Russian" = "Русский";
+"English" = "Английский";
+"Ukrainian" = "Украинский";
+"German" = "Немецкий";
+
+"Speech recognition access is denied. Allow it in Settings." = "Нет доступа к распознаванию речи. Разрешите его в Настройках.";
+"Speech recognition is not available for this language right now." = "Распознавание для этого языка сейчас недоступно.";
+"The video has no audio track." = "В видео нет звуковой дорожки.";
+"Could not open the video." = "Не удалось открыть видео.";
+"Could not export the audio." = "Не удалось экспортировать аудио.";
+"Could not export the video." = "Не удалось экспортировать видео.";
+"Photos access is denied. Allow it in Settings." = "Нет доступа к «Фото». Разрешите его в Настройках.";
+"No speech was recognized." = "Речь не распознана.";

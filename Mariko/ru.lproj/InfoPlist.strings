@@ -1,0 +1,4 @@
+/* Russian permission prompts. */
+
+"NSSpeechRecognitionUsageDescription" = "Чтобы распознать речь в видео и сделать субтитры";
+"NSPhotoLibraryAddUsageDescription" = "Чтобы сохранить видео с субтитрами";
