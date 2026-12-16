@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -41,7 +44,29 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Mariko.app Payload/
           zip -qry Mariko-unsigned.ipa Payload
 
+      - name: Verify .ipa structure
+        run: |
+          unzip -l Mariko-unsigned.ipa | head -20
+          unzip -o -q Mariko-unsigned.ipa -d verify
+          test -f verify/Payload/Mariko.app/Info.plist
+          test -x verify/Payload/Mariko.app/Mariko
+          plutil -lint verify/Payload/Mariko.app/Info.plist
+          plutil -p verify/Payload/Mariko.app/Info.plist
+          lipo -info verify/Payload/Mariko.app/Mariko
+
       - uses: actions/upload-artifact@v4
         with:
           name: Mariko-unsigned-ipa
           path: Mariko-unsigned.ipa
+
+      - name: Publish .ipa to the "latest" release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest Mariko-unsigned.ipa \
+            --title "Latest build" \
+            --notes "Unsigned build of ${GITHUB_SHA::7}. Install with AltStore or Sideloadly." \
+            --target "$GITHUB_SHA" \
+            --prerelease
