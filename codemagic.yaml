@@ -1,0 +1,54 @@
+workflows:
+  ios-unsigned:
+    name: Mariko iOS (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Check UI translations
+        script: python3 tools/check_strings.py
+      - name: Generate Xcode project
+        script: |
+          brew install xcodegen
+          xcodegen generate
+      # Same version as the GitHub Actions build of this commit: v<MAJOR.MINOR>.<last patch + 1>.
+      # Tags and releases are created by GitHub Actions only.
+      - name: Build, package and verify
+        script: |
+          set -e
+          git fetch --tags --force --quiet || true
+          base=$(tr -d ' \n' < VERSION)
+          last=$(git tag --list "v${base}.*" --no-contains HEAD | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          own=$(git tag --points-at HEAD --list "v${base}.*" | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          if [ -n "$own" ]; then patch=$own; else patch=$(( ${last:--1} + 1 )); fi
+          version="${base}.${patch}"
+          echo "Version ${version} (build ${BUILD_NUMBER})"
+          xcodebuild \
+            -project Mariko.xcodeproj \
+            -scheme Mariko \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            MARKETING_VERSION="${version}" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/Mariko.app dist/Payload/
+          (cd dist && zip -qry "Mariko-${version}.ipa" Payload && rm -rf Payload)
+          unzip -o -q "dist/Mariko-${version}.ipa" -d verify
+          plutil -lint verify/Payload/Mariko.app/Info.plist
+          test -x verify/Payload/Mariko.app/Mariko
+    artifacts:
+      - dist/*.ipa

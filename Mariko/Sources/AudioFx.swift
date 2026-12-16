@@ -1,0 +1,184 @@
+import AVFoundation
+import MediaToolbox
+
+/// Real-time sound processing attached to a composition audio track through an audio tap:
+/// gain above 100%, clean voice, loudness leveling, more bass, brighter.
+/// Runs both in the preview and in the export.
+final class FxProcessor {
+    /// Biquad filter (Robert Bristow-Johnson's formulas).
+    struct Biquad {
+        var b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0
+        var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+
+        mutating func run(_ x: Double) -> Double {
+            let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1; x1 = x; y2 = y1; y1 = y
+            return y
+        }
+
+        static func highpass(_ f: Double, q: Double, sr: Double) -> Biquad {
+            let w = 2 * Double.pi * f / sr, c = cos(w), al = sin(w) / (2 * q), a0 = 1 + al
+            var o = Biquad()
+            o.b0 = (1 + c) / 2 / a0; o.b1 = -(1 + c) / a0; o.b2 = (1 + c) / 2 / a0
+            o.a1 = -2 * c / a0; o.a2 = (1 - al) / a0
+            return o
+        }
+
+        static func shelf(_ f: Double, gainDb: Double, high: Bool, sr: Double) -> Biquad {
+            let A = pow(10, gainDb / 40), w = 2 * Double.pi * f / sr, c = cos(w), s = sin(w)
+            let al = s / 2 * 2.0.squareRoot(), sq = 2 * A.squareRoot() * al
+            var b0, b1, b2, a0, a1, a2: Double
+            if !high {
+                b0 = A * ((A + 1) - (A - 1) * c + sq); b1 = 2 * A * ((A - 1) - (A + 1) * c); b2 = A * ((A + 1) - (A - 1) * c - sq)
+                a0 = (A + 1) + (A - 1) * c + sq; a1 = -2 * ((A - 1) + (A + 1) * c); a2 = (A + 1) + (A - 1) * c - sq
+            } else {
+                b0 = A * ((A + 1) + (A - 1) * c + sq); b1 = -2 * A * ((A - 1) + (A + 1) * c); b2 = A * ((A + 1) + (A - 1) * c - sq)
+                a0 = (A + 1) - (A - 1) * c + sq; a1 = 2 * ((A - 1) - (A + 1) * c); a2 = (A + 1) - (A - 1) * c - sq
+            }
+            var o = Biquad()
+            o.b0 = b0 / a0; o.b1 = b1 / a0; o.b2 = b2 / a0; o.a1 = a1 / a0; o.a2 = a2 / a0
+            return o
+        }
+    }
+
+    let kind: Int
+    let gain: Double
+    private var filters: [[Biquad]] = []
+    private var env = 0.0
+    private var gateGain = 1.0
+    private var attack = 0.0, release = 0.0, gateCoef = 0.0
+    private var scratch = [Double](repeating: 0, count: 8)
+
+    init(kind: Int, gain: Double) {
+        self.kind = kind
+        self.gain = gain
+    }
+
+    func prepare(sampleRate: Double, channels: Int) {
+        let sr = max(8000, sampleRate)
+        let chain: [Biquad]
+        switch kind {
+        case 1: chain = [.highpass(90, q: 0.707, sr: sr), .shelf(3000, gainDb: 2, high: true, sr: sr)]
+        case 3: chain = [.shelf(120, gainDb: 6, high: false, sr: sr)]
+        case 4: chain = [.shelf(3500, gainDb: 5, high: true, sr: sr)]
+        default: chain = []
+        }
+        filters = Array(repeating: chain, count: max(1, channels))
+        attack = exp(-1 / (0.005 * sr))
+        release = exp(-1 / (0.25 * sr))
+        gateCoef = exp(-1 / (0.03 * sr))
+        env = 0
+        gateGain = 1
+    }
+
+    /// Gain for the current envelope level (linear amplitude).
+    private func dynamicsGain(_ level: Double) -> Double {
+        let db = 20 * log10(max(level, 1e-6))
+        switch kind {
+        case 1:
+            // Gentle compression of loud parts plus makeup gain.
+            let thr = -22.0, ratio = 3.0, makeup = 5.0
+            let over = max(0, db - thr)
+            return pow(10, (makeup - over * (1 - 1 / ratio)) / 20)
+        case 2:
+            let thr = -26.0, ratio = 4.0, makeup = 9.0
+            let over = max(0, db - thr)
+            return pow(10, (makeup - over * (1 - 1 / ratio)) / 20)
+        default:
+            return 1
+        }
+    }
+
+    /// Processes `frames` frames of Float32 audio in place.
+    func process(_ abl: UnsafeMutableAudioBufferListPointer, frames: Int, interleaved: Bool, channels: Int) {
+        if kind == 0 && abs(gain - 1) < 0.001 { return }
+        let nch = max(1, channels)
+        if filters.count < nch { filters += Array(repeating: filters.first ?? [], count: nch - filters.count) }
+        if scratch.count < nch { scratch = [Double](repeating: 0, count: nch) }
+
+        func sample(_ ch: Int, _ i: Int) -> UnsafeMutablePointer<Float>? {
+            if interleaved {
+                guard let p = abl[0].mData?.assumingMemoryBound(to: Float.self) else { return nil }
+                return p + i * nch + ch
+            }
+            guard ch < abl.count, let p = abl[ch].mData?.assumingMemoryBound(to: Float.self) else { return nil }
+            return p + i
+        }
+
+        for i in 0..<frames {
+            // Filters per channel, then a linked envelope over all channels.
+            var peak = 0.0
+            for ch in 0..<nch {
+                guard let p = sample(ch, i) else { continue }
+                var v = Double(p.pointee)
+                for k in filters[ch].indices { v = filters[ch][k].run(v) }
+                scratch[ch] = v
+                peak = max(peak, abs(v))
+            }
+            let coef = peak > env ? attack : release
+            env = coef * env + (1 - coef) * peak
+            var g = dynamicsGain(env)
+            if kind == 1 {
+                // Noise gate: quiet pauses between words go down by up to 18 dB.
+                let target = env < 0.004 ? 0.125 : 1.0
+                gateGain = gateCoef * gateGain + (1 - gateCoef) * target
+                g *= gateGain
+            }
+            g *= gain
+            for ch in 0..<nch {
+                guard let p = sample(ch, i) else { continue }
+                var y = scratch[ch] * g
+                // Soft limiter keeps peaks below full scale.
+                if abs(y) > 0.9 { y = (y > 0 ? 1 : -1) * (0.9 + 0.1 * tanh((abs(y) - 0.9) / 0.1)) }
+                p.pointee = Float(y)
+            }
+        }
+    }
+}
+
+private final class TapContext {
+    let fx: FxProcessor
+    var interleaved = false
+    var channels = 2
+
+    init(fx: FxProcessor) { self.fx = fx }
+}
+
+enum AudioTap {
+    /// A tap that applies `kind` processing and `gain` (linear) to the track, or nil when nothing is needed.
+    static func make(kind: Int, gain: Double) -> MTAudioProcessingTap? {
+        if kind == 0 && abs(gain - 1) < 0.001 { return nil }
+        let ctx = TapContext(fx: FxProcessor(kind: kind, gain: gain))
+        var callbacks = MTAudioProcessingTapCallbacks(
+            version: kMTAudioProcessingTapCallbacksVersion_0,
+            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(ctx).toOpaque()),
+            init: { _, clientInfo, storageOut in
+                storageOut.pointee = clientInfo
+            },
+            finalize: { tap in
+                Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+            },
+            prepare: { tap, _, format in
+                let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+                let f = format.pointee
+                ctx.channels = Int(f.mChannelsPerFrame)
+                ctx.interleaved = (f.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
+                ctx.fx.prepare(sampleRate: f.mSampleRate, channels: ctx.channels)
+            },
+            unprepare: nil,
+            process: { tap, numberFrames, _, bufferList, numberFramesOut, flagsOut in
+                let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferList, flagsOut, nil, numberFramesOut)
+                guard status == noErr else { return }
+                let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+                ctx.fx.process(UnsafeMutableAudioBufferListPointer(bufferList), frames: Int(numberFramesOut.pointee),
+                               interleaved: ctx.interleaved, channels: ctx.channels)
+            })
+        var tap: MTAudioProcessingTap?
+        let err = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
+        if err != noErr {
+            Unmanaged<TapContext>.fromOpaque(callbacks.clientInfo!).release()
+            return nil
+        }
+        return tap
+    }
+}

@@ -32,8 +32,9 @@ jobs:
         run: |
           base=$(tr -d ' \n' < VERSION)
           git fetch --tags --force --quiet
-          last=$(git tag --list "v${base}.*" | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
-          patch=$(( ${last:--1} + 1 ))
+          last=$(git tag --list "v${base}.*" --no-contains HEAD | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          own=$(git tag --points-at HEAD --list "v${base}.*" | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          if [ -n "$own" ]; then patch=$own; else patch=$(( ${last:--1} + 1 )); fi
           version="${base}.${patch}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
@@ -94,6 +95,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          if gh release view "v${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+            gh release upload "v${{ steps.version.outputs.version }}" "${{ steps.version.outputs.ipa }}" --clobber
+            exit 0
+          fi
           gh release create "v${{ steps.version.outputs.version }}" "${{ steps.version.outputs.ipa }}" \
             --title "Mariko ${{ steps.version.outputs.version }}" \
             --notes "Unsigned build ${{ steps.version.outputs.build }} of ${GITHUB_SHA::7}. Install with AltStore or Sideloadly." \

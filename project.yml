@@ -4,6 +4,9 @@ options:
   developmentLanguage: ru
   deploymentTarget:
     iOS: "18.0"
+packages:
+  SherpaOnnxKit:
+    path: Packages/SherpaOnnxKit
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -15,6 +18,9 @@ targets:
     platform: iOS
     sources:
       - path: Mariko
+    dependencies:
+      - package: SherpaOnnxKit
+        product: SherpaOnnxKit
     settings:
       base:
         PRODUCT_NAME: Mariko
@@ -59,3 +65,4 @@ targets:
           - UIInterfaceOrientationPortrait
         NSSpeechRecognitionUsageDescription: Mariko recognizes speech in your video to create subtitles.
         NSPhotoLibraryAddUsageDescription: Mariko saves the subtitled video to your Photos.
+        NSMicrophoneUsageDescription: Mariko records your voice over the video.

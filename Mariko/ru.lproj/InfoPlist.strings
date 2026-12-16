@@ -2,3 +2,4 @@
 
 "NSSpeechRecognitionUsageDescription" = "Чтобы распознать речь в видео и сделать субтитры";
 "NSPhotoLibraryAddUsageDescription" = "Чтобы сохранить видео с субтитрами";
+"NSMicrophoneUsageDescription" = "Чтобы записать голос поверх видео";

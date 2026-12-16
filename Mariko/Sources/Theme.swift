@@ -317,6 +317,8 @@ struct SliderRow: View {
     var step: Double = 1
     @Binding var value: Double
     var format: (Double) -> String = { "\(Int($0.rounded()))" }
+    /// Called when the finger is lifted.
+    var onEnd: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 2) {
@@ -325,9 +327,11 @@ struct SliderRow: View {
                 Spacer()
                 MText(format(value), size: 13, color: Theme.text, bold: true)
             }
-            Slider(value: $value, in: range, step: step)
-                .tint(Theme.accent)
-                .padding(.horizontal, 4)
+            Slider(value: $value, in: range, step: step) { editing in
+                if !editing { onEnd?() }
+            }
+            .tint(Theme.accent)
+            .padding(.horizontal, 4)
         }
     }
 }

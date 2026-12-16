@@ -111,9 +111,9 @@ struct SubtitleOverlay: View {
     }
 
     private func currentText() -> (text: String, active: Int)? {
-        guard let a = ed.activeCue else { return nil }
-        let off = ed.offset(of: a.clip)
-        let q = ed.project.clips[a.clip].cues[a.cue]
+        guard let r = ed.activeCue else { return nil }
+        let off = ed.ownerOffset(r.owner)
+        let q = ed.cue(r)
         let active = ed.style.hlMode > 0 ? q.activeWord(at: ed.pos - off) : -1
         return (q.text, active)
     }

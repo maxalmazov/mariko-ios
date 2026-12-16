@@ -18,6 +18,8 @@ Every push to `main` builds the app on a macOS runner (`.github/workflows/build.
 
 Every build on `main` gets the next patch version (`v1.0.0`, `v1.0.1`, …): a new tag, a release with that name, and the version in the app and in the .ipa file name. `MAJOR.MINOR` comes from the `VERSION` file; change it there to start a new minor or major line.
 
+The app is also built by [Codemagic](https://codemagic.io) (`codemagic.yaml`, Apple Silicon machines). Its .ipa gets the same version as the GitHub build of that commit and is available in the Codemagic build artifacts; tags and releases are created by GitHub Actions only.
+
 The same file is also attached to every Actions run as an artifact. GitHub wraps artifacts in a .zip, so unzip it first: AltStore cannot open the .zip itself.
 
 With a free Apple ID, the installed app works for 7 days and then has to be re-installed.
@@ -31,11 +33,16 @@ open Mariko.xcodeproj
 Select your team under **Signing & Capabilities**, connect your iPhone and press Run. On first launch, trust the developer in Settings → General → VPN & Device Management (and enable Developer Mode if asked).
 
 ## How it works
-- `VideoTranscriber.swift` splits the audio into 50-second chunks and recognizes them with Apple's Speech framework (on-device when available), getting a timestamp for every word. `SubtitleBuilder` groups the words into lines: up to 7 words or 3.5 seconds, breaking on pauses and sentence ends.
-- `SubtitleBurner.swift` draws the subtitle boxes with AVFoundation and Core Animation, respecting the video orientation, and exports an MP4.
-- `ContentView.swift` contains the UI and the view model.
-- `ru.lproj/` holds the Russian UI texts and permission prompts.
+Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same design, fonts and behavior.
+
+- `Recognizer.swift`: speech recognition. The default engine is GigaAM v3 (Russian, with punctuation) through sherpa-onnx, the same as on Android: the model (about 225 MB) is downloaded once inside the app, then recognition works offline. Silero VAD finds speech, long pieces are cut at their quietest point, and subword tokens are joined into timed words. Apple's built-in recognizer is the fallback and is used for other languages.
+- `Packages/SherpaOnnxKit`: a local Swift package with the prebuilt sherpa-onnx and onnxruntime iOS xcframeworks and the sherpa-onnx Swift API (Apache-2.0).
+- `Composition.swift`: the timeline as an AVFoundation composition with a custom compositor that fits clips into the output frame and draws subtitles with word highlight; audio tracks, volume and ducking through an audio mix.
+- `AudioFx.swift`: real-time sound processing (gain, clean voice, loudness leveling, bass, brightness) through audio taps, heard in the preview and in the export.
+- `SubtitleRenderer.swift`: draws subtitles exactly the same way for the preview and the export.
+- `Editor.swift`, `EditorView.swift`, `TimelineView.swift`, `Panels.swift`, `SoundPanel.swift`, `Screens.swift`: state and UI.
+- `ru.lproj/`: the Russian UI texts and permission prompts. `tools/check_strings.py` fails the build if a UI key has no translation.
 
 ## Limitations
-- Subtitles are burned into the picture and cannot be turned off.
-- A word that falls on the boundary between two 50-second chunks may be lost or split.
+- Subtitles are burned into the picture.
+- Not ported yet: overlays, stickers, filters, frame crop, transitions, smart cuts, themes.

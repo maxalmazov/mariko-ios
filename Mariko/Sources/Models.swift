@@ -167,6 +167,60 @@ struct Clip: Codable, Identifiable, Equatable {
     }
 }
 
+/// Sound processing applied to a track: 0 none, 1 clean voice, 2 level loudness, 3 more bass, 4 brighter.
+enum AudioFxKind {
+    static let names = ["No processing", "Clean voice", "Level loudness", "More bass", "Brighter"]
+    static let descriptions = ["As is", "Removes hum and noise between words", "Even loudness without dips",
+                               "Denser low frequencies", "Cleaner high frequencies"]
+}
+
+/// An audio track on top of the video: music or a recorded voice.
+struct AudioTrack: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var file: String
+    var name: String
+    /// Recorded with the microphone.
+    var voice = false
+    /// Where it starts on the timeline.
+    var start: Double = 0
+    /// File length.
+    var duration: Double
+    /// 0...200
+    var volPct: Double = 100
+    /// Mute the video sound while this track plays.
+    var muteVideo = false
+    /// Start again after the end (until the end of the video).
+    var loop = false
+    /// Show this track's subtitles instead of the video's where it plays.
+    var subs = false
+    /// Track subtitles, time from the track start.
+    var cues: [Cue] = []
+    var fx = 0
+
+    var url: URL { MediaStore.url(for: file) }
+
+    /// Where the track ends on the timeline.
+    func end(total: Double) -> Double { loop ? max(start + duration, total) : start + duration }
+}
+
+/// Owner of a subtitle line: a video clip or an audio track.
+enum CueOwner: Equatable, Hashable {
+    case clip(Int)
+    case audio(Int)
+}
+
+struct CueRef: Equatable {
+    let owner: CueOwner
+    let index: Int
+}
+
+enum SpeechEngine: String, Codable {
+    /// GigaAM v3 through sherpa-onnx: accurate Russian with punctuation, offline after a one-time download.
+    case giga
+    /// Apple's built-in recognizer.
+    case apple
+}
+
 /// Subtitle look. Colors are ARGB.
 struct StyleSettings: Codable, Equatable {
     /// "sans-serif", "serif", ... or "asset:<PostScript name>" for a bundled font.
@@ -368,6 +422,24 @@ struct AppPrefs: Codable, Equatable {
     var fps = 30
     var aspectIdx = 0
     var speechLocale = "ru-RU"
+    var engine: SpeechEngine = .giga
+    /// Do not offer the GigaAM download again.
+    var skipModelOffer = false
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppPrefs()
+        autoRecognize = try c.decodeIfPresent(Bool.self, forKey: .autoRecognize) ?? d.autoRecognize
+        maxChars = try c.decodeIfPresent(Int.self, forKey: .maxChars) ?? d.maxChars
+        quality = try c.decodeIfPresent(Int.self, forKey: .quality) ?? d.quality
+        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? d.fps
+        aspectIdx = try c.decodeIfPresent(Int.self, forKey: .aspectIdx) ?? d.aspectIdx
+        speechLocale = try c.decodeIfPresent(String.self, forKey: .speechLocale) ?? d.speechLocale
+        engine = try c.decodeIfPresent(SpeechEngine.self, forKey: .engine) ?? d.engine
+        skipModelOffer = try c.decodeIfPresent(Bool.self, forKey: .skipModelOffer) ?? d.skipModelOffer
+    }
 
     private static let key = "app.prefs"
 
@@ -394,8 +466,63 @@ struct Project: Codable, Identifiable {
     var fps = 30
     var position: Double = 0
     var savedAt = Date()
+    var audios: [AudioTrack] = []
+    /// Volume of the video's own sound, 0...200.
+    var origVolPct: Double = 100
+    /// Processing of the video's own sound.
+    var videoFx = 0
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
+
+    init(name: String, aspectIdx: Int = 0, quality: Int = 1080, fps: Int = 30) {
+        self.name = name
+        self.aspectIdx = aspectIdx
+        self.quality = quality
+        self.fps = fps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        clips = try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []
+        burn = try c.decodeIfPresent(Bool.self, forKey: .burn) ?? true
+        aspectIdx = try c.decodeIfPresent(Int.self, forKey: .aspectIdx) ?? 0
+        quality = try c.decodeIfPresent(Int.self, forKey: .quality) ?? 1080
+        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 30
+        position = try c.decodeIfPresent(Double.self, forKey: .position) ?? 0
+        savedAt = try c.decodeIfPresent(Date.self, forKey: .savedAt) ?? Date()
+        audios = try c.decodeIfPresent([AudioTrack].self, forKey: .audios) ?? []
+        origVolPct = try c.decodeIfPresent(Double.self, forKey: .origVolPct) ?? 100
+        videoFx = try c.decodeIfPresent(Int.self, forKey: .videoFx) ?? 0
+    }
+
+    /// The audio track whose subtitles replace the video's at global time t.
+    func subtitleOverride(at t: Double) -> Int? {
+        audios.indices.last { i in
+            let a = audios[i]
+            return a.subs && !a.cues.isEmpty && t >= a.start && t < a.end(total: total)
+        }
+    }
+
+    /// Every visible subtitle line in global time: video lines (unless a track overrides them) plus track lines.
+    func globalCues() -> [Cue] {
+        var out: [Cue] = []
+        var off = 0.0
+        for c in clips {
+            for q in c.cues where q.end > q.start {
+                if subtitleOverride(at: off + (q.start + q.end) / 2) != nil { continue }
+                var g = q.shifted(off)
+                g.end = min(g.end, off + c.duration)
+                out.append(g)
+            }
+            off += c.duration
+        }
+        for a in audios where a.subs {
+            for q in a.cues where q.end > q.start { out.append(q.shifted(a.start)) }
+        }
+        return out.sorted { $0.start < $1.start }
+    }
 }
 
 /// Builds subtitle lines from timed words.

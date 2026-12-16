@@ -191,6 +191,39 @@ struct ExportSheet: View {
 struct SettingsView: View {
     @ObservedObject var ed: Editor
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+
+    private var modelCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                MIcon(name: "ic_download", size: 24, tint: ed.modelInstalled ? Theme.accent : Theme.text2)
+                VStack(alignment: .leading, spacing: 2) {
+                    MText(L("GigaAM model"), size: 15, bold: true)
+                    MText(ed.modelInstalled
+                          ? L("Downloaded · %d MB", Int(ModelStore.installedBytes / 1_000_000))
+                          : L("Not downloaded · about 225 MB, once"), size: 12, color: Theme.text2)
+                }
+                Spacer(minLength: 0)
+            }
+            if ed.modelInstalled {
+                ActionChip(icon: "ic_delete", label: L("Delete the model"), danger: true) { confirmDelete = true }
+                    .fixedSize()
+            } else {
+                PrimaryButton(label: L("Download the model"), height: 46) {
+                    dismiss()
+                    ed.downloadModel()
+                }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+        .alert(L("Delete the GigaAM model?"), isPresented: $confirmDelete) {
+            Button(L("Delete"), role: .destructive) { ed.deleteModel() }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(verbatim: L("It can be downloaded again at any time."))
+        }
+    }
 
     private let locales = [("ru-RU", "Russian"), ("uk-UA", "Ukrainian"), ("en-US", "English"), ("de-DE", "German")]
 
@@ -206,6 +239,16 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionLabel(text: L("Speech recognition"))
+                    MText(L("Recognition engine"), size: 13, color: Theme.text2)
+                    FlowLayout(spacing: 8) {
+                        Chip(label: L("GigaAM (accurate)"), selected: ed.prefs.engine == .giga) { ed.prefs.engine = .giga }
+                        Chip(label: L("Apple (built-in)"), selected: ed.prefs.engine == .apple) { ed.prefs.engine = .apple }
+                    }
+                    MText(ed.prefs.engine == .giga
+                          ? L("GigaAM v3 recognizes Russian with punctuation, right on the phone, without internet. Other languages use the built-in recognizer.")
+                          : L("The built-in recognizer needs no download but makes more mistakes."),
+                          size: 12, color: Theme.text2)
+                    modelCard
                     SwitchRow(title: L("Recognize right after adding"),
                               subtitle: L("Subtitles are created as soon as you choose a video"),
                               isOn: $ed.prefs.autoRecognize)

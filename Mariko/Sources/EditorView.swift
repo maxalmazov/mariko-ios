@@ -60,6 +60,27 @@ struct EditorView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: ed.toast)
+        .alert(L("The accurate model is not downloaded"), isPresented: Binding(get: { ed.modelOffer != nil }, set: { if !$0 { ed.modelOffer = nil } })) {
+            Button(L("Download")) {
+                let next = ed.modelOffer
+                ed.modelOffer = nil
+                ed.downloadModel(then: next)
+            }
+            Button(L("Use the built-in one for now")) {
+                let next = ed.modelOffer
+                ed.modelOffer = nil
+                next?()
+            }
+            Button(L("Don't ask again")) {
+                let next = ed.modelOffer
+                ed.modelOffer = nil
+                ed.prefs.skipModelOffer = true
+                next?()
+            }
+            Button(L("Cancel"), role: .cancel) { ed.modelOffer = nil }
+        } message: {
+            Text(verbatim: L("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."))
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 ed.pause()
@@ -139,6 +160,7 @@ struct EditorView: View {
                     ToolItem(icon: "ic_video", label: L("Video")) { ed.panel = .video }
                     ToolItem(icon: "ic_text", label: L("Subtitles")) { ed.panel = .captions }
                     ToolItem(icon: "ic_style", label: L("Style")) { ed.panel = .style }
+                    ToolItem(icon: "ic_music", label: L("Sound")) { ed.panel = .sound }
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 4)

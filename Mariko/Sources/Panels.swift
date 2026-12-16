@@ -11,7 +11,7 @@ struct PanelHost: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                MText(panel == .video ? L("Video") : L("Subtitles"), size: 15, bold: true)
+                MText(panel == .video ? L("Video") : panel == .sound ? L("Sound") : L("Subtitles"), size: 15, bold: true)
                 Spacer()
                 IconButton(icon: "ic_check", tint: Theme.accent) { close() }
             }
@@ -22,6 +22,7 @@ struct PanelHost: View {
                     case .video: VideoPanel(ed: ed, onPickVideo: onPickVideo)
                     case .captions: SubTabs(ed: ed, tab: 0) { CaptionsPanel(ed: ed) }
                     case .style: SubTabs(ed: ed, tab: 1) { StylePanel(ed: ed) }
+                    case .sound: SoundPanel(ed: ed)
                     }
                 }
                 .padding(.bottom, 12)
@@ -128,8 +129,8 @@ struct CaptionsPanel: View {
     @State private var srtFile: SrtDocument?
 
     private var activeID: UUID? {
-        guard let a = ed.activeCue else { return nil }
-        return ed.project.clips[a.clip].cues[a.cue].id
+        guard let r = ed.activeCue else { return nil }
+        return ed.cue(r).id
     }
 
     var body: some View {
@@ -148,7 +149,7 @@ struct CaptionsPanel: View {
                 .padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface2))
                 .onChange(of: draft) { _, t in
-                    guard let a = ed.activeCue, ed.project.clips[a.clip].cues[a.cue].text != t else { return }
+                    guard let r = ed.activeCue, ed.cue(r).text != t else { return }
                     ed.updateCueText(t)
                 }
                 .onChange(of: editing) { _, f in if f { ed.pause() } }
@@ -161,8 +162,8 @@ struct CaptionsPanel: View {
                 BigAction(icon: "ic_delete", label: L("Delete"), danger: true) { ed.deleteCue(); syncDraft() }
             }
 
-            if let a = ed.activeCue {
-                let q = ed.project.clips[a.clip].cues[a.cue]
+            if let r = ed.activeCue {
+                let q = ed.cue(r)
                 VStack(alignment: .leading, spacing: 6) {
                     MText(L("Subtitle timing — drag the edges on the track or adjust with the buttons"), size: 11, color: Theme.text2)
                     timingRow(L("Start"), q.start, start: true)
@@ -213,11 +214,11 @@ struct CaptionsPanel: View {
     }
 
     private func syncDraft() {
-        guard let a = ed.activeCue else {
+        guard let r = ed.activeCue else {
             draft = ""
             return
         }
-        let t = ed.project.clips[a.clip].cues[a.cue].text
+        let t = ed.cue(r).text
         if draft != t { draft = t }
     }
 
@@ -239,7 +240,7 @@ struct CaptionsPanel: View {
         ed.sheet = ActionSheetContent(title: L("Subtitles"), actions: [
             SheetAction(icon: "ic_list", title: L("List of all subtitles"), subtitle: L("Jump to any place")) { showList = true },
             SheetAction(icon: "ic_text", title: L("Edit all text"), subtitle: L("In one field")) {
-                allText = ed.project.clips.flatMap { $0.cues.map(\.text) }.joined(separator: "\n")
+                allText = ed.allTexts.joined(separator: "\n")
                 editAll = true
             },
             SheetAction(icon: "ic_forward", title: L("Word highlight shift"), subtitle: L("Highlight earlier or later")) { shiftOpen = true },
@@ -302,7 +303,7 @@ struct CueListView: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(CompositionBuilder.globalCues(ed.project.clips).enumerated()), id: \.offset) { _, q in
+                ForEach(Array(ed.project.globalCues().enumerated()), id: \.offset) { _, q in
                     Button {
                         ed.seek(to: q.start + 0.001)
                         dismiss()

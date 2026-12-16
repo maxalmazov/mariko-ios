@@ -124,6 +124,7 @@ enum CompositionBuilder {
     struct Built {
         let asset: AVMutableComposition
         let video: AVMutableVideoComposition
+        let audioMix: AVAudioMix?
     }
 
     private static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {
@@ -136,7 +137,8 @@ enum CompositionBuilder {
         }
     }
 
-    static func build(clips: [Clip], renderSize: CGSize, fps: Int, subtitles: SubtitleTrack?) async throws -> Built {
+    static func build(project: Project, renderSize: CGSize, fps: Int, subtitles: SubtitleTrack?) async throws -> Built {
+        let clips = project.clips
         let comp = AVMutableComposition()
         guard let vTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw EditorError.exportFailed
@@ -175,22 +177,56 @@ enum CompositionBuilder {
         video.renderSize = renderSize
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         video.instructions = instructions
-        return Built(asset: comp, video: video)
-    }
 
-    /// Global subtitle times across all clips.
-    static func globalCues(_ clips: [Clip]) -> [Cue] {
-        var out: [Cue] = []
-        var off = 0.0
-        for c in clips {
-            for q in c.cues where q.end > q.start {
-                var g = q.shifted(off)
-                g.end = min(g.end, off + c.duration)
-                out.append(g)
+        // Sound: the video's own track plus added tracks, never longer than the video.
+        let total = cursor
+        var params: [AVMutableAudioMixInputParameters] = []
+        if let aTrack {
+            let p = AVMutableAudioMixInputParameters(track: aTrack)
+            let vol = project.origVolPct / 100
+            let base = Float(min(1, vol))
+            p.setVolume(base, at: .zero)
+            // Mute the video sound while tracks with "mute video" play.
+            var ranges: [(Double, Double)] = project.audios.filter(\.muteVideo)
+                .map { ($0.start, min($0.end(total: total.seconds), total.seconds)) }
+                .filter { $0.1 > $0.0 }
+                .sorted { $0.0 < $1.0 }
+            var merged: [(Double, Double)] = []
+            for r in ranges {
+                if let l = merged.last, r.0 <= l.1 { merged[merged.count - 1].1 = max(l.1, r.1) } else { merged.append(r) }
             }
-            off += c.duration
+            ranges = merged
+            for r in ranges {
+                p.setVolume(0, at: CMTime(seconds: r.0, preferredTimescale: 600))
+                p.setVolume(base, at: CMTime(seconds: r.1, preferredTimescale: 600))
+            }
+            p.audioTapProcessor = AudioTap.make(kind: project.videoFx, gain: max(1, vol))
+            params.append(p)
         }
-        return out
+        for a in project.audios {
+            let asset = AVURLAsset(url: a.url)
+            guard let src = try await asset.loadTracks(withMediaType: .audio).first,
+                  let t = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            let fileDur = try await asset.load(.duration)
+            let end = min(a.end(total: total.seconds), total.seconds)
+            var at = a.start
+            while at < end - 0.02 {
+                let len = min(fileDur.seconds, end - at)
+                if len <= 0.02 { break }
+                try t.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(seconds: len, preferredTimescale: 60000)),
+                                      of: src, at: CMTime(seconds: at, preferredTimescale: 60000))
+                at += len
+                if !a.loop { break }
+            }
+            let p = AVMutableAudioMixInputParameters(track: t)
+            let vol = a.volPct / 100
+            p.setVolume(Float(min(1, vol)), at: .zero)
+            p.audioTapProcessor = AudioTap.make(kind: a.fx, gain: max(1, vol))
+            params.append(p)
+        }
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = params
+        return Built(asset: comp, video: video, audioMix: params.isEmpty ? nil : mix)
     }
 }
 
@@ -200,12 +236,13 @@ enum Exporter {
                        progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let first = project.clips.first else { throw EditorError.exportFailed }
         let size = OutputSpec.size(dispW: first.dispW, dispH: first.dispH, index: project.aspectIdx, quality: quality)
-        let subs = project.burn ? SubtitleTrack(cues: CompositionBuilder.globalCues(project.clips), style: style) : nil
-        let built = try await CompositionBuilder.build(clips: project.clips, renderSize: size, fps: fps, subtitles: subs)
+        let subs = project.burn ? SubtitleTrack(cues: project.globalCues(), style: style) : nil
+        let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs)
         guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else {
             throw EditorError.exportFailed
         }
         session.videoComposition = built.video
+        session.audioMix = built.audioMix
         session.audioTimePitchAlgorithm = .spectral
         session.shouldOptimizeForNetworkUse = true
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(Int(Date().timeIntervalSince1970)).mp4")

@@ -12,16 +12,26 @@ struct TimelineView: View {
     @State private var scrubStart: Double = 0
     @State private var trimIndex = 0
     @State private var trimOrig: Clip?
-    @State private var cueOrig: (clip: Int, cue: Cue, prevEnd: Double, nextStart: Double)?
+    @State private var cueOrig: (owner: CueOwner, cue: Cue, prevEnd: Double, nextStart: Double)?
+    @State private var trackIndex = 0
+    @State private var trackStart: Double = 0
 
-    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd }
+    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack }
+
+    private static let music = Color(argb: 0xFF1F7A6B)
+    private static let voice = Color(argb: 0xFFE5484D)
 
     private let rulerH: CGFloat = 22
     private var clipY: CGFloat { rulerH + 4 }
     private let clipH: CGFloat = 52
     private var subY: CGFloat { clipY + clipH + 6 }
     private let subH: CGFloat = 28
-    private var height: CGFloat { subY + subH + 10 }
+    private var audioY: CGFloat { subY + subH + 6 }
+    private let laneH: CGFloat = 24
+    private var height: CGFloat {
+        let n = laneCount
+        return audioY + (n == 0 ? 0 : CGFloat(n) * (laneH + 3)) + 6
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -54,6 +64,30 @@ struct TimelineView: View {
         ed.pos + Double(x - w / 2) / pxPerSec
     }
 
+    /// Audio tracks spread over lanes so overlapping ones do not cover each other.
+    private var lanes: [Int] {
+        let total = ed.total
+        var ends: [Double] = []
+        var out = Array(repeating: 0, count: ed.project.audios.count)
+        for i in ed.project.audios.indices.sorted(by: { ed.project.audios[$0].start < ed.project.audios[$1].start }) {
+            let a = ed.project.audios[i]
+            var l = 0
+            while l < ends.count && ends[l] > a.start + 0.001 { l += 1 }
+            if l == ends.count { ends.append(a.end(total: total)) } else { ends[l] = a.end(total: total) }
+            out[i] = min(l, 3)
+        }
+        return out
+    }
+
+    private var laneCount: Int { ed.project.audios.isEmpty ? 0 : (lanes.max() ?? 0) + 1 }
+
+    private func trackRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
+        let a = ed.project.audios[i]
+        let x0 = xOf(a.start, w), x1 = xOf(min(a.end(total: ed.total), ed.total), w)
+        let y = audioY + CGFloat(lanes[i]) * (laneH + 3)
+        return CGRect(x: x0 + 1, y: y, width: max(8, x1 - x0 - 2), height: laneH)
+    }
+
     // MARK: - Drawing
 
     private func draw(_ ctx: inout GraphicsContext, size: CGSize) {
@@ -84,7 +118,6 @@ struct TimelineView: View {
         var lastEnd = xOf(0, w)
         for (n, c) in ed.project.clips.enumerated() {
             let x0 = xOf(off, w), x1 = xOf(off + c.duration, w)
-            let clipOff = off
             off += c.duration
             lastEnd = x1
             if x1 < 0 || x0 > w { continue }
@@ -115,7 +148,6 @@ struct TimelineView: View {
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
                 drawHandle(&ctx, edge: r.maxX, top: r.minY, bottom: r.maxY, left: false)
             }
-            _ = clipOff
         }
         // "+" at the end of the track.
         if !ed.project.clips.isEmpty {
@@ -126,28 +158,32 @@ struct TimelineView: View {
             ctx.fill(Path(CGRect(x: cx - 1.5, y: cy - 9, width: 3, height: 18)), with: .color(Theme.text))
         }
 
-        // Subtitle track.
+        // Subtitle track: video lines, and track lines in the voice color on the same lane.
         let active = ed.activeCue
         off = 0
         for (ci, c) in ed.project.clips.enumerated() {
             for (qi, q) in c.cues.enumerated() {
                 let x0 = xOf(off + q.start, w), x1 = xOf(off + min(q.end, c.duration), w)
                 if x1 < 0 || x0 > w { continue }
-                let r = CGRect(x: x0 + 1, y: subY, width: max(3, x1 - x0 - 2), height: subH)
-                let isActive = active?.clip == ci && active?.cue == qi
-                ctx.fill(Path(roundedRect: r, cornerRadius: 5), with: .color(isActive ? Theme.accent : Theme.cue))
-                ctx.drawLayer { layer in
-                    layer.clip(to: Path(r))
-                    layer.draw(Text(verbatim: q.text.replacingOccurrences(of: "\n", with: " "))
-                                .font(AppFont.regular(11)).foregroundColor(.white),
-                               at: CGPoint(x: r.minX + 5, y: r.midY), anchor: .leading)
-                }
+                let covered = ed.project.subtitleOverride(at: off + (q.start + q.end) / 2) != nil
+                let isActive = active == CueRef(owner: .clip(ci), index: qi)
+                let color: Color = covered ? .white.opacity(0.2) : (isActive ? Theme.accent : Theme.cue)
+                cueBox(&ctx, CGRect(x: x0 + 1, y: subY, width: max(3, x1 - x0 - 2), height: subH), text: q.text, color: color)
             }
             off += c.duration
         }
-        if ed.panel == .captions, let a = active {
-            let o = ed.offset(of: a.clip)
-            let q = ed.project.clips[a.clip].cues[a.cue]
+        for (ai, a) in ed.project.audios.enumerated() where a.subs {
+            for (qi, q) in a.cues.enumerated() {
+                let x0 = xOf(a.start + q.start, w), x1 = xOf(a.start + q.end, w)
+                if x1 < 0 || x0 > w { continue }
+                let isActive = active == CueRef(owner: .audio(ai), index: qi)
+                cueBox(&ctx, CGRect(x: x0 + 1, y: subY, width: max(3, x1 - x0 - 2), height: subH), text: q.text,
+                       color: isActive ? Theme.accent : Self.voice)
+            }
+        }
+        if ed.panel == .captions, let r = active {
+            let o = ed.ownerOffset(r.owner)
+            let q = ed.cue(r)
             let x0 = xOf(o + q.start, w), x1 = xOf(o + q.end, w)
             if x1 > 0 && x0 < w {
                 drawHandle(&ctx, edge: x0 + 1, top: subY, bottom: subY + subH, left: true)
@@ -159,10 +195,49 @@ struct TimelineView: View {
                      at: CGPoint(x: max(xOf(0, w), 0) + 8, y: subY + subH / 2), anchor: .leading)
         }
 
+        // Audio tracks.
+        let ln = lanes
+        for (i, a) in ed.project.audios.enumerated() {
+            let r = trackRect(i, w, lanes: ln)
+            if r.maxX < 0 || r.minX > w { continue }
+            let color = a.voice ? Self.voice : Self.music
+            let shape = Path(roundedRect: r, cornerRadius: 6)
+            ctx.fill(shape, with: .color(color.opacity(0.85)))
+            // Repeats are drawn lighter.
+            if a.loop {
+                let x1 = xOf(a.start + a.duration, w)
+                if x1 < r.maxX {
+                    ctx.drawLayer { l in
+                        l.clip(to: shape)
+                        l.fill(Path(CGRect(x: x1, y: r.minY, width: r.maxX - x1, height: r.height)), with: .color(.black.opacity(0.3)))
+                    }
+                }
+            }
+            ctx.drawLayer { l in
+                l.clip(to: shape)
+                var label = (a.voice ? "🎙 " : "♪ ") + a.name
+                if a.muteVideo { label += "  🔇" }
+                l.draw(Text(verbatim: label).font(AppFont.semibold(11)).foregroundColor(.white),
+                       at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
+            }
+            if ed.panel == .sound && ed.selectedAudio == i {
+                ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
+            }
+        }
+
         // Playhead.
         let cx = w / 2
         ctx.fill(Path(CGRect(x: cx - 1, y: 0, width: 2, height: size.height)), with: .color(.white))
         ctx.fill(Path(ellipseIn: CGRect(x: cx - 4, y: 0, width: 8, height: 8)), with: .color(.white))
+    }
+
+    private func cueBox(_ ctx: inout GraphicsContext, _ r: CGRect, text: String, color: Color) {
+        ctx.fill(Path(roundedRect: r, cornerRadius: 5), with: .color(color))
+        ctx.drawLayer { layer in
+            layer.clip(to: Path(r))
+            layer.draw(Text(verbatim: text.replacingOccurrences(of: "\n", with: " ")).font(AppFont.regular(11)).foregroundColor(.white),
+                       at: CGPoint(x: r.minX + 5, y: r.midY), anchor: .leading)
+        }
     }
 
     /// Trim handle: an accent bar on the edge with two white strokes.
@@ -202,6 +277,8 @@ struct TimelineView: View {
                     trim(dt)
                 case .cueStart, .cueEnd:
                     moveCueEdge(dt)
+                case .moveTrack:
+                    ed.moveTrack(trackIndex, to: trackStart + dt)
                 case .none:
                     break
                 }
@@ -211,6 +288,7 @@ struct TimelineView: View {
                 case .pending: tap(at: v.location, w: w)
                 case .trimLeft, .trimRight: endTrim()
                 case .cueStart, .cueEnd: ed.scheduleAutosave()
+                case .moveTrack: ed.clipsChanged()
                 default: break
                 }
                 mode = .none
@@ -232,19 +310,28 @@ struct TimelineView: View {
                 return
             }
         }
-        if ed.panel == .captions, let a = ed.activeCue, p.y > subY - 8, p.y < subY + subH + 8 {
-            let o = ed.offset(of: a.clip)
-            let cues = ed.project.clips[a.clip].cues
-            let q = cues[a.cue]
+        if ed.panel == .captions, let r = ed.activeCue, p.y > subY - 8, p.y < subY + subH + 8 {
+            let o = ed.ownerOffset(r.owner)
+            let cues = ed.cues(r.owner)
+            let q = cues[r.index]
             let x0 = xOf(o + q.start, w), x1 = xOf(o + q.end, w)
             if abs(p.x - x0) < 18 || abs(p.x - x1) < 18 {
                 mode = abs(p.x - x0) < abs(p.x - x1) ? .cueStart : .cueEnd
                 ed.pause()
                 ed.pushUndo()
-                let prevEnd = a.cue > 0 ? cues[a.cue - 1].end : 0
-                let nextStart = a.cue + 1 < cues.count ? cues[a.cue + 1].start : ed.project.clips[a.clip].duration
-                cueOrig = (a.clip, q, prevEnd, nextStart)
+                let prevEnd = r.index > 0 ? cues[r.index - 1].end : 0
+                let nextStart = r.index + 1 < cues.count ? cues[r.index + 1].start : ed.ownerLength(r.owner)
+                cueOrig = (r.owner, q, prevEnd, nextStart)
+                return
             }
+        }
+        if ed.panel == .sound, let i = ed.selectedAudio, ed.project.audios.indices.contains(i),
+           trackRect(i, w, lanes: lanes).insetBy(dx: 0, dy: -4).contains(p) {
+            mode = .moveTrack
+            ed.pause()
+            ed.pushUndo()
+            trackIndex = i
+            trackStart = ed.project.audios[i].start
         }
     }
 
@@ -274,10 +361,10 @@ struct TimelineView: View {
         guard let o = cueOrig else { return }
         if mode == .cueStart {
             let ns = max(o.prevEnd, min(o.cue.end - 0.2, o.cue.start + dt))
-            ed.setCueBounds(clip: o.clip, cueID: o.cue.id, start: ns, end: o.cue.end)
+            ed.setCueBounds(owner: o.owner, cueID: o.cue.id, start: ns, end: o.cue.end)
         } else {
             let ne = min(o.nextStart, max(o.cue.start + 0.2, o.cue.end + dt))
-            ed.setCueBounds(clip: o.clip, cueID: o.cue.id, start: o.cue.start, end: ne)
+            ed.setCueBounds(owner: o.owner, cueID: o.cue.id, start: o.cue.start, end: ne)
         }
     }
 
@@ -290,19 +377,27 @@ struct TimelineView: View {
         let t = timeAt(p.x, w)
         guard total > 0 else { return }
         ed.pause()
+        // Audio track: select it and open "Sound".
+        if p.y >= audioY - 2 {
+            let ln = lanes
+            if let i = ed.project.audios.indices.first(where: { trackRect($0, w, lanes: ln).insetBy(dx: 0, dy: -2).contains(p) }) {
+                ed.selectedAudio = i
+                if ed.panel != .sound { ed.panel = .sound }
+                return
+            }
+        }
         if p.y >= subY - 4 && p.y <= subY + subH + 4 {
             if ed.cueCount == 0 {
                 ed.panel = .captions
                 return
             }
-            var off = 0.0
-            for c in ed.project.clips {
-                if let q = c.cues.first(where: { t >= off + $0.start && t < off + $0.end }) {
+            if let o = ed.cueOwner(at: t) {
+                let off = ed.ownerOffset(o)
+                if let q = ed.cues(o).first(where: { t >= off + $0.start && t < off + $0.end }) {
                     ed.seek(to: off + q.start + 0.001)
                     if ed.panel != .captions { ed.panel = .captions }
                     return
                 }
-                off += c.duration
             }
         }
         if t >= 0 && t <= total { ed.seek(to: t) }
