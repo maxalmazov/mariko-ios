@@ -126,8 +126,10 @@ struct SubtitleOverlay: View {
                     dragStart = (ed.style.posXPct, ed.style.posPct)
                 }
                 guard let s = dragStart else { return }
-                ed.style.posXPct = max(0, min(100, s.x + v.translation.width / size.width * 100))
-                ed.style.posPct = max(0, min(100, s.y + v.translation.height / size.height * 100))
+                let dx = Double(v.translation.width / size.width) * 100
+                let dy = Double(v.translation.height / size.height) * 100
+                ed.style.posXPct = max(0, min(100, s.x + dx))
+                ed.style.posPct = max(0, min(100, s.y + dy))
             }
             .onEnded { _ in dragStart = nil }
     }
