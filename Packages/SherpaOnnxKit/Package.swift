@@ -1,7 +1,7 @@
 // swift-tools-version: 5.9
 // Local wrapper around the prebuilt sherpa-onnx and onnxruntime iOS xcframeworks.
 // Only the two binary archives are downloaded, not the whole sherpa-onnx repository.
-// SherpaOnnx.swift is copied from k2-fsa/sherpa-onnx at commit 543a4ad07775f3bfc20ff17610848a23c19eba9f
+// SherpaOnnx.swift is copied from k2-fsa/sherpa-onnx at tag v2.0.4
 // (Apache-2.0, see LICENSE) and matches the v2.0.4 xcframework.
 import PackageDescription
 

@@ -127,31 +127,26 @@ enum GigaEngine {
                                                     windowSize: 512, maxSpeechDuration: 20)
         var config = sherpaOnnxVadModelConfig(sileroVad: silero, sampleRate: Int32(sr), numThreads: 1, provider: "cpu", debug: 0)
         let vad = SherpaOnnxVoiceActivityDetectorWrapper(config: &config, buffer_size_in_seconds: 60)
-        let stream = vad.createStream()
         var segs: [(Int, Int)] = []
         func drain() {
-            while !vad.isEmpty(stream: stream) {
-                let s = vad.front(stream: stream)
-                vad.pop(stream: stream)
+            while !vad.isEmpty() {
+                let s = vad.front()
+                vad.pop()
                 if s.n > 0 { segs.append((s.start, s.start + s.n)) }
             }
         }
-        let step = sr / 5
+        // The detector takes 512-sample windows.
+        let win = 512
         var off = 0
         while off < x.count {
-            let end = min(off + step, x.count)
-            stream.acceptWaveform(samples: Array(x[off..<end]), sampleRate: sr)
-            while vad.isReady(stream: stream) {
-                vad.process(stream: stream)
-                drain()
-            }
+            let end = min(off + win, x.count)
+            var w = Array(x[off..<end])
+            if w.count < win { w += [Float](repeating: 0, count: win - w.count) }
+            vad.acceptWaveform(samples: w)
+            drain()
             off = end
         }
-        vad.flush(stream: stream)
-        while vad.isReady(stream: stream) {
-            vad.process(stream: stream)
-            drain()
-        }
+        vad.flush()
         drain()
         return segs
     }
