@@ -1,30 +1,262 @@
 /* Mariko UI texts. Russian is the only localization, so these are always shown. */
 
-"Choose Video" = "Выбрать видео";
-"Choose Another Video" = "Выбрать другое видео";
-"Recognition" = "Распознавание";
-"Speech Language" = "Язык речи";
-"Recognize Speech" = "Распознать речь";
-"Text" = "Текст";
-"Subtitles (%lld) — edit, or swipe to delete" = "Субтитры (%lld) — можно исправить или удалить свайпом";
-"Burn In and Save to Photos" = "Наложить и сохранить в «Фото»";
-"Result" = "Результат";
-"Share" = "Поделиться";
-"Loading video…" = "Загружаю видео…";
-"Recognizing speech…" = "Распознаю речь…";
-"Burning in subtitles…" = "Накладываю субтитры…";
-"Video saved to Photos" = "Видео сохранено в «Фото»";
+/* Common */
+"Cancel" = "Отмена";
+"Cancelled" = "Отменено";
+"Delete" = "Удалить";
+"Done" = "Готово";
+"Save" = "Сохранить";
+"Name" = "Название";
+"Open" = "Открыт";
+"Settings" = "Настройки";
+"Export" = "Экспорт";
+"Video" = "Видео";
+"Subtitles" = "Субтитры";
+"Style" = "Оформление";
+"Add a video first" = "Сначала добавьте видео";
 
-"Russian" = "Русский";
-"English" = "Английский";
-"Ukrainian" = "Украинский";
-"German" = "Немецкий";
+/* Empty state */
+"Voice subtitles, editing and music.\nSpeech is recognized right on the phone." = "Субтитры по голосу, монтаж и музыка.\nРечь распознаётся прямо на телефоне.";
+"Choose a video from the gallery" = "Выбрать видео из галереи";
 
+/* Errors */
+"Could not open the video." = "Не удалось открыть видео.";
+"Could not create the video." = "Не удалось создать видео.";
 "Speech recognition access is denied. Allow it in Settings." = "Нет доступа к распознаванию речи. Разрешите его в Настройках.";
 "Speech recognition is not available for this language right now." = "Распознавание для этого языка сейчас недоступно.";
-"The video has no audio track." = "В видео нет звуковой дорожки.";
-"Could not open the video." = "Не удалось открыть видео.";
-"Could not export the audio." = "Не удалось экспортировать аудио.";
-"Could not export the video." = "Не удалось экспортировать видео.";
 "Photos access is denied. Allow it in Settings." = "Нет доступа к «Фото». Разрешите его в Настройках.";
-"No speech was recognized." = "Речь не распознана.";
+
+/* Formats */
+"Format: %@" = "Формат: %@";
+"Frame format" = "Формат кадра";
+"Auto" = "Авто";
+"9:16" = "9:16";
+"16:9" = "16:9";
+"1:1" = "1:1";
+"4:5" = "4:5";
+"Auto (like the first video)" = "Авто (как первое видео)";
+"9:16 (Reels, TikTok, Shorts)" = "9:16 (Reels, TikTok, Shorts)";
+"16:9 (YouTube, landscape)" = "16:9 (YouTube, горизонтальное)";
+"1:1 (square)" = "1:1 (квадрат)";
+"4:5 (Instagram post)" = "4:5 (Instagram-пост)";
+
+/* Adding video */
+"Adding video" = "Добавляю видео";
+"Video %d of %d" = "Видео %d из %d";
+"Video %d" = "Видео %d";
+
+/* Video panel */
+"Part %d of %d" = "Часть %d из %d";
+"no sound" = "без звука";
+"Split" = "Разрезать";
+"Delete part" = "Удалить часть";
+"Add video" = "Добавить видео";
+"Speed %@" = "Скорость %@";
+"Speed" = "Скорость";
+"Move left" = "Влево";
+"Move right" = "Вправо";
+"Part moved" = "Часть перемещена";
+"Slow motion" = "Замедление";
+"Fast forward" = "Ускорение";
+"Normal" = "Обычная";
+"Drag the edges of the selected part on the timeline to trim its start and end." = "Края выделенной части на таймлайне можно тянуть пальцем — так обрезаются начало и конец.";
+"No video yet." = "Пока нет видео.";
+"Choose from the gallery" = "Выбрать из галереи";
+"Put the playhead inside the part, away from its edges" = "Поставьте линию внутрь части, подальше от краёв";
+
+/* Subtitles panel */
+"Text and timing" = "Текст и время";
+"No subtitles yet. The app recognizes speech right on the phone." = "Субтитров пока нет. Приложение распознает речь прямо на телефоне.";
+"Create subtitles from speech" = "Создать субтитры по речи";
+"No subtitle here — tap \"Add\"" = "Здесь нет субтитра — нажмите «Добавить»";
+"Add" = "Добавить";
+"Subtitle timing — drag the edges on the track or adjust with the buttons" = "Время субтитра — тяните края на дорожке пальцем или подправьте кнопками";
+"Start" = "Начало";
+"End" = "Конец";
+"−0.1 s" = "−0,1 с";
+"+0.1 s" = "+0,1 с";
+"Show subtitles on the video" = "Показывать субтитры на видео";
+"They will be burned into the final video" = "Будут вшиты в готовое видео";
+"The final video will have no subtitles" = "В готовом видео субтитров не будет";
+"More: list, all text, .srt, word shift…" = "Ещё: список, весь текст, .srt, сдвиг слов…";
+"New subtitle" = "Новый субтитр";
+"Put the playhead inside a subtitle" = "Поставьте линию внутрь субтитра";
+"The playhead must be inside the subtitle, and it needs at least two words" = "Нужна линия внутри субтитра и минимум два слова";
+"No subtitles — open \"Subtitles\"" = "Субтитров нет — откройте «Субтитры»";
+"List of all subtitles" = "Список всех субтитров";
+"Jump to any place" = "Перейти к любому месту";
+"Edit all text" = "Редактировать весь текст";
+"In one field" = "Одним полотном";
+"Word highlight shift" = "Сдвиг подсветки слов";
+"Highlight earlier or later" = "Подсветка раньше или позже";
+"Save .srt" = "Сохранить .srt";
+"Subtitle file" = "Файл субтитров";
+"Load .srt" = "Загрузить .srt";
+"From an .srt file" = "Из файла .srt";
+"Recognize speech again" = "Распознать речь заново";
+"From the voice again" = "Заново по голосу";
+"Clear all subtitles" = "Очистить все субтитры";
+"Delete everything" = "Удалить все";
+"Delete all subtitles?" = "Удалить все субтитры?";
+"Subtitles already exist" = "Субтитры уже есть";
+"Only new parts" = "Только новые";
+"Replace all" = "Заменить все";
+"Current subtitles (and your edits) will be created again. You can undo with the arrow at the top." = "Текущие субтитры (и ваши правки) будут созданы заново. Можно отменить стрелкой вверху.";
+"Earlier by 100 ms" = "Раньше на 100 мс";
+"Later by 100 ms" = "Позже на 100 мс";
+"If the highlighted word runs ahead of the voice, shift it later. If it lags, shift it earlier." = "Если выделенное слово бежит раньше голоса, сдвиньте позже. Если отстаёт — раньше.";
+"Highlight shifted by %d ms" = "Подсветка сдвинута на %d мс";
+"No subtitles" = "Нет субтитров";
+"No subtitles found in the file" = "В файле не нашлось субтитров";
+"Loaded lines: %d" = "Загружено строк: %d";
+"All subtitle text" = "Весь текст субтитров";
+"One line is one subtitle. Lines can be changed, but not added or removed." = "Одна строка — один субтитр. Строки можно менять, но не добавлять и не удалять.";
+"All subtitles" = "Все субтитры";
+
+/* Recognition */
+"Speech recognition" = "Распознавание речи";
+"Part %d/%d: " = "Часть %d/%d: ";
+"listening…" = "слушаю…";
+"No speech found" = "Речь не найдена";
+"Done: %d lines. Check and fix them." = "Готово: строк %d. Проверьте и поправьте.";
+
+/* Style panel */
+"Templates" = "Шаблоны";
+"Highlight" = "Подсветка";
+"Font" = "Шрифт";
+"Color" = "Цвет";
+"Background" = "Фон";
+"Outline" = "Обводка";
+"Position" = "Позиция";
+"No background" = "Без фона";
+"Templates: font, colors and word highlight at once" = "Шаблоны: шрифт, цвета и подсветка слов сразу";
+"My styles" = "Мои стили";
+"Save current" = "Сохранить текущий";
+"Style name" = "Название стиля";
+"My style" = "Мой стиль";
+"Delete this style?" = "Удалить стиль?";
+"Ready-made looks (appearance only)" = "Готовые стили (только вид)";
+"Hello" = "Привет";
+"This word" = "Это слово";
+"The word being spoken is highlighted in the subtitle:" = "Слово, которое сейчас звучит, выделяется в субтитре:";
+"Highlight color" = "Цвет подсветки";
+"Aa" = "Аа";
+"B" = "Ж";
+"I" = "К";
+"Bold" = "Жирный";
+"Italic" = "Курсив";
+"Text size (% of frame height)" = "Размер текста (% высоты кадра)";
+"Text color" = "Цвет текста";
+"Box color under the text (crossed out means no background)" = "Цвет плашки под текстом (перечёркнутый — без фона)";
+"Box opacity (0 means no background)" = "Непрозрачность плашки (0 — без фона)";
+"Outline color (crossed out means no outline)" = "Цвет обводки (перечёркнутый — без обводки)";
+"Drag the subtitle on the video with a finger. With two fingers, change size and rotation, like in stories." = "Тяните субтитр пальцем по видео. Двумя пальцами — размер и поворот, как в сторис.";
+"Top" = "Сверху";
+"Center" = "По центру";
+"Bottom" = "Снизу";
+"Reset" = "Сбросить";
+"Horizontal" = "По горизонтали";
+"Vertical" = "По вертикали";
+"Rotation" = "Поворот";
+"Maximum width" = "Максимальная ширина";
+
+/* Looks */
+"Classic" = "Классика";
+"Cinema" = "Кино";
+"Yellow" = "Жёлтый";
+"Box" = "Плашка";
+"Neon" = "Неон";
+"Comic" = "Комикс";
+"Thin" = "Тонкий";
+"Red" = "Красный";
+"Mariko" = "Mariko";
+"Poster" = "Постер";
+"Handwritten" = "Рукопись";
+"Magazine" = "Журнал";
+
+/* Templates */
+"Blogger" = "Блогер";
+"Hype" = "Хайп";
+"Minimal" = "Минимал";
+"News" = "Новости";
+"Karaoke" = "Караоке";
+"Retro" = "Ретро";
+"Noir" = "Нуар";
+"Confetti" = "Конфетти";
+
+/* Highlight modes */
+"None" = "Нет";
+"Pop" = "Поп";
+"Accumulate" = "Накопление";
+"Focus" = "Фокус";
+"Underline" = "Линия";
+"Word by word" = "По слову";
+
+/* Fonts */
+"Montserrat" = "Montserrat";
+"Inter" = "Inter";
+"Manrope" = "Manrope";
+"Golos" = "Golos";
+"Nunito" = "Nunito";
+"Roboto Cond." = "Roboto Cond.";
+"Exo 2" = "Exo 2";
+"Playfair" = "Playfair";
+"Lobster" = "Lobster";
+"Marck Script" = "Marck Script";
+"Rubik Mono" = "Rubik Mono";
+"Pixels" = "Пиксели";
+"Unbounded" = "Unbounded";
+"Rubik" = "Rubik";
+"Oswald" = "Oswald";
+"Russo One" = "Russo One";
+"Caveat" = "Caveat";
+"Pacifico" = "Pacifico";
+"Onest" = "Onest";
+"Regular" = "Обычный";
+"Medium" = "Средний";
+"Narrow" = "Узкий";
+"Serif" = "С засечками";
+"Mono" = "Моно";
+"Casual" = "Рукописный";
+"Cursive" = "Курсив";
+
+/* Projects */
+"Projects" = "Проекты";
+"New project" = "Новый проект";
+"New project. The previous one is saved in the list" = "Новый проект. Прошлый сохранён в списке";
+"Project %@" = "Проект %@";
+"Project saved" = "Проект сохранён";
+"Nothing to save: the project is empty" = "Нечего сохранять: проект пуст";
+"No saved projects yet. A project saves itself as soon as you add a video." = "Сохранённых проектов пока нет. Проект сохраняется сам, как только вы добавите видео.";
+"Project name" = "Название проекта";
+"Delete this project?" = "Удалить проект?";
+"The video files on the phone are not deleted, only the editing is lost." = "Сами видеофайлы на телефоне не удаляются, пропадёт только монтаж.";
+"1 part" = "1 часть";
+"%d parts" = "частей: %d";
+
+/* Export */
+"Save video" = "Сохранить видео";
+"Quality" = "Качество";
+"Frames per second" = "Кадров в секунду";
+"%d fps" = "%d к/с";
+"Result: %d×%d, %d fps, %@" = "Итог: %d×%d, %d к/с, %@";
+"This is heavy for a phone: slower and a bigger file." = "Это тяжело для телефона: дольше и больше файл.";
+"Creating video" = "Создание видео";
+"Saving to Photos…" = "Сохраняю в «Фото»…";
+"Video saved to Photos" = "Видео сохранено в «Фото»";
+"Check: draft preview" = "Проверка: черновой просмотр";
+"Check (draft quality, as in the final video)" = "Проверка (черновое качество, как в готовом)";
+
+/* Settings */
+"Recognize right after adding" = "Распознавать сразу после добавления";
+"Subtitles are created as soon as you choose a video" = "Субтитры создаются, как только вы выберете видео";
+"Speech language" = "Язык речи";
+"Russian" = "Русский";
+"Ukrainian" = "Украинский";
+"English" = "Английский";
+"German" = "Немецкий";
+"Subtitle line length" = "Длина строки субтитра";
+"%d chars" = "%d символов";
+"New projects" = "Новые проекты";
+"Default quality" = "Качество по умолчанию";
+"Default frame format" = "Формат кадра по умолчанию";

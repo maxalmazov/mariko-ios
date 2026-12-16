@@ -29,7 +29,32 @@ targets:
         CFBundleDisplayName: Mariko
         CFBundleLocalizations:
           - ru
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIRequiresFullScreen: true
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIAppFonts:
+          - Caveat-Bold.ttf
+          - Exo2-ExtraBold.ttf
+          - GolosText-ExtraBold.ttf
+          - Inter-ExtraBold.ttf
+          - Lobster-Regular.ttf
+          - Manrope-ExtraBold.ttf
+          - MarckScript-Regular.ttf
+          - Montserrat-ExtraBold.ttf
+          - Nunito-Black.ttf
+          - Onest-ExtraBold.ttf
+          - Onest-Regular.ttf
+          - Onest-SemiBold.ttf
+          - Oswald-Bold.ttf
+          - Pacifico-Regular.ttf
+          - PlayfairDisplay-ExtraBold.ttf
+          - PressStart2P-Regular.ttf
+          - RobotoCondensed-ExtraBold.ttf
+          - Rubik-ExtraBold.ttf
+          - RubikMonoOne-Regular.ttf
+          - RussoOne-Regular.ttf
+          - Unbounded-Bold.ttf
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSSpeechRecognitionUsageDescription: Mariko recognizes speech in your video to create subtitles.

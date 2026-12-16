@@ -1,0 +1,558 @@
+import SwiftUI
+import UIKit
+
+/// Localized UI string. Keys are English; the Russian texts live in ru.lproj/Localizable.strings.
+func L(_ key: String) -> String {
+    NSLocalizedString(key, comment: "")
+}
+
+/// Localized format string, e.g. L("Part %d of %d", 1, 3).
+func L(_ key: String, _ args: CVarArg...) -> String {
+    String(format: NSLocalizedString(key, comment: ""), locale: Locale(identifier: "ru_RU"), arguments: args)
+}
+
+extension Color {
+    init(argb: UInt32) {
+        self.init(.sRGB,
+                  red: Double((argb >> 16) & 0xFF) / 255,
+                  green: Double((argb >> 8) & 0xFF) / 255,
+                  blue: Double(argb & 0xFF) / 255,
+                  opacity: Double((argb >> 24) & 0xFF) / 255)
+    }
+}
+
+extension UIColor {
+    convenience init(argb: UInt32) {
+        self.init(red: CGFloat((argb >> 16) & 0xFF) / 255,
+                  green: CGFloat((argb >> 8) & 0xFF) / 255,
+                  blue: CGFloat(argb & 0xFF) / 255,
+                  alpha: CGFloat((argb >> 24) & 0xFF) / 255)
+    }
+
+    var argb: UInt32 {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        func c(_ v: CGFloat) -> UInt32 { UInt32(max(0, min(255, (v * 255).rounded()))) }
+        return (c(a) << 24) | (c(r) << 16) | (c(g) << 8) | c(b)
+    }
+}
+
+/// Mariko palette: deep graphite plus the brand gradient purple → pink → coral.
+enum Theme {
+    static let bg = Color(argb: 0xFF0B0C10)
+    static let surface = Color(argb: 0xFF15171E)
+    static let surface2 = Color(argb: 0xFF21242D)
+    static let accent = Color(argb: 0xFFE9449F)
+    static let accent2 = Color(argb: 0xFF6A3DFF)
+    static let coral = Color(argb: 0xFFFF8A4C)
+    static let onAccent = Color.white
+    static let text = Color(argb: 0xFFF4F5F8)
+    static let text2 = Color(argb: 0xFF9AA0AD)
+    static let danger = Color(argb: 0xFFFF6B7A)
+    static let cue = Color(argb: 0xFF3C4A7A)
+
+    static let uiBG = UIColor(argb: 0xFF0B0C10)
+
+    static var brandGradient: LinearGradient {
+        LinearGradient(colors: [accent2, accent, coral], startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// Text color palette used by color swatches.
+    static let palette: [UInt32] = [
+        0xFFFFFFFF, 0xFFFFEB3B, 0xFFFFC107, 0xFFFF9800, 0xFFFF5722, 0xFFF44336, 0xFFE91E63, 0xFFB388FF,
+        0xFF3F51B5, 0xFF2196F3, 0xFF00E5FF, 0xFF35D0BA, 0xFF4CAF50, 0xFFCDDC39,
+        0xFF000000, 0xFF424242, 0xFF9E9E9E, 0xFFD7CCC8,
+    ]
+}
+
+/// Onest for the interface (Cyrillic + Latin), Unbounded for the logo and titles.
+enum AppFont {
+    static func regular(_ size: CGFloat) -> Font { .custom("Onest-Regular", fixedSize: size) }
+    static func semibold(_ size: CGFloat) -> Font { .custom("Onest-SemiBold", fixedSize: size) }
+    static func extraBold(_ size: CGFloat) -> Font { .custom("Onest-ExtraBold", fixedSize: size) }
+    static func brand(_ size: CGFloat) -> Font { .custom("Unbounded-Bold", fixedSize: size) }
+    static func ui(_ size: CGFloat, bold: Bool) -> Font { bold ? semibold(size) : regular(size) }
+}
+
+// MARK: - Basic building blocks
+
+struct MText: View {
+    let text: String
+    var size: CGFloat = 15
+    var color: Color = Theme.text
+    var bold = false
+
+    init(_ text: String, size: CGFloat = 15, color: Color = Theme.text, bold: Bool = false) {
+        self.text = text
+        self.size = size
+        self.color = color
+        self.bold = bold
+    }
+
+    var body: some View {
+        Text(verbatim: text).font(AppFont.ui(size, bold: bold)).foregroundStyle(color)
+    }
+}
+
+struct MIcon: View {
+    let name: String
+    var size: CGFloat = 24
+    var tint: Color = Theme.text
+
+    var body: some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(tint)
+    }
+}
+
+struct IconButton: View {
+    let icon: String
+    var tint: Color = Theme.text
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            MIcon(name: icon, size: 24, tint: tint)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// Slight dimming on press, like Android ripples.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Rounded pill; the selected one is filled with the accent color.
+struct Chip: View {
+    let label: String
+    var selected = false
+    var size: CGFloat = 15
+    var height: CGFloat = 46
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: label)
+                .font(AppFont.ui(size, bold: selected))
+                .foregroundStyle(selected ? Theme.onAccent : Theme.text)
+                .lineLimit(1)
+                .padding(.horizontal, 18)
+                .frame(minHeight: height)
+                .background(Capsule().fill(selected ? Theme.accent : Theme.surface2))
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+struct ActionChip: View {
+    let icon: String
+    let label: String
+    var danger = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                MIcon(name: icon, size: 20, tint: danger ? Theme.danger : Theme.text)
+                Text(verbatim: label)
+                    .font(AppFont.regular(15))
+                    .foregroundStyle(danger ? Theme.danger : Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 18)
+            .frame(minHeight: 46)
+            .background(Capsule().fill(Theme.surface2))
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+struct PrimaryButton: View {
+    let label: String
+    var height: CGFloat = 52
+    var fullWidth = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: label)
+                .font(AppFont.semibold(15))
+                .foregroundStyle(Theme.onAccent)
+                .lineLimit(1)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
+                .background(Capsule().fill(Theme.brandGradient))
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// Bottom toolbar item: icon on top, caption below.
+struct ToolItem: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                MIcon(name: icon, size: 28, tint: Theme.text)
+                MText(label, size: 12, color: Theme.text2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// Large square action: icon and caption on a surface tile.
+struct BigAction: View {
+    let icon: String
+    let label: String
+    var danger = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                MIcon(name: icon, size: 24, tint: danger ? Theme.danger : Theme.text)
+                MText(label, size: 13, color: danger ? Theme.danger : Theme.text)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// Tile: an icon or a large glyph on top, a caption below. The selected one is highlighted.
+struct Tile: View {
+    var icon: String? = nil
+    var glyph: String? = nil
+    var glyphFont: Font? = nil
+    let label: String
+    var selected = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                if let icon {
+                    MIcon(name: icon, size: 22, tint: selected ? Theme.accent : Theme.text)
+                } else if let glyph {
+                    Text(verbatim: glyph)
+                        .font(glyphFont ?? AppFont.regular(22))
+                        .foregroundStyle(selected ? Theme.accent : Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                }
+                MText(label, size: 12, color: selected ? Theme.text : Theme.text2, bold: selected)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(selected ? Theme.accent.opacity(0.2) : Theme.surface2)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(selected ? Theme.accent : .clear, lineWidth: 2)
+            )
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+struct Segmented: View {
+    let names: [String]
+    let selected: Int
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(names.indices, id: \.self) { i in
+                let on = i == selected
+                Button {
+                    onSelect(i)
+                } label: {
+                    Text(verbatim: names[i])
+                        .font(AppFont.ui(14, bold: on))
+                        .foregroundStyle(on ? Theme.onAccent : Theme.text)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(RoundedRectangle(cornerRadius: 13).fill(on ? Theme.accent : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+    }
+}
+
+struct SliderRow: View {
+    let title: String
+    let range: ClosedRange<Double>
+    var step: Double = 1
+    @Binding var value: Double
+    var format: (Double) -> String = { "\(Int($0.rounded()))" }
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack {
+                MText(title, size: 13, color: Theme.text2)
+                Spacer()
+                MText(format(value), size: 13, color: Theme.text, bold: true)
+            }
+            Slider(value: $value, in: range, step: step)
+                .tint(Theme.accent)
+                .padding(.horizontal, 4)
+        }
+    }
+}
+
+struct SwitchRow: View {
+    let title: String
+    var subtitle: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    MText(title, size: 15, bold: true)
+                    if let subtitle { MText(subtitle, size: 12, color: Theme.text2) }
+                }
+                Spacer(minLength: 0)
+                Toggle("", isOn: $isOn).labelsHidden().tint(Theme.accent)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    var body: some View {
+        Text(verbatim: text.uppercased())
+            .font(AppFont.semibold(11))
+            .tracking(0.9)
+            .foregroundStyle(Theme.text2)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+    }
+}
+
+/// A row of color circles. The first (optional) is "none", the last opens a custom color picker.
+struct Swatches: View {
+    let selected: UInt32?
+    var withNone = false
+    var onNone: () -> Void = {}
+    let onPick: (UInt32) -> Void
+    @State private var custom: Color = .white
+
+    var body: some View {
+        FlowLayout(spacing: 8) {
+            if withNone {
+                Button(action: onNone) {
+                    ZStack {
+                        Circle().stroke(selected == nil ? Theme.accent : Color.white.opacity(0.4),
+                                        lineWidth: selected == nil ? 3 : 1)
+                        Path { p in
+                            p.move(to: CGPoint(x: 9, y: 29))
+                            p.addLine(to: CGPoint(x: 29, y: 9))
+                        }
+                        .stroke(Theme.danger, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    }
+                    .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(Theme.palette, id: \.self) { col in
+                let sel = selected.map { ($0 & 0xFFFFFF) == (col & 0xFFFFFF) } ?? false
+                Button {
+                    onPick(col)
+                } label: {
+                    Circle()
+                        .fill(Color(argb: col))
+                        .overlay(Circle().stroke(sel ? Theme.accent : Color.white.opacity(0.4), lineWidth: sel ? 3 : 1))
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+            }
+            ColorPicker("", selection: Binding(
+                get: { custom },
+                set: { c in
+                    custom = c
+                    onPick(UIColor(c).argb | 0xFF000000)
+                }), supportsOpacity: false)
+                .labelsHidden()
+                .frame(width: 38, height: 38)
+        }
+    }
+}
+
+/// Lays children out left to right, wrapping to a new row when needed.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, used: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > maxW {
+                y += rowH + spacing
+                x = 0
+                rowH = 0
+            }
+            x += s.width + spacing
+            used = max(used, x - spacing)
+            rowH = max(rowH, s.height)
+        }
+        return CGSize(width: proposal.width ?? used, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > bounds.width {
+                y += rowH + spacing
+                x = 0
+                rowH = 0
+            }
+            v.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
+    }
+}
+
+/// Equal-width tiles in `columns` columns.
+struct TileGrid<Content: View>: View {
+    let columns: Int
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+            content()
+        }
+    }
+}
+
+// MARK: - Action sheet in the app style
+
+struct SheetAction: Identifiable {
+    let id = UUID()
+    let icon: String
+    let title: String
+    var subtitle: String? = nil
+    var danger = false
+    var selected = false
+    let run: () -> Void
+}
+
+struct ActionSheetContent: Identifiable {
+    let id = UUID()
+    let title: String
+    let actions: [SheetAction]
+}
+
+struct ActionSheetView: View {
+    let content: ActionSheetContent
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MText(content.title, size: 17, bold: true)
+                .padding(.horizontal, 20)
+                .padding(.top, 22)
+                .padding(.bottom, 10)
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(content.actions) { a in
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { a.run() }
+                        } label: {
+                            HStack(spacing: 14) {
+                                MIcon(name: a.icon, size: 22, tint: a.danger ? Theme.danger : (a.selected ? Theme.accent : Theme.text))
+                                    .frame(width: 44, height: 44)
+                                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    MText(a.title, size: 15, color: a.danger ? Theme.danger : Theme.text, bold: true)
+                                    if let s = a.subtitle { MText(s, size: 12, color: Theme.text2) }
+                                }
+                                Spacer(minLength: 0)
+                                if a.selected { MIcon(name: "ic_check", size: 22, tint: Theme.accent) }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 20)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.surface)
+    }
+}
+
+// MARK: - Time formatting
+
+enum TimeFmt {
+    /// 1:05
+    static func clock(_ s: Double) -> String {
+        let t = max(0, Int(s.rounded(.down)))
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    /// 1:05.4
+    static func tenths(_ s: Double) -> String {
+        let v = max(0, s)
+        let t = Int(v)
+        return String(format: "%d:%02d.%d", t / 60, t % 60, Int((v - Double(t)) * 10))
+    }
+
+    /// 1:05,42
+    static func precise(_ s: Double) -> String {
+        let v = max(0, s)
+        let t = Int(v)
+        return String(format: "%d:%02d,%02d", t / 60, t % 60, Int((v - Double(t)) * 100))
+    }
+}
