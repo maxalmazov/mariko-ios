@@ -9,15 +9,36 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check UI translations
         run: python3 tools/check_strings.py
+
+      # Every build on main gets the next patch version: v<MAJOR.MINOR>.<last patch + 1>.
+      # MAJOR.MINOR comes from the VERSION file; the patch number continues from existing tags.
+      - name: Compute version
+        id: version
+        run: |
+          base=$(tr -d ' \n' < VERSION)
+          git fetch --tags --force --quiet
+          last=$(git tag --list "v${base}.*" | sed "s/^v${base}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          patch=$(( ${last:--1} + 1 ))
+          version="${base}.${patch}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "ipa=Mariko-${version}.ipa" >> "$GITHUB_OUTPUT"
+          echo "Version ${version} (build ${GITHUB_RUN_NUMBER})"
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -37,6 +58,8 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            MARKETING_VERSION=${{ steps.version.outputs.version }} \
+            CURRENT_PROJECT_VERSION=${{ steps.version.outputs.build }} \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -46,31 +69,33 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Mariko.app Payload/
-          zip -qry Mariko-unsigned.ipa Payload
+          zip -qry "${{ steps.version.outputs.ipa }}" Payload
 
       - name: Verify .ipa structure
         run: |
-          unzip -l Mariko-unsigned.ipa | head -20
-          unzip -o -q Mariko-unsigned.ipa -d verify
+          ipa="${{ steps.version.outputs.ipa }}"
+          unzip -l "$ipa" | head -20
+          unzip -o -q "$ipa" -d verify
           test -f verify/Payload/Mariko.app/Info.plist
           test -x verify/Payload/Mariko.app/Mariko
           plutil -lint verify/Payload/Mariko.app/Info.plist
           plutil -p verify/Payload/Mariko.app/Info.plist
           lipo -info verify/Payload/Mariko.app/Mariko
+          test "$(plutil -extract CFBundleShortVersionString raw verify/Payload/Mariko.app/Info.plist)" = "${{ steps.version.outputs.version }}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Mariko-unsigned-ipa
-          path: Mariko-unsigned.ipa
+          name: Mariko-${{ steps.version.outputs.version }}-ipa
+          path: ${{ steps.version.outputs.ipa }}
 
-      - name: Publish .ipa to the "latest" release
+      - name: Publish release v${{ steps.version.outputs.version }}
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest Mariko-unsigned.ipa \
-            --title "Latest build" \
-            --notes "Unsigned build of ${GITHUB_SHA::7}. Install with AltStore or Sideloadly." \
+          gh release create "v${{ steps.version.outputs.version }}" "${{ steps.version.outputs.ipa }}" \
+            --title "Mariko ${{ steps.version.outputs.version }}" \
+            --notes "Unsigned build ${{ steps.version.outputs.build }} of ${GITHUB_SHA::7}. Install with AltStore or Sideloadly." \
             --target "$GITHUB_SHA" \
-            --prerelease
+            --latest
