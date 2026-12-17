@@ -157,7 +157,7 @@ struct ExportSheet: View {
             .padding(.top, 6)
             .padding(.bottom, 10)
             if let first = ed.project.clips.first {
-                let s = OutputSpec.size(dispW: first.dispW, dispH: first.dispH, index: a, quality: qualities[q])
+                let s = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: a, quality: qualities[q])
                 MText(L("Result: %d×%d, %d fps, %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total))
                       + (q >= 2 ? "\n" + L("This is heavy for a phone: slower and a bigger file.") : ""),
                       size: 12, color: Theme.text2)
@@ -192,6 +192,7 @@ struct SettingsView: View {
     @ObservedObject var ed: Editor
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    @AppStorage(Theme.themeKey) private var themeIndex = 0
 
     private var modelCard: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -261,6 +262,31 @@ struct SettingsView: View {
                     SliderRow(title: L("Subtitle line length"), range: 16...60,
                               value: Binding(get: { Double(ed.prefs.maxChars) }, set: { ed.prefs.maxChars = Int($0) }),
                               format: { L("%d chars", Int($0)) })
+                    SectionLabel(text: L("Theme"))
+                    ForEach(Theme.themes.indices, id: \.self) { i in
+                        Button {
+                            themeIndex = i
+                        } label: {
+                            HStack(spacing: 12) {
+                                HStack(spacing: 0) {
+                                    Color(argb: Theme.themes[i][0])
+                                    Color(argb: Theme.themes[i][2])
+                                    Color(argb: Theme.themes[i][3])
+                                }
+                                .frame(width: 54, height: 36)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    MText(L(Theme.themeNames[i]), size: 15, bold: true)
+                                    MText(L(Theme.themeDescriptions[i]), size: 12, color: Theme.text2)
+                                }
+                                Spacer(minLength: 0)
+                                if i == themeIndex { MIcon(name: "ic_check", size: 22, tint: Theme.accent) }
+                            }
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
                     SectionLabel(text: L("New projects"))
                     MText(L("Default quality"), size: 13, color: Theme.text2)
                     FlowLayout(spacing: 8) {
@@ -281,5 +307,6 @@ struct SettingsView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .id(themeIndex)
     }
 }

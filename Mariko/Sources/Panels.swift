@@ -7,11 +7,23 @@ struct PanelHost: View {
     let panel: Panel
     let maxHeight: CGFloat
     let onPickVideo: () -> Void
+    let onPickOverlay: () -> Void
+
+    private var title: String {
+        switch panel {
+        case .video: return L("Video")
+        case .sound: return L("Sound")
+        case .overlay: return L("Video overlay")
+        case .filters: return L("Filters")
+        case .stickers: return L("Stickers")
+        default: return L("Subtitles")
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                MText(panel == .video ? L("Video") : panel == .sound ? L("Sound") : L("Subtitles"), size: 15, bold: true)
+                MText(title, size: 15, bold: true)
                 Spacer()
                 IconButton(icon: "ic_check", tint: Theme.accent) { close() }
             }
@@ -23,6 +35,9 @@ struct PanelHost: View {
                     case .captions: SubTabs(ed: ed, tab: 0) { CaptionsPanel(ed: ed) }
                     case .style: SubTabs(ed: ed, tab: 1) { StylePanel(ed: ed) }
                     case .sound: SoundPanel(ed: ed)
+                    case .overlay: OverlayPanel(ed: ed, onPick: onPickOverlay)
+                    case .filters: FiltersPanel(ed: ed)
+                    case .stickers: EmptyView()
                     }
                 }
                 .padding(.bottom, 12)
@@ -67,48 +82,6 @@ struct SubTabs<Content: View>: View {
             }
             content()
         }
-    }
-}
-
-// MARK: - Video
-
-struct VideoPanel: View {
-    @ObservedObject var ed: Editor
-    let onPickVideo: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let i = ed.selectedClipIndex {
-                let c = ed.project.clips[i]
-                MText(L("Part %d of %d", i + 1, ed.project.clips.count) + " · " + TimeFmt.clock(c.duration)
-                      + " · \(Int(c.dispW))×\(Int(c.dispH))" + (c.hasAudio ? "" : " · " + L("no sound")),
-                      size: 13, color: Theme.text2)
-                HStack(spacing: 8) {
-                    BigAction(icon: "ic_cut", label: L("Split")) { ed.splitClip() }
-                    BigAction(icon: "ic_delete", label: L("Delete part"), danger: true) { ed.deleteClip() }
-                    BigAction(icon: "ic_add", label: L("Add video"), action: onPickVideo)
-                }
-                .padding(.top, 2)
-                HStack(spacing: 8) {
-                    BigAction(icon: "ic_speed", label: L("Speed %@", SpeedFmt.label(c.speed))) { speedSheet(c.speed) }
-                    BigAction(icon: "ic_back", label: L("Move left")) { ed.moveClip(-1) }
-                    BigAction(icon: "ic_forward", label: L("Move right")) { ed.moveClip(1) }
-                }
-                MText(L("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
-                    .padding(.top, 4)
-            } else {
-                MText(L("No video yet."), size: 14, color: Theme.text2)
-                ActionChip(icon: "ic_add", label: L("Choose from the gallery"), action: onPickVideo)
-            }
-        }
-    }
-
-    private func speedSheet(_ cur: Double) {
-        ed.sheet = ActionSheetContent(title: L("Speed"), actions: SpeedFmt.values.map { v in
-            SheetAction(icon: "ic_speed", title: SpeedFmt.label(v),
-                        subtitle: v < 1 ? L("Slow motion") : v > 1 ? L("Fast forward") : L("Normal"),
-                        selected: abs(v - cur) < 0.01) { ed.setSpeed(v) }
-        })
     }
 }
 

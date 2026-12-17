@@ -19,7 +19,7 @@ for f in sources:
     for m in re.finditer(r'\bL\("((?:[^"\\]|\\.)*)"', text):
         keys.add(unescape(m.group(1)))
     # Arrays whose items are passed through L() at runtime.
-    for m in re.finditer(r'static let (?:names|templateNames|highlightNames|aspectLabels|aspectDescriptions|descriptions|titles)\s*=\s*\[(.*?)\]', text, re.S):
+    for m in re.finditer(r'static let (?:names|templateNames|highlightNames|aspectLabels|aspectDescriptions|descriptions|titles|colorNames|styleNames|lengthNames|themeNames|themeDescriptions)\s*=\s*\[(.*?)\]', text, re.S):
         keys.update(unescape(k) for k in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)))
     for m in re.finditer(r'static let fonts: \[\(String, String\)\] = \[(.*?)\n    \]', text, re.S):
         keys.update(unescape(k) for k in re.findall(r'\(\s*"((?:[^"\\]|\\.)*)"\s*,', m.group(1)))
@@ -35,6 +35,7 @@ defined = {}
 for m in re.finditer(r'^"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)";', strings_file.read_text(encoding="utf-8"), re.M):
     defined[unescape(m.group(1))] = unescape(m.group(2))
 
+keys.discard("")
 missing = sorted(k for k in keys if k not in defined)
 unused = sorted(k for k in defined if k not in keys)
 ok = True

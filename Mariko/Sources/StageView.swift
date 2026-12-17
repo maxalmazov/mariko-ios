@@ -46,6 +46,7 @@ struct StageView: View {
                         PlayerLayerView(player: ed.player)
                             .contentShape(Rectangle())
                             .onTapGesture { ed.togglePlay() }
+                        OverlayHandles(ed: ed, size: fit)
                         if ed.project.burn {
                             SubtitleOverlay(ed: ed, size: fit)
                         }
@@ -56,6 +57,64 @@ struct StageView: View {
                 }
             }
             .frame(width: avail.width, height: avail.height)
+        }
+    }
+}
+
+/// Invisible handle over the active video window: drag to move it, pinch to resize.
+struct OverlayHandles: View {
+    @ObservedObject var ed: Editor
+    let size: CGSize
+    @State private var start: (Double, Double)?
+    @State private var scaleStart: Double?
+
+    var body: some View {
+        if let i = ed.overlayAtPlayhead {
+            let o = ed.project.overlays[i]
+            let w = size.width * o.scale
+            let h = o.shape == 2 ? w : w * o.dispH / max(1, o.dispW)
+            Rectangle()
+                .fill(Color.white.opacity(0.001))
+                .overlay(
+                    RoundedRectangle(cornerRadius: o.shape == 2 ? w / 2 : (o.shape == 1 ? min(w, h) * 0.12 : 0))
+                        .stroke(ed.panel == .overlay && ed.selectedOverlay == i ? Theme.accent : .clear, lineWidth: 2)
+                )
+                .frame(width: w, height: h)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 3)
+                        .onChanged { v in
+                            if start == nil {
+                                ed.pause()
+                                ed.pushUndo()
+                                ed.selectedOverlay = i
+                                start = (o.cx, o.cy)
+                            }
+                            guard let s = start else { return }
+                            ed.project.overlays[i].cx = max(0, min(1, s.0 + Double(v.translation.width / size.width)))
+                            ed.project.overlays[i].cy = max(0, min(1, s.1 + Double(v.translation.height / size.height)))
+                        }
+                        .onEnded { _ in
+                            start = nil
+                            ed.clipsChanged()
+                        }
+                        .simultaneously(with: MagnifyGesture()
+                            .onChanged { v in
+                                if scaleStart == nil { scaleStart = o.scale }
+                                ed.project.overlays[i].scale = max(0.04, min(1, (scaleStart ?? o.scale) * v.magnification))
+                            }
+                            .onEnded { _ in
+                                scaleStart = nil
+                                ed.clipsChanged()
+                            })
+                )
+                .onTapGesture {
+                    ed.pause()
+                    ed.selectedOverlay = i
+                    ed.panel = .overlay
+                }
+                .position(x: o.cx * size.width, y: o.cy * size.height)
+                .frame(width: size.width, height: size.height)
         }
     }
 }

@@ -4,7 +4,7 @@ import PhotosUI
 import SwiftUI
 
 enum Panel: Equatable {
-    case video, captions, style, sound
+    case video, captions, style, sound, overlay, filters, stickers
 }
 
 struct WorkProgress: Equatable {
@@ -32,6 +32,13 @@ final class Editor: ObservableObject {
     @Published var checkURL: URL?
     /// Selected audio track (index in project.audios).
     @Published var selectedAudio: Int?
+    /// Selected window over the video (index in project.overlays).
+    @Published var selectedOverlay: Int?
+    /// Filters panel: color or style tab, and "apply to all parts".
+    @Published var filterTab = 0
+    @Published var filterAll = false
+    /// Cuts found by "cut pauses" / "remove filler words", waiting for confirmation.
+    @Published var pendingCuts: PendingCuts?
     /// Asks whether to download GigaAM before recognizing; holds the action to run afterwards.
     @Published var modelOffer: (() -> Void)?
     @Published private(set) var recorder: AVAudioRecorder?
@@ -42,6 +49,7 @@ final class Editor: ObservableObject {
     private struct Snapshot {
         var clips: [Clip]
         var audios: [AudioTrack]
+        var overlays: [OverlayItem]
         var origVolPct: Double
         var videoFx: Int
     }
@@ -164,7 +172,7 @@ final class Editor: ObservableObject {
 
     var canvasAspect: Double {
         guard let f = project.clips.first else { return 9.0 / 16.0 }
-        return OutputSpec.aspect(dispW: f.dispW, dispH: f.dispH, index: project.aspectIdx)
+        return OutputSpec.aspect(dispW: f.effW, dispH: f.effH, index: project.aspectIdx)
     }
 
     // MARK: - Playback
@@ -244,7 +252,8 @@ final class Editor: ObservableObject {
     // MARK: - Undo and saving
 
     func pushUndo() {
-        undoStack.append(Snapshot(clips: project.clips, audios: project.audios, origVolPct: project.origVolPct, videoFx: project.videoFx))
+        undoStack.append(Snapshot(clips: project.clips, audios: project.audios, overlays: project.overlays,
+                                  origVolPct: project.origVolPct, videoFx: project.videoFx))
         if undoStack.count > 40 { undoStack.removeFirst() }
         canUndo = true
     }
@@ -253,10 +262,12 @@ final class Editor: ObservableObject {
         guard let prev = undoStack.popLast() else { return }
         project.clips = prev.clips
         project.audios = prev.audios
+        project.overlays = prev.overlays
         project.origVolPct = prev.origVolPct
         project.videoFx = prev.videoFx
         canUndo = !undoStack.isEmpty
         if let s = selectedAudio, s >= project.audios.count { selectedAudio = nil }
+        if let s = selectedOverlay, s >= project.overlays.count { selectedOverlay = nil }
         pos = min(pos, total)
         clipsChanged()
     }
@@ -299,6 +310,7 @@ final class Editor: ObservableObject {
         canUndo = false
         panel = nil
         selectedAudio = nil
+        selectedOverlay = nil
     }
 
     func newProject() {

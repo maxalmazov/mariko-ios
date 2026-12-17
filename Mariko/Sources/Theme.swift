@@ -39,22 +39,39 @@ extension UIColor {
 
 /// Mariko palette: deep graphite plus the brand gradient purple → pink → coral.
 enum Theme {
-    static let bg = Color(argb: 0xFF0B0C10)
-    static let surface = Color(argb: 0xFF15171E)
-    static let surface2 = Color(argb: 0xFF21242D)
-    static let accent = Color(argb: 0xFFE9449F)
-    static let accent2 = Color(argb: 0xFF6A3DFF)
-    static let coral = Color(argb: 0xFFFF8A4C)
     static let onAccent = Color.white
-    static let text = Color(argb: 0xFFF4F5F8)
-    static let text2 = Color(argb: 0xFF9AA0AD)
+    /// App themes: BG, SURFACE, SURFACE2, ACCENT, ACCENT2, TEXT, TEXT2.
+    static let themes: [[UInt32]] = [
+        [0xFF0B0C10, 0xFF15171E, 0xFF21242D, 0xFFE9449F, 0xFF6A3DFF, 0xFFF4F5F8, 0xFF9AA0AD],
+        [0xFF000000, 0xFF0E0E10, 0xFF1B1B1F, 0xFFE9449F, 0xFF6A3DFF, 0xFFF4F5F8, 0xFF9AA0AD],
+        [0xFF080E1C, 0xFF111A2E, 0xFF1B2745, 0xFF4DA3FF, 0xFF6A5CFF, 0xFFEAF1FF, 0xFF93A3C4],
+        [0xFF08110E, 0xFF101C17, 0xFF1A2B24, 0xFF3DDBA4, 0xFF1AA37A, 0xFFEAF7F1, 0xFF8FA89D],
+        [0xFF140B0B, 0xFF21130F, 0xFF33201A, 0xFFFF8A4C, 0xFFE5484D, 0xFFFFF1EA, 0xFFBFA298],
+        [0xFF15110E, 0xFF211B16, 0xFF312922, 0xFFF2C879, 0xFFD98E5B, 0xFFFBF3E6, 0xFFB5A794],
+    ]
+    static let themeNames = ["Mariko (main)", "AMOLED black", "Midnight", "Forest", "Sunset", "Creamy night"]
+    static let themeDescriptions = ["Graphite, pink-purple accent", "Pure black, saves battery", "Deep blue, light blue accent",
+                                    "Dark green, mint accent", "Warm dark, orange accent", "Soft brown, cream accent"]
+    static let themeKey = "app.theme"
+
+    static var index: Int { max(0, min(themes.count - 1, UserDefaults.standard.integer(forKey: themeKey))) }
+    private static func c(_ k: Int) -> Color { Color(argb: themes[index][k]) }
+
+    static var bg: Color { c(0) }
+    static var surface: Color { c(1) }
+    static var surface2: Color { c(2) }
+    static var accent: Color { c(3) }
+    static var accent2: Color { c(4) }
+    static var text: Color { c(5) }
+    static var text2: Color { c(6) }
     static let danger = Color(argb: 0xFFFF6B7A)
     static let cue = Color(argb: 0xFF3C4A7A)
 
-    static let uiBG = UIColor(argb: 0xFF0B0C10)
+    static var uiBG: UIColor { UIColor(argb: themes[index][0]) }
 
     static var brandGradient: LinearGradient {
-        LinearGradient(colors: [accent2, accent, coral], startPoint: .leading, endPoint: .trailing)
+        LinearGradient(colors: index == 0 || index == 1 ? [accent2, accent, coral] : [accent2, accent],
+                       startPoint: .leading, endPoint: .trailing)
     }
 
     /// Text color palette used by color swatches.

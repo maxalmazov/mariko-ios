@@ -16,21 +16,45 @@ struct TimelineView: View {
     @State private var trackIndex = 0
     @State private var trackStart: Double = 0
 
-    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack }
+    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay }
 
     private static let music = Color(argb: 0xFF1F7A6B)
     private static let voice = Color(argb: 0xFFE5484D)
+    private static let window = Color(argb: 0xFF7B4DFF)
 
     private let rulerH: CGFloat = 22
     private var clipY: CGFloat { rulerH + 4 }
     private let clipH: CGFloat = 52
     private var subY: CGFloat { clipY + clipH + 6 }
     private let subH: CGFloat = 28
-    private var audioY: CGFloat { subY + subH + 6 }
+    private var overlayY: CGFloat { subY + subH + 6 }
     private let laneH: CGFloat = 24
+    private var audioY: CGFloat { overlayY + CGFloat(overlayLaneCount) * (laneH + 3) }
     private var height: CGFloat {
-        let n = laneCount
-        return audioY + (n == 0 ? 0 : CGFloat(n) * (laneH + 3)) + 6
+        let n = laneCount + overlayLaneCount
+        return overlayY + (n == 0 ? 0 : CGFloat(n) * (laneH + 3)) + 6
+    }
+
+    /// Windows spread over lanes like audio tracks.
+    private var overlayLanes: [Int] {
+        var ends: [Double] = []
+        var out = Array(repeating: 0, count: ed.project.overlays.count)
+        for i in ed.project.overlays.indices.sorted(by: { ed.project.overlays[$0].start < ed.project.overlays[$1].start }) {
+            let o = ed.project.overlays[i]
+            var l = 0
+            while l < ends.count && ends[l] > o.start + 0.001 { l += 1 }
+            if l == ends.count { ends.append(o.end) } else { ends[l] = o.end }
+            out[i] = min(l, 2)
+        }
+        return out
+    }
+
+    private var overlayLaneCount: Int { ed.project.overlays.isEmpty ? 0 : (overlayLanes.max() ?? 0) + 1 }
+
+    private func overlayRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
+        let o = ed.project.overlays[i]
+        let x0 = xOf(o.start, w), x1 = xOf(min(o.end, ed.total), w)
+        return CGRect(x: x0 + 1, y: overlayY + CGFloat(lanes[i]) * (laneH + 3), width: max(8, x1 - x0 - 2), height: laneH)
     }
 
     var body: some View {
@@ -195,6 +219,27 @@ struct TimelineView: View {
                      at: CGPoint(x: max(xOf(0, w), 0) + 8, y: subY + subH / 2), anchor: .leading)
         }
 
+        // Windows over the video.
+        let oln = overlayLanes
+        for (i, o) in ed.project.overlays.enumerated() {
+            let r = overlayRect(i, w, lanes: oln)
+            if r.maxX < 0 || r.minX > w { continue }
+            let shape = Path(roundedRect: r, cornerRadius: 6)
+            ctx.fill(shape, with: .color(Self.window.opacity(0.85)))
+            ctx.drawLayer { l in
+                l.clip(to: shape)
+                if let img = film.frame(file: o.file, url: o.url, seconds: o.srcStart + 0.5) {
+                    let tw = laneH * CGFloat(o.dispW / max(1, o.dispH))
+                    l.draw(Image(decorative: img, scale: 1), in: CGRect(x: max(r.minX, 0), y: r.minY, width: tw, height: r.height))
+                }
+                l.draw(Text(verbatim: "▣ " + L("Window %d", i + 1)).font(AppFont.semibold(11)).foregroundColor(.white),
+                       at: CGPoint(x: max(r.minX, 0) + laneH * 1.8 + 4, y: r.midY), anchor: .leading)
+            }
+            if ed.panel == .overlay && ed.selectedOverlay == i {
+                ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
+            }
+        }
+
         // Audio tracks.
         let ln = lanes
         for (i, a) in ed.project.audios.enumerated() {
@@ -279,6 +324,8 @@ struct TimelineView: View {
                     moveCueEdge(dt)
                 case .moveTrack:
                     ed.moveTrack(trackIndex, to: trackStart + dt)
+                case .moveOverlay:
+                    ed.moveOverlay(trackIndex, to: trackStart + dt)
                 case .none:
                     break
                 }
@@ -288,7 +335,7 @@ struct TimelineView: View {
                 case .pending: tap(at: v.location, w: w)
                 case .trimLeft, .trimRight: endTrim()
                 case .cueStart, .cueEnd: ed.scheduleAutosave()
-                case .moveTrack: ed.clipsChanged()
+                case .moveTrack, .moveOverlay: ed.clipsChanged()
                 default: break
                 }
                 mode = .none
@@ -324,6 +371,15 @@ struct TimelineView: View {
                 cueOrig = (r.owner, q, prevEnd, nextStart)
                 return
             }
+        }
+        if ed.panel == .overlay, let i = ed.selectedOverlay, ed.project.overlays.indices.contains(i),
+           overlayRect(i, w, lanes: overlayLanes).insetBy(dx: 0, dy: -4).contains(p) {
+            mode = .moveOverlay
+            ed.pause()
+            ed.pushUndo()
+            trackIndex = i
+            trackStart = ed.project.overlays[i].start
+            return
         }
         if ed.panel == .sound, let i = ed.selectedAudio, ed.project.audios.indices.contains(i),
            trackRect(i, w, lanes: lanes).insetBy(dx: 0, dy: -4).contains(p) {
@@ -377,6 +433,15 @@ struct TimelineView: View {
         let t = timeAt(p.x, w)
         guard total > 0 else { return }
         ed.pause()
+        // Window: select it and open "Overlay".
+        if p.y >= overlayY - 2 && p.y < audioY {
+            let oln = overlayLanes
+            if let i = ed.project.overlays.indices.first(where: { overlayRect($0, w, lanes: oln).insetBy(dx: 0, dy: -2).contains(p) }) {
+                ed.selectedOverlay = i
+                if ed.panel != .overlay { ed.panel = .overlay }
+                return
+            }
+        }
         // Audio track: select it and open "Sound".
         if p.y >= audioY - 2 {
             let ln = lanes

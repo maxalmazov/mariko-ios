@@ -1,0 +1,311 @@
+import AVFoundation
+import PhotosUI
+import SwiftUI
+
+/// A list of cuts waiting for the user's confirmation.
+struct PendingCuts: Identifiable {
+    let id = UUID()
+    /// Ranges inside each clip (clip-local time), by clip id.
+    let ranges: [UUID: [SmartCut.Range]]
+    let count: Int
+    let seconds: Double
+    let pauses: Bool
+    /// Filler words to remove from the text before cutting.
+    let fillers: Set<String>?
+}
+
+/// Filler words found in the subtitles, for the choice dialog.
+struct FillerChoice: Identifiable {
+    let id = UUID()
+    let words: [String]
+    let counts: [String: Int]
+}
+
+extension Editor {
+    // MARK: - Filters
+
+    func setFilter(_ id: Int) {
+        guard let i = clipIndex(at: pos) else { return }
+        pushUndo()
+        let pct = project.clips[i].filter == 0 ? 100 : project.clips[i].filterPct
+        for k in project.clips.indices where k == i || filterAll {
+            project.clips[k].filter = id
+            project.clips[k].filterPct = pct
+        }
+        clipsChanged()
+    }
+
+    func setFilterPct(_ v: Double) {
+        guard let i = clipIndex(at: pos) else { return }
+        let f = project.clips[i].filter
+        for k in project.clips.indices where k == i || (filterAll && project.clips[k].filter == f) {
+            project.clips[k].filterPct = v
+        }
+        clipsChanged()
+    }
+
+    // MARK: - Transitions and frame
+
+    func setTransition(_ mode: Int, length: Double? = nil) {
+        guard let i = clipIndex(at: pos) else { return }
+        pushUndo()
+        project.clips[i].trans = mode
+        if let length { project.clips[i].transDur = length }
+        clipsChanged()
+    }
+
+    /// Applies a crop to the clip under the playhead (and to other parts of the same file when `all`).
+    func setCrop(_ r: [Double], all: Bool) {
+        guard let i = clipIndex(at: pos) else { return }
+        pushUndo()
+        let file = project.clips[i].file
+        for k in project.clips.indices where k == i || (all && project.clips[k].file == file) {
+            project.clips[k].cropL = r[0]
+            project.clips[k].cropT = r[1]
+            project.clips[k].cropR = r[2]
+            project.clips[k].cropB = r[3]
+        }
+        clipsChanged()
+    }
+
+    // MARK: - Smart cuts
+
+    func findPauses(minPause: Double) {
+        guard !project.clips.isEmpty else { return }
+        pause()
+        let clips = project.clips
+        runWork(WorkProgress(title: L("Looking for pauses"), fraction: 0)) { [weak self] in
+            var found: [UUID: [SmartCut.Range]] = [:]
+            for (i, c) in clips.enumerated() {
+                try Task.checkCancellation()
+                await MainActor.run {
+                    self?.work?.message = L("Listening: part %d of %d", i + 1, clips.count)
+                    self?.work?.fraction = Double(i) / Double(clips.count)
+                }
+                guard c.hasAudio else { continue }
+                let x = try await Task.detached { try Recognizer.decode16k(SpeechSource(clip: c)) }.value
+                // Pauses in source time → timeline time of the clip.
+                found[c.id] = SmartCut.findPauses(x, minPause: minPause * c.speed, keep: 0.15 * c.speed)
+                    .map { SmartCut.Range(a: $0.a / c.speed, b: $0.b / c.speed) }
+            }
+            let result = found
+            await MainActor.run { self?.confirmCuts(result, pauses: true, fillers: nil) }
+        }
+    }
+
+    /// Filler words in the subtitles with their counts (clear fillers first, then the "by meaning" ones).
+    func fillerChoice() -> FillerChoice? {
+        guard cueCount > 0 else {
+            showToast(L("Create subtitles first: filler words are found in them"))
+            return nil
+        }
+        var counts: [String: Int] = [:]
+        for c in project.clips {
+            for h in SmartCut.findFillers(c.cues, enabled: SmartCut.all) { counts[h.word, default: 0] += 1 }
+        }
+        if counts.isEmpty {
+            showToast(L("No filler words found in the subtitles"))
+            return nil
+        }
+        let words = counts.keys.sorted { x, y in
+            let wx = SmartCut.isWeak(x), wy = SmartCut.isWeak(y)
+            if wx != wy { return !wx }
+            return counts[x]! > counts[y]!
+        }
+        return FillerChoice(words: words, counts: counts)
+    }
+
+    func prepareFillerCuts(_ enabled: Set<String>) {
+        var found: [UUID: [SmartCut.Range]] = [:]
+        for c in project.clips {
+            found[c.id] = SmartCut.findFillers(c.cues, enabled: enabled).compactMap { h in
+                let a = h.s + 0.03, b = h.e - 0.03
+                return b - a >= 0.12 ? SmartCut.Range(a: a, b: b) : nil
+            }
+        }
+        confirmCuts(found, pauses: false, fillers: enabled)
+    }
+
+    private func confirmCuts(_ found: [UUID: [SmartCut.Range]], pauses: Bool, fillers: Set<String>?) {
+        var norm: [UUID: [SmartCut.Range]] = [:]
+        var n = 0
+        var secs = 0.0
+        for (id, rs) in found {
+            let r = SmartCut.normalize(rs, minLen: 0.15)
+            norm[id] = r
+            n += r.count
+            secs += r.reduce(0) { $0 + $1.b - $1.a }
+        }
+        if n == 0 {
+            showToast(L("Nothing suitable found"))
+            return
+        }
+        pendingCuts = PendingCuts(ranges: norm, count: n, seconds: secs, pauses: pauses, fillers: fillers)
+    }
+
+    /// Cuts the ranges out of the clips and pulls tracks, windows and the rest of the timeline together.
+    func applyCuts(_ p: PendingCuts) {
+        pause()
+        pushUndo()
+        if let en = p.fillers {
+            for ci in project.clips.indices {
+                var cues = project.clips[ci].cues
+                let hits = SmartCut.findFillers(cues, enabled: en)
+                for h in hits.reversed() { SmartCut.removeWords(&cues[h.cueIndex], idx: h.wordIdx, take: h.take) }
+                cues.removeAll { $0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+                project.clips[ci].cues = cues
+            }
+        }
+        var removed = 0.0
+        var pieces = 0
+        for ci in stride(from: project.clips.count - 1, through: 0, by: -1) {
+            let cid = project.clips[ci].id
+            guard let rs = p.ranges[cid], !rs.isEmpty else { continue }
+            let clipOff = offset(of: ci)
+            SmartCut.prepareCues(&project.clips[ci].cues, ranges: rs)
+            // Cut from the end so earlier ranges keep their times.
+            var idx = ci
+            for r in rs.reversed() {
+                let len0 = project.clips[idx].duration
+                let a = max(0, r.a)
+                var b = min(len0, r.b)
+                if b - a < 0.1 { continue }
+                if b < len0 - 0.04 {
+                    let tail = project.clips[idx].split(at: b)
+                    project.clips.insert(tail, at: idx + 1)
+                } else {
+                    b = len0
+                }
+                let len = b - a
+                if a > 0.04 {
+                    _ = project.clips[idx].split(at: a)
+                } else {
+                    project.clips.remove(at: idx)
+                    ripple(after: clipOff + a, length: len)
+                    removed += len
+                    pieces += 1
+                    idx = -1
+                    break
+                }
+                ripple(after: clipOff + a, length: len)
+                removed += len
+                pieces += 1
+            }
+            _ = idx
+        }
+        pos = min(pos, max(0, total - 0.001))
+        pendingCuts = nil
+        clipsChanged()
+        showToast(L("Pieces cut: %d, shorter by %@ s", pieces, String(format: "%.1f", removed).replacingOccurrences(of: ".", with: ",")))
+    }
+
+    /// After cutting [g, g+len) everything later moves to the left.
+    private func ripple(after g: Double, length len: Double) {
+        func shift(_ t: Double) -> Double { t >= g + len ? t - len : (t > g ? g : t) }
+        for i in project.audios.indices { project.audios[i].start = shift(project.audios[i].start) }
+        for i in project.overlays.indices.reversed() {
+            let s = shift(project.overlays[i].start)
+            let e = shift(project.overlays[i].end)
+            if e - s < 0.1 {
+                project.overlays.remove(at: i)
+            } else {
+                project.overlays[i].start = s
+                project.overlays[i].duration = e - s
+            }
+        }
+    }
+
+    // MARK: - Windows over the video
+
+    func addOverlays(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty, !project.clips.isEmpty else {
+            if project.clips.isEmpty { showToast(L("Add a video first")) }
+            return
+        }
+        pause()
+        runWork(WorkProgress(title: L("Adding video"))) { [weak self] in
+            var added: [Clip] = []
+            for item in items {
+                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { continue }
+                added.append(try await MediaStore.makeClip(file: movie.file, name: L("Window")))
+            }
+            let found = added
+            await MainActor.run {
+                guard let self, !found.isEmpty else { return }
+                self.pushUndo()
+                for c in found {
+                    let start = min(self.pos, max(0, self.total - 0.3))
+                    var o = OverlayItem(file: c.file, name: c.name, duration: min(c.srcDuration, max(0.3, self.total - start)),
+                                        srcDuration: c.srcDuration, dispW: c.dispW, dispH: c.dispH, hasAudio: c.hasAudio)
+                    o.start = start
+                    self.project.overlays.append(o)
+                }
+                self.selectedOverlay = self.project.overlays.count - 1
+                self.clipsChanged()
+                self.showToast(L("Drag the window on the video; pinch to resize."))
+            }
+        }
+    }
+
+    func updateOverlay(_ i: Int, rebuildPlayer: Bool = true, undo: Bool = true, _ change: (inout OverlayItem) -> Void) {
+        guard project.overlays.indices.contains(i) else { return }
+        if undo { pushUndo() }
+        change(&project.overlays[i])
+        clipsChanged(rebuildPlayer: rebuildPlayer)
+    }
+
+    func deleteOverlay(_ i: Int) {
+        guard project.overlays.indices.contains(i) else { return }
+        pushUndo()
+        project.overlays.remove(at: i)
+        selectedOverlay = project.overlays.isEmpty ? nil : max(0, i - 1)
+        clipsChanged()
+    }
+
+    /// Splits a window at the playhead: each part keeps its own settings.
+    func splitOverlay(_ i: Int) {
+        guard project.overlays.indices.contains(i) else { return }
+        let o = project.overlays[i]
+        let off = pos - o.start
+        guard off > 0.3, off < o.duration - 0.3 else {
+            showToast(L("Put the playhead inside the window, away from its edges"))
+            return
+        }
+        pushUndo()
+        var b = o
+        b.id = UUID()
+        b.start = o.start + off
+        b.srcStart = o.srcStart + off
+        b.duration = o.duration - off
+        project.overlays[i].duration = off
+        project.overlays.insert(b, at: i + 1)
+        selectedOverlay = i + 1
+        clipsChanged()
+    }
+
+    /// Trims the window's source: new start and/or end inside the file.
+    func trimOverlay(_ i: Int, srcStart: Double?, srcEnd: Double?) {
+        guard project.overlays.indices.contains(i) else { return }
+        var o = project.overlays[i]
+        let end = srcEnd ?? (o.srcStart + o.duration)
+        let start = srcStart ?? o.srcStart
+        guard end - start >= 0.3 else { return }
+        o.srcStart = max(0, start)
+        o.duration = min(end, o.srcDuration) - o.srcStart
+        project.overlays[i] = o
+        clipsChanged()
+    }
+
+    /// Moves a window on the timeline (drag), without rebuilding until the drag ends.
+    func moveOverlay(_ i: Int, to start: Double) {
+        guard project.overlays.indices.contains(i) else { return }
+        project.overlays[i].start = max(0, min(start, max(0, total - 0.2)))
+    }
+
+    /// Window active at the playhead, if any, preferring the selected one.
+    var overlayAtPlayhead: Int? {
+        if let s = selectedOverlay, project.overlays.indices.contains(s),
+           pos >= project.overlays[s].start, pos < project.overlays[s].end { return s }
+        return project.overlays.indices.last { pos >= project.overlays[$0].start && pos < project.overlays[$0].end }
+    }
+}

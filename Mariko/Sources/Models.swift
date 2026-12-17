@@ -105,6 +105,54 @@ struct Clip: Codable, Identifiable, Equatable {
     /// 0.25...4: timeline length = source length / speed.
     var speed: Double = 1
     var cues: [Cue] = []
+    /// Color or style filter (see Filters) and its strength 0...100.
+    var filter = 0
+    var filterPct: Double = 100
+    /// Transition before this part (see Transitions) and its length.
+    var trans = 0
+    var transDur: Double = 0.5
+    /// Visible part of the frame, fractions of the rotated frame (left, top, right, bottom).
+    var cropL: Double = 0, cropT: Double = 0, cropR: Double = 1, cropB: Double = 1
+
+    init(file: String, name: String, duration: Double, srcStart: Double, srcDuration: Double,
+         dispW: Double, dispH: Double, hasAudio: Bool) {
+        self.file = file
+        self.name = name
+        self.duration = duration
+        self.srcStart = srcStart
+        self.srcDuration = srcDuration
+        self.dispW = dispW
+        self.dispH = dispH
+        self.hasAudio = hasAudio
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        file = try c.decode(String.self, forKey: .file)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        duration = try c.decode(Double.self, forKey: .duration)
+        srcStart = try c.decodeIfPresent(Double.self, forKey: .srcStart) ?? 0
+        srcDuration = try c.decode(Double.self, forKey: .srcDuration)
+        dispW = try c.decode(Double.self, forKey: .dispW)
+        dispH = try c.decode(Double.self, forKey: .dispH)
+        hasAudio = try c.decodeIfPresent(Bool.self, forKey: .hasAudio) ?? true
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        cues = try c.decodeIfPresent([Cue].self, forKey: .cues) ?? []
+        filter = try c.decodeIfPresent(Int.self, forKey: .filter) ?? 0
+        filterPct = try c.decodeIfPresent(Double.self, forKey: .filterPct) ?? 100
+        trans = try c.decodeIfPresent(Int.self, forKey: .trans) ?? 0
+        transDur = try c.decodeIfPresent(Double.self, forKey: .transDur) ?? 0.5
+        cropL = try c.decodeIfPresent(Double.self, forKey: .cropL) ?? 0
+        cropT = try c.decodeIfPresent(Double.self, forKey: .cropT) ?? 0
+        cropR = try c.decodeIfPresent(Double.self, forKey: .cropR) ?? 1
+        cropB = try c.decodeIfPresent(Double.self, forKey: .cropB) ?? 1
+    }
+
+    var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
+    /// Frame size after cropping.
+    var effW: Double { max(2, ((cropR - cropL) * dispW).rounded()) }
+    var effH: Double { max(2, ((cropB - cropT) * dispH).rounded()) }
 
     var url: URL { MediaStore.url(for: file) }
     /// How much of the source file the segment covers.
@@ -135,6 +183,8 @@ struct Clip: Codable, Identifiable, Equatable {
         }
         cues = head
         n.cues = tail
+        // The transition stays before the first part only.
+        n.trans = 0
         duration = local
         return n
     }
@@ -201,6 +251,302 @@ struct AudioTrack: Codable, Identifiable, Equatable {
 
     /// Where the track ends on the timeline.
     func end(total: Double) -> Double { loop ? max(start + duration, total) : start + duration }
+}
+
+/// A second video in a small window over the main one ("Overlay").
+struct OverlayItem: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var file: String
+    var name: String
+    /// Where it starts on the timeline and how long it plays.
+    var start: Double = 0
+    var duration: Double
+    /// Where it starts in the source file, and the source length.
+    var srcStart: Double = 0
+    var srcDuration: Double
+    var dispW: Double
+    var dispH: Double
+    var hasAudio: Bool
+    /// Window center (fractions of the frame), width (fraction of the frame width) and opacity.
+    var cx: Double = 0.72
+    var cy: Double = 0.3
+    var scale: Double = 0.4
+    var alpha: Double = 1
+    /// 0 rectangle, 1 rounded, 2 circle.
+    var shape = 1
+    var volPct: Double = 100
+    var muteVideo = false
+    var filter = 0
+    var filterPct: Double = 100
+
+    var url: URL { MediaStore.url(for: file) }
+    var end: Double { start + duration }
+}
+
+/// Video filters: color ones are 4x5 matrices (rows R, G, B, A; offsets 0...255), styles are drawn by Core Image.
+enum Filters {
+    static let styleBase = 100
+    static let colorNames = ["Original", "Vivid", "Warm", "Cool", "B&W", "Noir", "Sepia", "Vintage", "Cinema",
+                             "Faded", "Soft", "Golden hour", "Pastel", "Polaroid", "Sunset", "Arctic", "Neon", "Negative", "Cyberpunk"]
+    static let styleNames = ["Anime", "Comic", "", "", "", "Sketch", "", "Pop art", "Neon outline", "Watercolor", "Oil", "Glitch", "Emboss", "Duotone", "Manga"]
+    static let styleIcons = ["🎌", "💥", "", "", "", "✏️", "", "🎨", "💡", "🖌️", "🖼️", "📺", "🗿", "🌗", "📖"]
+    static let stylizedIDs = [101, 105, 107, 108, 109, 110, 111, 112, 113, 114]
+
+    static func isStyle(_ id: Int) -> Bool { id >= styleBase }
+
+    static func name(_ id: Int) -> String {
+        isStyle(id) ? styleNames[min(styleNames.count - 1, id - styleBase)] : colorNames[max(0, min(colorNames.count - 1, id))]
+    }
+
+    typealias M = [Double]
+    static let identity: M = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]
+
+    /// a after b (b is applied first).
+    static func mul(_ a: M, _ b: M) -> M {
+        var r = M(repeating: 0, count: 20)
+        for i in 0..<4 {
+            for j in 0..<5 {
+                var v = 0.0
+                for k in 0..<4 { v += a[i * 5 + k] * b[k * 5 + j] }
+                if j == 4 { v += a[i * 5 + 4] }
+                r[i * 5 + j] = v
+            }
+        }
+        return r
+    }
+
+    static func sat(_ s: Double) -> M {
+        let lr = 0.2126, lg = 0.7152, lb = 0.0722
+        return [lr * (1 - s) + s, lg * (1 - s), lb * (1 - s), 0, 0,
+                lr * (1 - s), lg * (1 - s) + s, lb * (1 - s), 0, 0,
+                lr * (1 - s), lg * (1 - s), lb * (1 - s) + s, 0, 0,
+                0, 0, 0, 1, 0]
+    }
+
+    static func contrast(_ c: Double, _ b: Double) -> M {
+        let t = (0.5 * (1 - c) + b) * 255
+        return [c, 0, 0, 0, t, 0, c, 0, 0, t, 0, 0, c, 0, t, 0, 0, 0, 1, 0]
+    }
+
+    static func gain(_ r: Double, _ g: Double, _ b: Double, _ dr: Double, _ dg: Double, _ db: Double) -> M {
+        [r, 0, 0, 0, dr, 0, g, 0, 0, dg, 0, 0, b, 0, db, 0, 0, 0, 1, 0]
+    }
+
+    /// Applied left to right.
+    static func chain(_ ms: M...) -> M { ms.reduce(identity) { mul($1, $0) } }
+
+    static let sepia: M = [0.393, 0.769, 0.189, 0, 0, 0.349, 0.686, 0.168, 0, 0, 0.272, 0.534, 0.131, 0, 0, 0, 0, 0, 1, 0]
+
+    static func mix(_ a: M, _ b: M, _ t: Double) -> M { (0..<20).map { a[$0] * (1 - t) + b[$0] * t } }
+
+    static func matrix(_ id: Int) -> M {
+        switch id {
+        case 1: return chain(sat(1.35), contrast(1.1, 0.01))
+        case 2: return chain(gain(1.08, 1.0, 0.9, 4, 0, -4), sat(1.05))
+        case 3: return chain(gain(0.92, 1.0, 1.1, -4, 0, 5), sat(1.02))
+        case 4: return sat(0)
+        case 5: return chain(sat(0), contrast(1.4, -0.04))
+        case 6: return sepia
+        case 7: return chain(mix(identity, sepia, 0.45), sat(0.8), contrast(0.94, 0.03))
+        case 8: return chain(contrast(1.15, -0.01), gain(1.05, 0.99, 0.96, -2, 0, 8), sat(1.1))
+        case 9: return chain(sat(0.82), contrast(0.82, 0.07))
+        case 10: return chain(sat(0.95), contrast(0.9, 0.035))
+        case 11: return chain(gain(1.14, 1.03, 0.84, 4, 0, -2), sat(1.18), contrast(1.05, 0.01))
+        case 12: return chain(sat(0.78), contrast(0.78, 0.1))
+        case 13: return chain(contrast(1.1, 0.03), gain(1.05, 1.0, 0.93, 3, 3, 6), sat(0.88))
+        case 14: return chain(gain(1.2, 0.95, 0.88, 6, -2, 8), sat(1.15), contrast(1.05, 0))
+        case 15: return chain(gain(0.9, 1.04, 1.18, -3, 2, 6), sat(0.9))
+        case 16: return chain(gain(1.1, 0.88, 1.28, 0, -4, 6), sat(1.4), contrast(1.2, -0.02))
+        case 17: return [-1, 0, 0, 0, 255, 0, -1, 0, 0, 255, 0, 0, -1, 0, 255, 0, 0, 0, 1, 0]
+        case 18: return chain(contrast(1.2, -0.03), gain(1.1, 0.85, 1.3, 0, -6, 12), sat(1.35))
+        default: return identity
+        }
+    }
+}
+
+/// Transitions between parts. A transition belongs to the part it stands before:
+/// half of its length is the end of the previous part, half is the start of this one.
+enum Transitions {
+    static let names = ["None", "Fade", "Flash", "Slide", "Zoom"]
+    static let lengths: [Double] = [0.3, 0.5, 0.8, 1.2]
+    static let lengthNames = ["0.3 s", "0.5 s", "0.8 s", "1.2 s"]
+
+    static func ease(_ t: Double) -> Double {
+        let x = max(0, min(1, t))
+        return x * x * (3 - 2 * x)
+    }
+}
+
+/// Smart editing: pauses found by sound, filler words found in subtitles.
+enum SmartCut {
+    static let hesitation = "uh / um / er (hesitations)"
+    /// Filler words of the speech language, from fillers_ru.json: "fillers" are almost always fillers (on by default),
+    /// "weak" are often needed by meaning (shown, off by default).
+    private static let lists: (fillers: [String], weak: [String]) = {
+        guard let url = Bundle.main.url(forResource: "fillers_ru", withExtension: "json"),
+              let d = try? Data(contentsOf: url),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: [String]] else { return ([], []) }
+        return (o["fillers"] ?? [], o["weak"] ?? [])
+    }()
+    static var fillers: [String] { [hesitation] + lists.fillers }
+    static var weak: [String] { lists.weak }
+
+    static var all: Set<String> { Set(fillers + weak) }
+    static func isWeak(_ w: String) -> Bool { weak.contains(w) }
+
+    static func isHesitation(_ w: String) -> Bool {
+        let t = w.replacingOccurrences(of: "-", with: "")
+        if t.isEmpty { return false }
+        return t.range(of: "^(\u{044D}+\u{043C}*|\u{043C}+|\u{044B}+|\u{0445}+\u{043C}+|\u{0433}+\u{043C}+|\u{043A}\u{0445}+\u{043C}*|\u{0430}{2,}\u{043C}*|\u{0443}{2,}|\u{043E}{2,}|\u{043D}\u{0443}{2,}|\u{044D}+\u{0445}*|\u{0430}\u{043C}{2,}|\u{043C}\u{0445}+|u+h+|u+m+|e+r+m*|h+m+)$",
+                       options: .regularExpression) != nil
+    }
+
+    struct Range {
+        var a: Double
+        var b: Double
+    }
+
+    struct Hit {
+        let cueIndex: Int
+        let wordIdx: Int
+        let take: Int
+        let word: String
+        let s: Double
+        let e: Double
+    }
+
+    static func norm(_ w: String) -> String {
+        var n = w.lowercased().replacingOccurrences(of: "\u{0451}", with: "\u{0435}")
+        n = String(n.unicodeScalars.filter { CharacterSet.letters.contains($0) || $0 == "-" }.map(Character.init))
+        while n.hasPrefix("-") { n.removeFirst() }
+        while n.hasSuffix("-") { n.removeLast() }
+        return n
+    }
+
+    static func wordLen(_ w: String) -> Double { 0.12 + 0.075 * Double(max(1, w.count)) }
+
+    /// Filler words in a clip's subtitles; two- and three-word phrases too.
+    static func findFillers(_ cues: [Cue], enabled: Set<String>) -> [Hit] {
+        var hits: [Hit] = []
+        for (ci, c) in cues.enumerated() {
+            let w = Cue.words(c.text)
+            let st = c.resolvedWordStarts()
+            guard st.count == w.count, c.wordStarts != nil else { continue }
+            var i = 0
+            while i < w.count {
+                let one = norm(w[i])
+                if one.isEmpty { i += 1; continue }
+                let two = i + 1 < w.count ? one + " " + norm(w[i + 1]) : nil
+                let three = (two != nil && i + 2 < w.count) ? two! + " " + norm(w[i + 2]) : nil
+                var take = 0
+                var name = ""
+                if let three, enabled.contains(three) { take = 3; name = three }
+                else if let two, enabled.contains(two) { take = 2; name = two }
+                else if isHesitation(one) && enabled.contains(hesitation) { take = 1; name = hesitation }
+                else if enabled.contains(one) { take = 1; name = one }
+                if take == 0 { i += 1; continue }
+                let s = st[i]
+                let next = i + take < w.count ? st[i + take] : c.end
+                let e = min(next, s + wordLen(w[i..<(i + take)].joined()))
+                hits.append(Hit(cueIndex: ci, wordIdx: i, take: take, word: name, s: s, e: e))
+                i += take
+            }
+        }
+        return hits
+    }
+
+    /// Removes words from a cue's text and timings.
+    static func removeWords(_ c: inout Cue, idx: Int, take: Int) {
+        let w = Cue.words(c.text)
+        let st = c.resolvedWordStarts()
+        guard st.count == w.count else { return }
+        var words: [String] = []
+        var starts: [Double] = []
+        for i in w.indices where !(i >= idx && i < idx + take) {
+            words.append(w[i])
+            starts.append(st[i])
+        }
+        var t = words.joined(separator: " ")
+        if let f = t.first { t = String(f).uppercased() + t.dropFirst() }
+        c.text = t
+        c.wordStarts = starts
+    }
+
+    /// Glues overlapping ranges and drops too short ones; sorted.
+    static func normalize(_ input: [Range], minLen: Double) -> [Range] {
+        var out: [Range] = []
+        for x in input.sorted(by: { $0.a < $1.a }) {
+            if let l = out.last, x.a <= l.b { out[out.count - 1].b = max(l.b, x.b) } else { out.append(x) }
+        }
+        return out.filter { $0.b - $0.a >= minLen }
+    }
+
+    /// Pauses in 16 kHz mono samples by loudness, keeping `keep` seconds of silence on each side.
+    static func findPauses(_ x: [Float], minPause: Double, keep: Double) -> [Range] {
+        let win = 320 // 20 ms
+        let n = x.count / win
+        if n < 5 { return [] }
+        var db = [Float](repeating: -100, count: n)
+        for i in 0..<n {
+            var sum: Float = 0
+            for k in (i * win)..<((i + 1) * win) { sum += x[k] * x[k] }
+            db[i] = 10 * log10(sum / Float(win) + 1e-10)
+        }
+        let sorted = db.sorted()
+        let floor = sorted[Int(Double(n) * 0.15)], loud = sorted[Int(Double(n) * 0.9)]
+        if loud - floor < 8 { return [] }
+        let thr = min(loud - 22, max(floor + 8, -50))
+        let minRun = Int(minPause / 0.02)
+        var out: [Range] = []
+        var i = 0
+        while i < n {
+            if db[i] >= thr { i += 1; continue }
+            var j = i
+            while j < n && db[j] < thr { j += 1 }
+            if j - i >= minRun {
+                var a = Double(i) * 0.02 + keep, b = Double(j) * 0.02 - keep
+                if i == 0 { a = 0 }
+                if j >= n { b = Double(x.count) / 16000 }
+                if b - a >= 0.15 { out.append(Range(a: a, b: b)) }
+            }
+            i = j
+        }
+        return out
+    }
+
+    /// Cues lying across a cut are split by words so text is not repeated on both sides.
+    static func prepareCues(_ cues: inout [Cue], ranges: [Range]) {
+        for r in ranges {
+            let mid = (r.a + r.b) / 2
+            var i = 0
+            while i < cues.count {
+                let q = cues[i]
+                if q.start < r.b && q.end > r.a {
+                    let w = Cue.words(q.text)
+                    let st = q.resolvedWordStarts()
+                    if !w.isEmpty && st.count == w.count {
+                        var k = 0
+                        while k < w.count && st[k] < mid { k += 1 }
+                        if k == 0 {
+                            cues[i].start = max(q.start, r.b)
+                            cues[i].clampWords()
+                        } else if k >= w.count {
+                            cues[i].end = min(q.end, r.a)
+                        } else {
+                            var head = q
+                            var tail = head.splitAfterWord(k, at: r.a)
+                            tail.start = r.b
+                            tail.clampWords()
+                            cues[i] = head
+                            cues.insert(tail, at: i + 1)
+                            i += 1
+                        }
+                    }
+                }
+                i += 1
+            }
+        }
+    }
 }
 
 /// Owner of a subtitle line: a video clip or an audio track.
@@ -471,6 +817,8 @@ struct Project: Codable, Identifiable {
     var origVolPct: Double = 100
     /// Processing of the video's own sound.
     var videoFx = 0
+    /// Videos in small windows over the main one.
+    var overlays: [OverlayItem] = []
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
 
@@ -495,6 +843,7 @@ struct Project: Codable, Identifiable {
         audios = try c.decodeIfPresent([AudioTrack].self, forKey: .audios) ?? []
         origVolPct = try c.decodeIfPresent(Double.self, forKey: .origVolPct) ?? 100
         videoFx = try c.decodeIfPresent(Int.self, forKey: .videoFx) ?? 0
+        overlays = try c.decodeIfPresent([OverlayItem].self, forKey: .overlays) ?? []
     }
 
     /// The audio track whose subtitles replace the video's at global time t.

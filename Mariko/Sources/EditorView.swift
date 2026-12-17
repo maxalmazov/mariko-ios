@@ -6,10 +6,13 @@ struct EditorView: View {
     @StateObject private var ed = Editor()
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showPicker = false
+    @State private var overlayItems: [PhotosPickerItem] = []
+    @State private var showOverlayPicker = false
     @State private var showProjects = false
     @State private var showSettings = false
     @State private var showExport = false
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(Theme.themeKey) private var themeIndex = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -25,6 +28,8 @@ struct EditorView: View {
             }
             .background(Theme.bg.ignoresSafeArea())
         }
+        // A new theme redraws the whole interface.
+        .id(themeIndex)
         .preferredColorScheme(.dark)
         .tint(Theme.accent)
         .photosPicker(isPresented: $showPicker, selection: $pickerItems, maxSelectionCount: 20,
@@ -33,6 +38,24 @@ struct EditorView: View {
             guard !items.isEmpty else { return }
             ed.addVideos(items)
             pickerItems = []
+        }
+        .photosPicker(isPresented: $showOverlayPicker, selection: $overlayItems, maxSelectionCount: 5,
+                      matching: .videos, preferredItemEncoding: .current)
+        .onChange(of: overlayItems) { _, items in
+            guard !items.isEmpty else { return }
+            ed.addOverlays(items)
+            overlayItems = []
+        }
+        .alert(ed.pendingCuts.map { p in p.pauses ? L("Cut %d pauses?", p.count) : L("Cut %d pieces?", p.count) } ?? "",
+               isPresented: Binding(get: { ed.pendingCuts != nil }, set: { if !$0 { ed.pendingCuts = nil } })) {
+            Button(L("Cut"), role: .destructive) { if let p = ed.pendingCuts { ed.applyCuts(p) } }
+            Button(L("No need"), role: .cancel) { ed.pendingCuts = nil }
+        } message: {
+            if let p = ed.pendingCuts {
+                Text(verbatim: L("%@ s of %@ will go away (%d%%). Sound and subtitles move by themselves; music, voice and windows are pulled together too.",
+                                 String(format: "%.1f", p.seconds).replacingOccurrences(of: ".", with: ","), TimeFmt.clock(ed.total),
+                                 Int((p.seconds * 100 / max(0.1, ed.total)).rounded())))
+            }
         }
         .fullScreenCover(isPresented: $showProjects) { ProjectsView(ed: ed) }
         .sheet(isPresented: $showSettings) { SettingsView(ed: ed) }
@@ -154,13 +177,15 @@ struct EditorView: View {
     private func bottomArea(maxPanelHeight: CGFloat) -> some View {
         Group {
             if let panel = ed.panel {
-                PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { showPicker = true })
+                PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { showPicker = true },
+                          onPickOverlay: { showOverlayPicker = true })
             } else {
                 HStack(spacing: 0) {
                     ToolItem(icon: "ic_video", label: L("Video")) { ed.panel = .video }
                     ToolItem(icon: "ic_text", label: L("Subtitles")) { ed.panel = .captions }
-                    ToolItem(icon: "ic_style", label: L("Style")) { ed.panel = .style }
                     ToolItem(icon: "ic_music", label: L("Sound")) { ed.panel = .sound }
+                    ToolItem(icon: "ic_overlay", label: L("Overlay")) { ed.panel = .overlay }
+                    ToolItem(icon: "ic_filter", label: L("Filters")) { ed.panel = .filters }
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 4)
