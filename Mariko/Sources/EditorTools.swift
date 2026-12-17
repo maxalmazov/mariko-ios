@@ -205,6 +205,11 @@ extension Editor {
             project.stickers[i].end = shift(project.stickers[i].end)
             if project.stickers[i].end - project.stickers[i].start < 0.1 { project.stickers.remove(at: i) }
         }
+        for i in project.titles.indices.reversed() {
+            project.titles[i].start = shift(project.titles[i].start)
+            project.titles[i].end = shift(project.titles[i].end)
+            if project.titles[i].end - project.titles[i].start < 0.1 { project.titles.remove(at: i) }
+        }
         for i in project.audios.indices { project.audios[i].start = shift(project.audios[i].start) }
         for i in project.overlays.indices.reversed() {
             let s = shift(project.overlays[i].start)

@@ -32,13 +32,14 @@ struct TimelineView: View {
     @State private var reorderX: CGFloat = 0
     @State private var cueMove: (owner: CueOwner, cue: Cue, bounds: ClosedRange<Double>)?
 
-    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, overlayTrimStart, overlayTrimEnd,
+    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, moveTitle, titleTrimStart, titleTrimEnd, overlayTrimStart, overlayTrimEnd,
                                   audioTrimStart, audioTrimEnd, reorderClip, moveCue }
 
     private static let music = Color(argb: 0xFF1F7A6B)
     private static let voice = Color(argb: 0xFFE5484D)
     private static let window = Color(argb: 0xFF7B4DFF)
     private static let stickerColor = Color(argb: 0xFFFF8A1F)
+    private static let titleColor = Color(argb: 0xFF3A7BD5)
 
     private let rulerH: CGFloat = 22
     private var clipY: CGFloat { rulerH + 4 }
@@ -50,7 +51,8 @@ struct TimelineView: View {
     /// Window lanes are taller: they show frames of the window video, like the main track.
     private let overlayH: CGFloat = 40
     private var stickerY: CGFloat { overlayY + CGFloat(overlayLaneCount) * (overlayH + 3) }
-    private var audioY: CGFloat { stickerY + CGFloat(stickerLaneCount) * (laneH + 3) }
+    private var titleY: CGFloat { stickerY + CGFloat(stickerLaneCount) * (laneH + 3) }
+    private var audioY: CGFloat { titleY + CGFloat(titleLaneCount) * (laneH + 3) }
     private var height: CGFloat {
         audioY + CGFloat(laneCount) * (laneH + 3) + 6
     }
@@ -86,6 +88,29 @@ struct TimelineView: View {
     }
 
     private var stickerLaneCount: Int { ed.project.stickers.isEmpty ? 0 : (stickerLanes.max() ?? 0) + 1 }
+
+    /// Text titles spread over at most three lanes of their own.
+    private var titleLanes: [Int] { Self.lanes(ed.project.titles.map { ($0.start, $0.end) }) }
+    private var titleLaneCount: Int { ed.project.titles.isEmpty ? 0 : (titleLanes.max() ?? 0) + 1 }
+
+    /// Lane of each item so that items in a lane do not overlap; at most three lanes.
+    static func lanes(_ items: [(start: Double, end: Double)]) -> [Int] {
+        var ends: [Double] = []
+        var out = Array(repeating: 0, count: items.count)
+        for i in items.indices.sorted(by: { items[$0].start < items[$1].start }) {
+            var l = 0
+            while l < ends.count && ends[l] > items[i].start + 0.001 { l += 1 }
+            if l == ends.count { ends.append(items[i].end) } else { ends[l] = items[i].end }
+            out[i] = min(l, 2)
+        }
+        return out
+    }
+
+    private func titleRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
+        let s = ed.project.titles[i]
+        let x0 = xOf(s.start, w), x1 = xOf(min(s.end, ed.total), w)
+        return CGRect(x: x0 + 1, y: titleY + CGFloat(lanes[i]) * (laneH + 3), width: max(8, x1 - x0 - 2), height: laneH)
+    }
 
     private func stickerRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
         let s = ed.project.stickers[i]
@@ -333,6 +358,26 @@ struct TimelineView: View {
             }
         }
 
+        // Text titles.
+        let tln = titleLanes
+        for (i, title) in ed.project.titles.enumerated() {
+            let r = titleRect(i, w, lanes: tln)
+            if r.maxX < 0 || r.minX > w { continue }
+            let shape = Path(roundedRect: r, cornerRadius: 6)
+            ctx.fill(shape, with: .color(Self.titleColor.opacity(0.9)))
+            ctx.drawLayer { l in
+                l.clip(to: shape)
+                l.draw(Text(verbatim: "T  " + title.text.replacingOccurrences(of: "\n", with: " "))
+                        .font(AppFont.regular(11)).foregroundColor(.white),
+                       at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
+            }
+            if ed.panel == .titles && ed.selectedTitle == title.id {
+                ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
+                drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
+                drawHandle(&ctx, edge: r.maxX, top: r.minY, bottom: r.maxY, left: false)
+            }
+        }
+
         // Audio tracks.
         let ln = lanes
         for (i, a) in ed.project.audios.enumerated() {
@@ -463,6 +508,25 @@ struct TimelineView: View {
                         ed.pos = min(ed.total, o.end)
                     }
                     ed.project.overlays[trackIndex] = o
+                case .moveTitle:
+                    if ed.project.titles.indices.contains(trackIndex) {
+                        let len = ed.project.titles[trackIndex].end - ed.project.titles[trackIndex].start
+                        let ns = max(0, min(ed.total - 0.1, trackStart + dt))
+                        ed.project.titles[trackIndex].start = ns
+                        ed.project.titles[trackIndex].end = ns + len
+                    }
+                case .titleTrimStart:
+                    if ed.project.titles.indices.contains(trackIndex) {
+                        let ns = max(0, min(ed.project.titles[trackIndex].end - 0.2, trackStart + dt))
+                        ed.project.titles[trackIndex].start = ns
+                        ed.pos = ns
+                    }
+                case .titleTrimEnd:
+                    if ed.project.titles.indices.contains(trackIndex) {
+                        let ne = min(ed.total, max(ed.project.titles[trackIndex].start + 0.2, trackStart + dt))
+                        ed.project.titles[trackIndex].end = ne
+                        ed.pos = max(ed.project.titles[trackIndex].start, ne - 0.05)
+                    }
                 case .moveSticker:
                     if ed.project.stickers.indices.contains(trackIndex) {
                         let len = ed.project.stickers[trackIndex].end - ed.project.stickers[trackIndex].start
@@ -488,7 +552,7 @@ struct TimelineView: View {
                         ed.pos = mode == .overlayTrimStart ? o.start + 0.001 : max(o.start, o.end - 0.15)
                     }
                     ed.clipsChanged()
-                case .moveSticker: ed.scheduleAutosave()
+                case .moveSticker, .moveTitle, .titleTrimStart, .titleTrimEnd: ed.scheduleAutosave()
                 default: break
                 }
                 mode = .none
@@ -527,6 +591,28 @@ struct TimelineView: View {
                 let nextStart = r.index + 1 < cues.count ? cues[r.index + 1].start : ed.ownerLength(r.owner)
                 cueOrig = (r.owner, q, prevEnd, nextStart)
                 return
+            }
+        }
+        if ed.panel == .titles, let i = ed.titleIndex {
+            let r = titleRect(i, w, lanes: titleLanes)
+            if p.y > r.minY - 6, p.y < r.maxY + 6 {
+                let nearStart = abs(p.x - r.minX) < 18, nearEnd = abs(p.x - r.maxX) < 18
+                if nearStart || nearEnd || r.contains(p) {
+                    ed.pause()
+                    ed.pushUndo()
+                    trackIndex = i
+                    if nearStart && (!nearEnd || abs(p.x - r.minX) <= abs(p.x - r.maxX)) {
+                        mode = .titleTrimStart
+                        trackStart = ed.project.titles[i].start
+                    } else if nearEnd {
+                        mode = .titleTrimEnd
+                        trackStart = ed.project.titles[i].end
+                    } else {
+                        mode = .moveTitle
+                        trackStart = ed.project.titles[i].start
+                    }
+                    return
+                }
             }
         }
         if ed.panel == .stickers, let i = ed.stickerIndex,
@@ -671,12 +757,21 @@ struct TimelineView: View {
             }
         }
         // Sticker: select it and open "Stickers".
-        if p.y >= stickerY - 2 && p.y < audioY {
+        if p.y >= stickerY - 2 && p.y < titleY {
             let sln = stickerLanes
             if let i = ed.project.stickers.indices.first(where: { stickerRect($0, w, lanes: sln).insetBy(dx: 0, dy: -2).contains(p) }) {
                 ed.selectedSticker = ed.project.stickers[i].id
                 ed.stickerTab = 0
                 if ed.panel != .stickers { ed.panel = .stickers }
+                return
+            }
+        }
+        // Text title: select it and open "Text".
+        if p.y >= titleY - 2 && p.y < audioY {
+            let tln = titleLanes
+            if let i = ed.project.titles.indices.first(where: { titleRect($0, w, lanes: tln).insetBy(dx: 0, dy: -2).contains(p) }) {
+                ed.selectedTitle = ed.project.titles[i].id
+                if ed.panel != .titles { ed.panel = .titles }
                 return
             }
         }

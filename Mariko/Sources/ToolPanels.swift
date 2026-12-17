@@ -12,6 +12,7 @@ struct VideoPanel: View {
     @State private var fillers: FillerChoice?
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var photoFilesOpen = false
+    @State private var reframeOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -47,6 +48,7 @@ struct VideoPanel: View {
                 addPhotoRow
             }
         }
+        .sheet(isPresented: $reframeOpen) { ReframeSheet(ed: ed) }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             ed.addPhotos(items)
@@ -87,6 +89,8 @@ struct VideoPanel: View {
             SheetAction(icon: "ic_video", title: transTitle, subtitle: localized("Now: %@", localized(Transitions.names[c.trans]))) {
                 transitionSheet(c, title: transTitle)
             },
+            SheetAction(icon: "ic_crop", title: localized("Auto reframe 9:16"),
+                        subtitle: c.reframeOn ? localized("On: the frame follows faces") : localized("Follow faces in a vertical frame")) { reframeOpen = true },
             SheetAction(icon: "ic_cut", title: localized("Cut pauses"), subtitle: localized("Found by sound, shows how much goes away")) { pausesSheet() },
             SheetAction(icon: "ic_back", title: localized("Move left")) { ed.moveClip(-1) },
             SheetAction(icon: "ic_forward", title: localized("Move right")) { ed.moveClip(1) },

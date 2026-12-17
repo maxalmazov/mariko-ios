@@ -654,3 +654,42 @@
 "Whole photo" = "Фото целиком";
 "Motion length" = "Длительность движения";
 "Transition: %@" = "Переход: %@";
+
+/* Text titles */
+"Add a text title at the playhead" = "Добавить текст на месте курсора";
+"Add title" = "Добавить текст";
+"Animation length" = "Длительность анимации";
+"Background color" = "Цвет фона";
+"Delete title" = "Удалить текст";
+"Double tap to edit the title." = "Дважды коснитесь, чтобы изменить текст.";
+"Drag the title on the video to move it, pinch to resize, turn with two fingers." = "Перетащите текст на видео, чтобы сдвинуть его; сведите пальцы, чтобы изменить размер; поверните двумя пальцами.";
+"Duplicate title" = "Копия текста";
+"End the title at the playhead" = "Закончить текст на месте курсора";
+"No animation" = "Без анимации";
+"Rise" = "Подъём";
+"Start the title at the playhead" = "Начать текст на месте курсора";
+"Text" = "Текст";
+"Text titles are separate from subtitles: put any text anywhere for any time." = "Текст — отдельно от субтитров: любая надпись в любом месте кадра на любое время.";
+"Title" = "Текст";
+"Title background" = "Фон текста";
+"Title size" = "Размер текста";
+"Title text" = "Текст надписи";
+"Title: %@" = "Надпись: %@";
+
+/* Auto reframe */
+"Auto reframe 9:16" = "Авто-кадр 9:16";
+"Auto reframe works with video parts." = "Авто-кадр работает с видео, не с фото.";
+"Find faces" = "Найти лица";
+"Find faces again" = "Найти лица заново";
+"Find faces and follow them in 9:16" = "Найти лица и следить за ними в 9:16";
+"Follow faces" = "Следить за лицами";
+"Follow faces in a vertical frame" = "Кадр следит за лицами в вертикальном формате";
+"Following faces" = "Отслеживание лиц";
+"Format switched to 9:16" = "Формат переключён на 9:16";
+"Looking for faces in the part" = "Ищем лица в части";
+"No faces found: the frame stays in the middle." = "Лиц не найдено: кадр остаётся по центру.";
+"On: the frame follows faces" = "Включено: кадр следит за лицами";
+"Shift the frame" = "Сдвиг кадра";
+"Shift the frame left or right" = "Сдвинуть кадр влево или вправо";
+"The frame follows the most noticeable face: the largest one near the middle. It does not know who is speaking." = "Кадр следит за самым заметным лицом — крупным и ближе к центру. Кто говорит, приложение не определяет.";
+"The path is used when the format is 9:16." = "Траектория применяется, когда формат 9:16.";

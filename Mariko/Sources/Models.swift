@@ -132,6 +132,10 @@ struct Clip: Codable, Identifiable, Equatable {
     var photoMotionDuration: Double?
     /// Photo: zoom and view keys, times from the part start.
     var keys: [MotionKey] = []
+    /// Face-following window for a 9:16 frame (source times), whether it is used, and a manual shift.
+    var reframe: [ReframeKey] = []
+    var reframeOn = false
+    var reframeOffset: Double = 0
 
     init(file: String, name: String, duration: Double, srcStart: Double, srcDuration: Double,
          dispW: Double, dispH: Double, hasAudio: Bool) {
@@ -171,6 +175,9 @@ struct Clip: Codable, Identifiable, Equatable {
         photoMotion = try c.decodeIfPresent(Int.self, forKey: .photoMotion) ?? 0
         photoMotionDuration = try c.decodeIfPresent(Double.self, forKey: .photoMotionDuration)
         keys = try c.decodeIfPresent([MotionKey].self, forKey: .keys) ?? []
+        reframe = try c.decodeIfPresent([ReframeKey].self, forKey: .reframe) ?? []
+        reframeOn = try c.decodeIfPresent(Bool.self, forKey: .reframeOn) ?? false
+        reframeOffset = try c.decodeIfPresent(Double.self, forKey: .reframeOffset) ?? 0
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -1109,6 +1116,8 @@ struct Project: Codable, Identifiable {
     /// Videos in small windows over the main one.
     var overlays: [OverlayItem] = []
     var stickers: [Sticker] = []
+    /// Free text titles (not subtitles).
+    var titles: [TextTitle] = []
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
 
@@ -1141,6 +1150,7 @@ struct Project: Codable, Identifiable {
         p.burn = true
         p.quality = 0
         p.stickers = []
+        p.titles = []
         for i in p.clips.indices {
             p.clips[i].name = ""
             p.clips[i].cues = []
@@ -1210,6 +1220,7 @@ struct Project: Codable, Identifiable {
         videoFx = try c.decodeIfPresent(Int.self, forKey: .videoFx) ?? 0
         overlays = try c.decodeIfPresent([OverlayItem].self, forKey: .overlays) ?? []
         stickers = try c.decodeIfPresent([Sticker].self, forKey: .stickers) ?? []
+        titles = try c.decodeIfPresent([TextTitle].self, forKey: .titles) ?? []
     }
 
     /// The audio track whose subtitles replace the video's at global time t.

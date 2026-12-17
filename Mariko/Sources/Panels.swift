@@ -16,6 +16,7 @@ struct PanelHost: View {
         case .overlay: return localized("Video overlay")
         case .filters: return localized("Filters")
         case .stickers: return localized("Stickers")
+        case .titles: return localized("Text")
         default: return localized("Subtitles")
         }
     }
@@ -38,6 +39,7 @@ struct PanelHost: View {
                     case .overlay: OverlayPanel(ed: ed, onPick: onPickOverlay)
                     case .filters: FiltersPanel(ed: ed)
                     case .stickers: StickersPanel(ed: ed)
+                    case .titles: TitlesPanel(ed: ed)
                     }
                 }
                 .padding(.bottom, 12)

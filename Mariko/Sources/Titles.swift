@@ -1,0 +1,472 @@
+import CoreImage
+import SwiftUI
+import os
+
+/// A free text title on the video: its own element with its own time, place and look. Unlike
+/// subtitles it is not tied to speech, is not exported as a subtitle track and is not recognized.
+struct TextTitle: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var text: String
+    var start: Double
+    var end: Double
+    /// Font, size, color, outline, box, position (posXPct, posPct) and rotation. Word highlighting is off.
+    var style: StyleSettings
+    /// Appearance and disappearance: see `TitleAnimation.names`.
+    var anim = 1
+    var animDuration = 0.4
+
+    init(text: String, start: Double, end: Double, style: StyleSettings = TextTitle.defaultStyle) {
+        self.text = text
+        self.start = start
+        self.end = end
+        var s = style
+        s.hlMode = 0
+        self.style = s
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        start = try c.decodeIfPresent(Double.self, forKey: .start) ?? 0
+        end = try c.decodeIfPresent(Double.self, forKey: .end) ?? start + 3
+        style = try c.decodeIfPresent(StyleSettings.self, forKey: .style) ?? TextTitle.defaultStyle
+        style.hlMode = 0
+        anim = try c.decodeIfPresent(Int.self, forKey: .anim) ?? 1
+        animDuration = try c.decodeIfPresent(Double.self, forKey: .animDuration) ?? 0.4
+    }
+
+    static var defaultStyle: StyleSettings {
+        var s = StyleSettings()
+        s.family = "asset:Montserrat-ExtraBold"
+        s.bold = true
+        s.sizePct = 8
+        s.posPct = 30
+        s.posXPct = 50
+        s.maxWidthPct = 85
+        s.hlMode = 0
+        s.outline = true
+        s.boxOpacity = 0
+        return s
+    }
+
+    func isVisible(at t: Double) -> Bool { t >= start && t < end && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+/// Appearance and disappearance of titles; the same numbers drive preview and export.
+enum TitleAnimation {
+    static let names = ["No animation", "Fade", "Rise", "Pop"]
+
+    struct Look: Equatable {
+        var alpha: Double = 1
+        var scale: Double = 1
+        /// Shift down, fraction of the frame height.
+        var dy: Double = 0
+    }
+
+    /// How a title looks `t` seconds after its start.
+    static func look(_ title: TextTitle, at t: Double) -> Look {
+        let length = max(0.01, title.end - title.start)
+        let d = min(max(0.05, title.animDuration), length / 2)
+        // 0 at the edges of the title, 1 after the appearance and before the disappearance.
+        let k = max(0, min(1, min(t / d, (length - t) / d)))
+        let e = 1 - pow(1 - k, 3)
+        switch title.anim {
+        case 1: return Look(alpha: e)
+        case 2: return Look(alpha: e, dy: 0.04 * (1 - e))
+        case 3: return Look(alpha: min(1, k * 2), scale: 0.6 + 0.4 * e + 0.08 * sin(.pi * e))
+        default: return Look()
+        }
+    }
+}
+
+/// Title pictures, made by the subtitle renderer and kept for a few titles and sizes.
+enum TitleImages {
+    static let capacity = 24
+
+    private struct State {
+        var items: [String: SubtitleRenderer.Result] = [:]
+        var order: [String] = []
+    }
+
+    /// `uncheckedState`: results hold immutable CGImages; the dictionary is only touched under the lock.
+    private static let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    private static func key(_ title: TextTitle, _ canvas: CGSize) -> String? {
+        guard let data = try? JSONEncoder().encode(title.style) else { return nil }
+        return "\(title.text.hashValue)|\(data.hashValue)|\(Int(canvas.width))x\(Int(canvas.height))"
+    }
+
+    /// The picture of a title on a canvas of `canvas` pixels, positioned by its style.
+    static func render(_ title: TextTitle, canvas: CGSize) -> SubtitleRenderer.Result? {
+        let k = key(title, canvas)
+        if let k, let hit = state.withLockUnchecked({ s -> SubtitleRenderer.Result? in
+            guard let r = s.items[k] else { return nil }
+            s.order.removeAll { $0 == k }
+            s.order.append(k)
+            return r
+        }) { return hit }
+        guard let r = SubtitleRenderer.render(title.text, style: title.style, canvas: canvas, active: -1) else { return nil }
+        if let k {
+            state.withLockUnchecked { s in
+                s.items[k] = r
+                s.order.removeAll { $0 == k }
+                s.order.append(k)
+                while s.order.count > capacity { s.items.removeValue(forKey: s.order.removeFirst()) }
+            }
+        }
+        return r
+    }
+
+    static var count: Int { state.withLockUnchecked { $0.items.count } }
+
+    static func purge() {
+        state.withLockUnchecked { s in
+            s.items.removeAll()
+            s.order.removeAll()
+        }
+    }
+}
+
+/// Titles drawn by the export compositor.
+final class TitleTrack: Sendable {
+    let titles: [TextTitle]
+
+    init(_ titles: [TextTitle]) { self.titles = titles }
+
+    func draw(over base: CIImage, at t: Double, canvas size: CGSize) -> CIImage {
+        var out = base
+        for title in titles where title.isVisible(at: t) {
+            guard let r = TitleImages.render(title, canvas: size) else { continue }
+            let look = TitleAnimation.look(title, at: t - title.start)
+            guard look.alpha > 0.001 else { continue }
+            var img = CIImage(cgImage: r.image)
+            // Core Image origin is bottom-left; rotation is clockwise on screen.
+            let cy = size.height - r.center.y - CGFloat(look.dy) * size.height
+            img = img.transformed(by: CGAffineTransform(translationX: -r.size.width / 2, y: -r.size.height / 2)
+                .concatenating(CGAffineTransform(scaleX: look.scale, y: look.scale))
+                .concatenating(CGAffineTransform(rotationAngle: -r.rotation * .pi / 180))
+                .concatenating(CGAffineTransform(translationX: r.center.x, y: cy)))
+            if look.alpha < 0.999 {
+                img = img.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(look.alpha))])
+            }
+            out = img.composited(over: out)
+        }
+        return out
+    }
+}
+
+// MARK: - Editing
+
+extension Editor {
+    var titleIndex: Int? { selectedTitle.flatMap { id in project.titles.firstIndex { $0.id == id } } }
+
+    /// Title at the playhead, preferring the selected one.
+    var titleAtPlayhead: Int? {
+        if let i = titleIndex, project.titles[i].isVisible(at: pos) { return i }
+        return project.titles.indices.last { project.titles[$0].isVisible(at: pos) }
+    }
+
+    func addTitle() {
+        guard !project.clips.isEmpty else {
+            showToast(localized("Add a video first"))
+            return
+        }
+        pause()
+        pushUndo()
+        let start = min(pos, max(0, total - 0.5))
+        var style = TextTitle.defaultStyle
+        // A new title goes a little lower than the last one so they do not cover each other.
+        if let last = project.titles.last(where: { $0.end > start && $0.start < start + 3 }) {
+            style.posPct = min(90, last.style.posPct + 12)
+        }
+        let t = TextTitle(text: localized("Title"), start: start, end: min(total, start + 3), style: style)
+        project.titles.append(t)
+        selectedTitle = t.id
+        scheduleAutosave()
+    }
+
+    func updateTitle(undo: Bool = true, _ change: (inout TextTitle) -> Void) {
+        guard let i = titleIndex else { return }
+        if undo { pushUndo() }
+        change(&project.titles[i])
+        project.titles[i].style.hlMode = 0
+        if project.titles[i].end - project.titles[i].start < 0.2 { project.titles[i].end = project.titles[i].start + 0.2 }
+        scheduleAutosave()
+    }
+
+    func deleteTitle() {
+        guard let i = titleIndex else { return }
+        pushUndo()
+        project.titles.remove(at: i)
+        selectedTitle = nil
+        scheduleAutosave()
+    }
+
+    func duplicateTitle() {
+        guard let i = titleIndex else { return }
+        pushUndo()
+        var copy = project.titles[i]
+        copy.id = UUID()
+        let len = copy.end - copy.start
+        copy.start = min(project.titles[i].end, max(0, total - 0.2))
+        copy.end = min(total, copy.start + len)
+        project.titles.append(copy)
+        selectedTitle = copy.id
+        scheduleAutosave()
+    }
+}
+
+// MARK: - Preview
+
+/// Titles over the player, drawn from the same pictures and animation numbers as the export.
+/// The selected title can be moved, resized and turned with gestures.
+struct TitleOverlay: View {
+    @ObservedObject var ed: Editor
+    @ObservedObject private var clock: Clock
+    let size: CGSize
+    @Environment(\.displayScale) private var scale
+    @State private var dragStart: (x: Double, y: Double)?
+    @State private var pinchStart: Double?
+    @State private var rotateStart: Double?
+
+    init(ed: Editor, size: CGSize) {
+        _ed = ObservedObject(wrappedValue: ed)
+        _clock = ObservedObject(wrappedValue: ed.clock)
+        self.size = size
+    }
+
+    var body: some View {
+        let t = clock.t
+        ZStack {
+            ForEach(ed.project.titles.filter { $0.isVisible(at: t) }) { title in
+                titleView(title, at: t)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func titleView(_ title: TextTitle, at t: Double) -> some View {
+        let canvas = CGSize(width: size.width * scale, height: size.height * scale)
+        if let r = TitleImages.render(title, canvas: canvas) {
+            let look = TitleAnimation.look(title, at: t - title.start)
+            let selected = ed.panel == .titles && ed.selectedTitle == title.id
+            Image(decorative: r.image, scale: scale)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
+                .scaleEffect(look.scale)
+                .rotationEffect(.degrees(r.rotation))
+                .opacity(look.alpha)
+                .contentShape(Rectangle())
+                .gesture(drag(title).simultaneously(with: pinch(title)).simultaneously(with: turn(title)))
+                .onTapGesture {
+                    ed.pause()
+                    ed.selectedTitle = title.id
+                    ed.panel = .titles
+                }
+                .accessibilityElement()
+                .accessibilityLabel(localized("Title: %@", title.text))
+                .accessibilityHint(localized("Double tap to edit the title."))
+                .position(x: r.center.x / scale, y: r.center.y / scale + CGFloat(look.dy) * size.height)
+        }
+    }
+
+    private func select(_ title: TextTitle) {
+        if ed.selectedTitle != title.id || ed.panel != .titles {
+            ed.selectedTitle = title.id
+            ed.panel = .titles
+        }
+    }
+
+    private func drag(_ title: TextTitle) -> some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { v in
+                if dragStart == nil {
+                    ed.pause()
+                    select(title)
+                    ed.pushUndo()
+                    dragStart = (title.style.posXPct, title.style.posPct)
+                }
+                guard let s = dragStart else { return }
+                let dx = Double(v.translation.width / size.width) * 100
+                let dy = Double(v.translation.height / size.height) * 100
+                ed.updateTitle(undo: false) { t in
+                    t.style.posXPct = max(0, min(100, s.x + dx))
+                    t.style.posPct = max(0, min(100, s.y + dy))
+                }
+            }
+            .onEnded { _ in dragStart = nil }
+    }
+
+    private func pinch(_ title: TextTitle) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                if pinchStart == nil {
+                    select(title)
+                    ed.pushUndo()
+                    pinchStart = title.style.sizePct
+                }
+                let size = max(2, min(30, (pinchStart ?? 8) * v.magnification))
+                ed.updateTitle(undo: false) { $0.style.sizePct = size }
+            }
+            .onEnded { _ in pinchStart = nil }
+    }
+
+    private func turn(_ title: TextTitle) -> some Gesture {
+        RotateGesture()
+            .onChanged { v in
+                if rotateStart == nil {
+                    select(title)
+                    ed.pushUndo()
+                    rotateStart = title.style.rotDeg
+                }
+                var r = (rotateStart ?? 0) + v.rotation.degrees
+                if r > 180 { r -= 360 }
+                if r < -180 { r += 360 }
+                if abs(r) < 4 { r = 0 }
+                let deg = r.rounded()
+                ed.updateTitle(undo: false) { $0.style.rotDeg = deg }
+            }
+            .onEnded { _ in rotateStart = nil }
+    }
+}
+
+// MARK: - Panel
+
+struct TitlesPanel: View {
+    @ObservedObject var ed: Editor
+    @State private var text = ""
+    @State private var size: Double = 8
+    @State private var box: Double = 0
+    @State private var animLength: Double = 0.4
+    @FocusState private var editing: Bool
+
+    private static let colors: [UInt32] = [0xFFFFFFFF, 0xFF000000, 0xFFFFE600, 0xFFFF4D4D, 0xFF4DA3FF, 0xFF3DDC84, 0xFFE9449F, 0xFFFF8A1F]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let i = ed.titleIndex {
+                settings(ed.project.titles[i])
+            } else {
+                MText(localized("Text titles are separate from subtitles: put any text anywhere for any time."), size: 13, color: Theme.text2)
+            }
+            HStack(spacing: 8) {
+                ActionChip(icon: "ic_add", label: localized("Add title")) { ed.addTitle() }
+                    .accessibilityLabel(localized("Add a text title at the playhead"))
+                if ed.titleIndex != nil {
+                    IconButton(icon: "ic_list", label: localized("Duplicate title")) { ed.duplicateTitle() }
+                    IconButton(icon: "ic_delete", tint: Theme.danger, label: localized("Delete title")) { ed.deleteTitle() }
+                }
+            }
+        }
+        .onAppear(perform: sync)
+        .onChange(of: ed.selectedTitle) { _, _ in sync() }
+        .onChange(of: editing) { _, now in
+            if !now { commitText() }
+        }
+    }
+
+    private func sync() {
+        guard let i = ed.titleIndex else { return }
+        let t = ed.project.titles[i]
+        text = t.text
+        size = t.style.sizePct
+        box = t.style.boxOpacity
+        animLength = t.animDuration
+    }
+
+    private func commitText() {
+        guard let i = ed.titleIndex, ed.project.titles[i].text != text else { return }
+        let value = text
+        ed.updateTitle { $0.text = value }
+    }
+
+    @ViewBuilder
+    private func settings(_ t: TextTitle) -> some View {
+        TextField(localized("Title text"), text: $text, axis: .vertical)
+            .focused($editing)
+            .lineLimit(1...4)
+            .font(AppFont.regular(16))
+            .foregroundStyle(Theme.text)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
+            .onSubmit(commitText)
+            .accessibilityLabel(localized("Title text"))
+        HStack(spacing: 8) {
+            ActionChip(icon: "ic_back", label: localized("Start here")) {
+                let p = ed.pos
+                ed.updateTitle { if p < $0.end - 0.2 { $0.start = p } }
+            }
+            .accessibilityLabel(localized("Start the title at the playhead"))
+            ActionChip(icon: "ic_forward", label: localized("End here")) {
+                let p = ed.pos
+                ed.updateTitle { if p > $0.start + 0.2 { $0.end = p } }
+            }
+            .accessibilityLabel(localized("End the title at the playhead"))
+        }
+        MText(TimeFmt.clock(t.start) + " – " + TimeFmt.clock(t.end), size: 12, color: Theme.text2)
+        MText(localized("Font"), size: 13, color: Theme.text2)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(StyleSettings.fonts.indices, id: \.self) { k in
+                    let f = StyleSettings.fonts[k]
+                    Chip(label: localized(f.0), selected: t.style.family == f.1) { ed.updateTitle { $0.style.family = f.1 } }
+                }
+            }
+        }
+        SliderRow(title: localized("Size"), range: 2...30, step: 0.5, value: $size, format: { String(format: "%.1f", $0) }) {
+            let v = size
+            ed.updateTitle { $0.style.sizePct = v }
+        }
+        .accessibilityLabel(localized("Title size"))
+        MText(localized("Color"), size: 13, color: Theme.text2)
+        colorRow(selected: t.style.textColor, label: localized("Text color")) { c in ed.updateTitle { $0.style.textColor = c } }
+        HStack(spacing: 8) {
+            Chip(label: localized("Outline"), selected: t.style.outline) { ed.updateTitle { $0.style.outline.toggle() } }
+            Chip(label: localized("Bold"), selected: t.style.bold) { ed.updateTitle { $0.style.bold.toggle() } }
+            Chip(label: localized("Italic"), selected: t.style.italic) { ed.updateTitle { $0.style.italic.toggle() } }
+        }
+        SliderRow(title: localized("Background"), range: 0...100, step: 5, value: $box, format: { "\(Int($0))%" }) {
+            let v = box
+            ed.updateTitle { $0.style.boxOpacity = v }
+        }
+        .accessibilityLabel(localized("Title background"))
+        if t.style.boxOpacity > 0 {
+            colorRow(selected: t.style.boxColor, label: localized("Background color")) { c in ed.updateTitle { $0.style.boxColor = c } }
+        }
+        MText(localized("Animation"), size: 13, color: Theme.text2)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(TitleAnimation.names.indices, id: \.self) { k in
+                    Chip(label: localized(TitleAnimation.names[k]), selected: t.anim == k) { ed.updateTitle { $0.anim = k } }
+                }
+            }
+        }
+        if t.anim != 0 {
+            SliderRow(title: localized("Animation length"), range: 0.1...2, step: 0.1, value: $animLength,
+                      format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                let v = animLength
+                ed.updateTitle { $0.animDuration = v }
+            }
+            .accessibilityLabel(localized("Animation length"))
+        }
+        MText(localized("Drag the title on the video to move it, pinch to resize, turn with two fingers."), size: 12, color: Theme.text2)
+    }
+
+    private func colorRow(selected: UInt32, label: String, _ pick: @escaping (UInt32) -> Void) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(Self.colors, id: \.self) { c in
+                    Button { pick(c) } label: {
+                        Circle()
+                            .fill(Color(argb: c))
+                            .frame(width: 30, height: 30)
+                            .overlay(Circle().stroke(selected == c ? Theme.accent : Theme.text2.opacity(0.4), lineWidth: selected == c ? 3 : 1))
+                    }
+                    .accessibilityLabel(label + " " + String(format: "#%06X", c & 0xFFFFFF))
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}

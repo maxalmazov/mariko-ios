@@ -23,7 +23,7 @@ for f in sources:
         keys.update(unescape(k) for k in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)))
     for m in re.finditer(r'static let fonts: \[\(String, String\)\] = \[(.*?)\n    \]', text, re.S):
         keys.update(unescape(k) for k in re.findall(r'\(\s*"((?:[^"\\]|\\.)*)"\s*,', m.group(1)))
-    for m in re.finditer(r'private let (?:tabs1|tabs2)\s*=\s*\[(.*?)\]', text, re.S):
+    for m in re.finditer(r'private let (?:tabs1|tabs2|subtitleNames)\s*=\s*\[(.*?)\]', text, re.S):
         keys.update(unescape(k) for k in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)))
     for m in re.finditer(r'private let locales = \[(.*?)\]\n', text, re.S):
         keys.update(unescape(k) for k in re.findall(r',\s*"((?:[^"\\]|\\.)*)"\)', m.group(1)))

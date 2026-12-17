@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 enum Panel: Equatable {
-    case video, captions, style, sound, overlay, filters, stickers
+    case video, captions, style, sound, overlay, filters, stickers, titles
 }
 
 /// The playhead time. Only the views that must follow it live (timeline, time label, preview layers)
@@ -100,6 +100,7 @@ final class Editor: ObservableObject {
     @Published var selectedOverlay: Int?
     /// Selected sticker id, and the stickers panel tab (0 settings, 1 library) and pack.
     @Published var selectedSticker: UUID?
+    @Published var selectedTitle: UUID?
     @Published var stickerTab = 1
     @Published var stickerPack = 1
     /// Filters panel: color or style tab, and "apply to all parts".
@@ -393,6 +394,7 @@ final class Editor: ObservableObject {
         if let s = selectedAudio, s >= project.audios.count { selectedAudio = nil }
         if let s = selectedOverlay, s >= project.overlays.count { selectedOverlay = nil }
         if let id = selectedSticker, !project.stickers.contains(where: { $0.id == id }) { selectedSticker = nil }
+        if let id = selectedTitle, !project.titles.contains(where: { $0.id == id }) { selectedTitle = nil }
         pos = min(pos, total)
         clipsChanged()
     }
@@ -471,6 +473,7 @@ final class Editor: ObservableObject {
         selectedAudio = nil
         selectedOverlay = nil
         selectedSticker = nil
+        selectedTitle = nil
     }
 
     func newProject() {

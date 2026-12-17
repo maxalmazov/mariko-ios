@@ -7,6 +7,7 @@ struct EditableContent: Equatable {
     var audios: [AudioTrack]
     var overlays: [OverlayItem]
     var stickers: [Sticker]
+    var titles: [TextTitle]
     var origVolPct: Double
     var videoFx: Int
 
@@ -15,6 +16,7 @@ struct EditableContent: Equatable {
         audios = project.audios
         overlays = project.overlays
         stickers = project.stickers
+        titles = project.titles
         origVolPct = project.origVolPct
         videoFx = project.videoFx
     }
@@ -24,6 +26,7 @@ struct EditableContent: Equatable {
         project.audios = audios
         project.overlays = overlays
         project.stickers = stickers
+        project.titles = titles
         project.origVolPct = origVolPct
         project.videoFx = videoFx
     }

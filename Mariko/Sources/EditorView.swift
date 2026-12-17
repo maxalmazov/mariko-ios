@@ -217,6 +217,7 @@ struct EditorView: View {
                     ToolItem(icon: "ic_music", label: localized("Sound")) { ed.panel = .sound }
                     ToolItem(icon: "ic_overlay", label: localized("Overlay")) { ed.panel = .overlay }
                     ToolItem(icon: "ic_sticker", label: localized("Stickers")) { ed.panel = .stickers }
+                    ToolItem(icon: "ic_style", label: localized("Text")) { ed.panel = .titles }
                     ToolItem(icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters }
                 }
                 .padding(.horizontal, 8)
