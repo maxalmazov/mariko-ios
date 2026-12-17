@@ -72,6 +72,8 @@ struct MainLayer: Sendable {
     let outLength: Double
     /// Set for a photo part: drawn from the image instead of a video frame.
     var photo: PhotoSource? = nil
+    /// Set for a part that follows faces in a vertical frame.
+    var reframe: ReframeLayer? = nil
 
     var hasCrop: Bool { crop[0] > 0.001 || crop[1] > 0.001 || crop[2] < 0.999 || crop[3] < 0.999 }
 }
@@ -114,8 +116,11 @@ final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     let overlays: [OverlayLayer]
     let subtitles: SubtitleTrack?
     let stickers: StickerTrack?
+    let titles: TitleTrack?
 
-    init(timeRange: CMTimeRange, main: MainLayer, overlays: [OverlayLayer], subtitles: SubtitleTrack?, stickers: StickerTrack?) {
+    init(timeRange: CMTimeRange, main: MainLayer, overlays: [OverlayLayer], subtitles: SubtitleTrack?, stickers: StickerTrack?,
+         titles: TitleTrack? = nil) {
+        self.titles = titles
         self.timeRange = timeRange
         self.main = main
         self.overlays = overlays
@@ -264,6 +269,18 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
             let r = CGRect(x: m.crop[0] * w, y: (1 - m.crop[3]) * h, width: (m.crop[2] - m.crop[0]) * w, height: (m.crop[3] - m.crop[1]) * h)
             v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
         }
+        if let rf = m.reframe {
+            // Vertical frame: only the window that follows the faces is shown, filling the height.
+            let width = Reframe.windowWidth(sourceAspect: v.extent.width / max(1, v.extent.height), outputAspect: size.width / max(1, size.height))
+            if width < 0.999 {
+                let srcT = rf.srcStart + (time - m.clipStart) * rf.speed
+                let c = Reframe.center(rf.keys, at: srcT, offset: rf.offset, width: width)
+                let ww = v.extent.width * width
+                let x = v.extent.minX + c * v.extent.width - ww / 2
+                let r = CGRect(x: x, y: v.extent.minY, width: ww, height: v.extent.height)
+                v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+            }
+        }
         if let photo = m.photo {
             // Slow zoom / pan: the part of the photo shown at this moment.
             let st = PhotoMotion.state(of: photo.keys, at: time - m.clipStart)
@@ -395,6 +412,9 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                 if let st = inst.stickers {
                     image = st.draw(over: image, at: t, canvas: size)
                 }
+                if let titles = inst.titles {
+                    image = titles.draw(over: image, at: t, canvas: size)
+                }
                 if let subs = inst.subtitles, let sub = subs.image(at: t, canvas: size) {
                     image = sub.composited(over: image)
                 }
@@ -458,7 +478,7 @@ enum CompositionBuilder {
     private static func ticks(_ t: CMTime) -> Int64 { CMTimeConvertScale(t, timescale: scale, method: .roundHalfAwayFromZero).value }
 
     static func build(project: Project, renderSize: CGSize, fps: Int, subtitles: SubtitleTrack?,
-                      stickers: StickerTrack? = nil) async throws -> Built {
+                      stickers: StickerTrack? = nil, titles: TitleTrack? = nil) async throws -> Built {
         let clips = project.clips
         let comp = AVMutableComposition()
         guard let vTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
@@ -469,9 +489,14 @@ enum CompositionBuilder {
         var cursor = CMTime.zero
         for (i, clip) in clips.enumerated() {
             if clip.isPhoto {
-                // A photo has no media in the composition: empty time that the compositor fills with the image.
+                // A photo slot holds a stretched blank video (empty time at the end of a composition does
+                // not count); the compositor draws the photo there and never asks for the blank frames.
                 let length = cm(max(0.1, clip.duration))
-                vTrack.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                let blank = AVURLAsset(url: try await BlankVideo.shared.url)
+                guard let blankTrack = try await blank.loadTracks(withMediaType: .video).first else { throw EditorError.noVideoTrack }
+                let blankRange = CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1))
+                try vTrack.insertTimeRange(blankRange, of: blankTrack, at: cursor)
+                vTrack.scaleTimeRange(CMTimeRange(start: cursor, duration: blankRange.duration), toDuration: length)
                 aTrack?.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
                 layout.mains.append(.init(range: CMTimeRange(start: cursor, duration: length), trackID: vTrack.trackID,
                                           orientation: .up, clipIndex: i))
@@ -591,14 +616,14 @@ enum CompositionBuilder {
         mix.inputParameters = params
         layout.end = comp.duration
         let video = videoComposition(project: project, layout: layout, renderSize: renderSize, fps: fps,
-                                     subtitles: subtitles, stickers: stickers)
+                                     subtitles: subtitles, stickers: stickers, titles: titles)
         return Built(asset: comp, video: video, audioMix: params.isEmpty ? nil : mix, layout: layout)
     }
 
     /// Instructions for the current visual settings: the timeline is split at every clip and window border,
     /// tiled without gaps up to the end of the composition.
     static func videoComposition(project: Project, layout: TrackLayout, renderSize: CGSize, fps: Int,
-                                 subtitles: SubtitleTrack?, stickers: StickerTrack?) -> AVMutableVideoComposition {
+                                 subtitles: SubtitleTrack?, stickers: StickerTrack?, titles: TitleTrack? = nil) -> AVMutableVideoComposition {
         let clips = project.clips
         let overlays: [(range: CMTimeRange, layer: OverlayLayer)] = layout.overlays.compactMap { slot in
             guard project.overlays.indices.contains(slot.overlayIndex) else { return nil }
@@ -619,7 +644,9 @@ enum CompositionBuilder {
                                   clipStart: slot.range.start.seconds, clipDuration: slot.range.duration.seconds,
                                   inMode: clip.trans, inLength: clip.transDur,
                                   outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
-                                  photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil)
+                                  photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil,
+                                  reframe: clip.reframeOn && !clip.isPhoto && !clip.reframe.isEmpty && Reframe.isVertical(renderSize)
+                                      ? ReframeLayer(keys: clip.reframe, offset: clip.reframeOffset, srcStart: clip.srcStart, speed: clip.speed) : nil)
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
             if n == layout.mains.count - 1 { b = max(b, endTicks) }
@@ -633,7 +660,8 @@ enum CompositionBuilder {
                 if r.duration.value <= 0 { continue }
                 let mid = r.start.seconds + r.duration.seconds / 2
                 let active = overlays.filter { mid >= $0.range.start.seconds && mid < $0.range.end.seconds }.map(\.layer)
-                instructions.append(FrameInstruction(timeRange: r, main: layer, overlays: active, subtitles: subtitles, stickers: stickers))
+                instructions.append(FrameInstruction(timeRange: r, main: layer, overlays: active, subtitles: subtitles, stickers: stickers,
+                                                     titles: titles))
             }
         }
         let video = AVMutableVideoComposition()
@@ -815,7 +843,8 @@ enum Exporter {
         let cues = project.globalCues()
         let subs = options.subtitles.burns ? SubtitleTrack(cues: cues, style: style) : nil
         let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs,
-                                                       stickers: project.stickers.isEmpty ? nil : StickerTrack(project.stickers))
+                                                       stickers: project.stickers.isEmpty ? nil : StickerTrack(project.stickers),
+                                                       titles: project.titles.isEmpty ? nil : TitleTrack(project.titles))
         try Task.checkCancellation()
         let total = built.asset.duration.seconds
         let wantsTrack = options.subtitles.addsTrack

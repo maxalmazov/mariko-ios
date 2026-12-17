@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import Foundation
 import ImageIO
@@ -245,5 +246,66 @@ extension Editor {
             c.photoMotionDuration = duration
             c.keys = PhotoMotion.keys(kind: kind, duration: min(duration ?? c.duration, c.duration))
         }
+    }
+}
+
+/// A tiny black video that holds the place of photo parts in the composition. AVFoundation does not
+/// count empty time at the end of a composition, so each photo slot is this file stretched to its length;
+/// its frames are never shown (the compositor draws the photo and does not ask for them).
+actor BlankVideo {
+    static let shared = BlankVideo()
+    static let fileName = "mariko-blank-v1.mp4"
+
+    private var ready: URL?
+
+    var url: URL {
+        get async throws {
+            if let ready, FileManager.default.fileExists(atPath: ready.path) { return ready }
+            let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            let url = dir.appendingPathComponent(Self.fileName)
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try await Self.write(to: url)
+            }
+            ready = url
+            return url
+        }
+    }
+
+    private static func write(to url: URL) async throws {
+        let tmp = url.deletingLastPathComponent().appendingPathComponent("blank-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let side = 64
+        let writer = try AVAssetWriter(outputURL: tmp, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: side, AVVideoHeightKey: side,
+        ])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: side, kCVPixelBufferHeightKey as String: side,
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        writer.startSession(atSourceTime: .zero)
+        for i in 0..<2 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+            guard let pool = adaptor.pixelBufferPool else { throw CocoaError(.fileWriteUnknown) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            guard let buffer else { throw CocoaError(.fileWriteUnknown) }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer) {
+                memset(base, 0, CVPixelBufferGetBytesPerRow(buffer) * side)
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 2))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        // Moved into place only when complete, so a half-written file is never used.
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: tmp, to: url)
     }
 }
