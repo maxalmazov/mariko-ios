@@ -160,7 +160,7 @@ struct TimeoutRaceTests {
         let timerCancelled = Gate()
         let value: Int = try await withCheckedThrowingContinuation { c in
             race.install(c)
-            let work = Task { race.finish(.success(3)) }
+            let work = Task { _ = race.finish(.success(3)) }
             let timer = Task {
                 while !Task.isCancelled { await Task.yield() }
                 timerCancelled.open()
