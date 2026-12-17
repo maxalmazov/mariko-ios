@@ -162,7 +162,6 @@ enum ProjectStore {
 
 /// Frames for the timeline film strip, generated on demand and cached.
 @MainActor
-@MainActor
 final class FilmStrip: ObservableObject {
     static let shared = FilmStrip()
     /// Bumped (at most ~6 times a second) when new frames arrive.
