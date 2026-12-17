@@ -657,28 +657,12 @@ enum Exporter {
         }
         writer.startSession(atSourceTime: .zero)
         let cancel = CancelFlag()
-        let outcomes: [DrainOutcome] = await withTaskCancellationHandler {
-            await withTaskGroup(of: DrainOutcome.self) { group in
-                for (n, pair) in pairs.enumerated() {
-                    let source = ReaderSource(output: pair.0)
-                    let sink = WriterSink(input: pair.1, writer: writer)
-                    let report: @Sendable (Double) -> Void = n == 0 ? { t in progress(min(1, max(0, t / max(0.1, total)))) } : { _ in }
-                    group.addTask {
-                        await drain(source, into: sink, label: "stream\(n)", stallTimeout: stallTimeout,
-                                    isCancelled: { cancel.isSet }, onTime: report)
-                    }
-                }
-                var all: [DrainOutcome] = []
-                for await outcome in group {
-                    all.append(outcome)
-                    // One failed stream ends the export: stop the others instead of waiting for them.
-                    if outcome != .finished { cancel.set() }
-                }
-                return all
-            }
-        } onCancel: {
+        let streams: [(ReaderSource, WriterSink)] = pairs.map { (ReaderSource(output: $0.0), WriterSink(input: $0.1, writer: writer)) }
+        let outcomes: [DrainOutcome] = await withTaskCancellationHandler(operation: {
+            await runStreams(streams, total: total, stallTimeout: stallTimeout, cancel: cancel, progress: progress)
+        }, onCancel: {
             cancel.set()
-        }
+        })
         if Task.isCancelled || outcomes.contains(.cancelled) && !outcomes.contains(where: { $0 == .appendFailed || $0 == .stalled }) {
             reader.cancelReading()
             writer.cancelWriting()
@@ -703,6 +687,30 @@ enum Exporter {
         await writer.finishWriting()
         guard writer.status == .completed else {
             throw ExportError.writerFailed(writer.error?.localizedDescription ?? "finish")
+        }
+    }
+
+    /// Drains every stream at once; the first stream that does not finish normally stops the others.
+    private static func runStreams(_ streams: [(ReaderSource, WriterSink)], total: Double, stallTimeout: Double,
+                                   cancel: CancelFlag, progress: @escaping @Sendable (Double) -> Void) async -> [DrainOutcome] {
+        await withTaskGroup(of: DrainOutcome.self, returning: [DrainOutcome].self) { group in
+            for (n, stream) in streams.enumerated() {
+                let source: ReaderSource = stream.0
+                let sink: WriterSink = stream.1
+                let isFirst = n == 0
+                let label = "stream\(n)"
+                group.addTask {
+                    await drain(source, into: sink, label: label, stallTimeout: stallTimeout,
+                                isCancelled: { cancel.isSet },
+                                onTime: { (t: Double) in if isFirst { progress(min(1, max(0, t / max(0.1, total)))) } })
+                }
+            }
+            var all: [DrainOutcome] = []
+            for await outcome in group {
+                all.append(outcome)
+                if outcome != .finished { cancel.set() }
+            }
+            return all
         }
     }
 

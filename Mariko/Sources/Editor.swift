@@ -1263,7 +1263,7 @@ extension Editor {
                 .sink { [weak self] note in
                     MainActor.assumeIsolated {
                         let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                        if raw.flatMap(AVAudioSession.InterruptionType.init) == .began { self?.pause() }
+                        if raw.flatMap { AVAudioSession.InterruptionType(rawValue: $0) } == .began { self?.pause() }
                     }
                 },
             // Headphones unplugged: stop instead of playing from the speaker.
@@ -1272,7 +1272,7 @@ extension Editor {
                 .sink { [weak self] note in
                     MainActor.assumeIsolated {
                         let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-                        if raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable { self?.pause() }
+                        if raw.flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) } == .oldDeviceUnavailable { self?.pause() }
                     }
                 },
         ]
@@ -1297,7 +1297,7 @@ extension Editor {
         pause()
         saveNow()
         // Give the save the time it needs to reach the disk before the app is suspended.
-        let saving = UIApplication.shared.beginBackgroundTask(withName: "Save project")
+        let saving = UIApplication.shared.beginBackgroundTask(withName: "Save project", expirationHandler: nil)
         Task {
             await waitForSaves()
             UIApplication.shared.endBackgroundTask(saving)
