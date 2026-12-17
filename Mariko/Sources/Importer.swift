@@ -325,7 +325,6 @@ final class TimeoutRace<T: Sendable>: @unchecked Sendable {
         return true
     }
 }
-}
 
 /// FFmpegKit call as async: true on success; cancelling the task cancels the session.
 /// Every run writes its log to Caches/ffmpeg-logs; logs older than a day are deleted (see Housekeeping).
