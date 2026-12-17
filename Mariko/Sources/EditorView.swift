@@ -112,7 +112,11 @@ struct EditorView: View {
             Text(verbatim: localized("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."))
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
+            switch phase {
+            case .background: ed.enterBackground()
+            case .active: ed.enterForeground()
+            default:
+                // Inactive (Control Center, a call banner): pause and save, but let work continue.
                 ed.pause()
                 ed.saveNow()
             }

@@ -107,6 +107,18 @@ struct TimelineView: View {
                 draw(&ctx, size: size)
             }
             .contentShape(Rectangle())
+            // VoiceOver: one adjustable element; swipe up or down to move the playhead by a second.
+            .accessibilityElement()
+            .accessibilityLabel(localized("Timeline"))
+            .accessibilityValue(localized("%@ of %@", TimeFmt.tenths(clock.t), TimeFmt.clock(ed.total)))
+            .accessibilityHint(localized("Swipe up or down to move by one second."))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: ed.seek(to: ed.pos + 1)
+                case .decrement: ed.seek(to: ed.pos - 1)
+                @unknown default: break
+                }
+            }
             .gesture(drag(width: w))
             .simultaneousGesture(
                 MagnifyGesture()

@@ -8,6 +8,7 @@ struct PlayerLayerView: UIViewRepresentable {
 
     final class Host: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
+        /// `layerClass` makes this layer an AVPlayerLayer, so the cast cannot fail.
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 
@@ -46,6 +47,10 @@ struct StageView: View {
                         PlayerLayerView(player: ed.player)
                             .contentShape(Rectangle())
                             .onTapGesture { ed.togglePlay() }
+                            .accessibilityElement()
+                            .accessibilityLabel(localized("Preview"))
+                            .accessibilityHint(localized("Double tap to play or pause."))
+                            .accessibilityAddTraits(.startsMediaSession)
                         OverlayHandles(ed: ed, size: fit)
                         StickerOverlay(ed: ed, size: fit)
                         if ed.project.burn {
@@ -280,6 +285,13 @@ final class SubtitleImageCache {
     private var style: StyleSettings?
     private var canvas: CGSize = .zero
     private var result: SubtitleRenderer.Result?
+
+    func clear() {
+        result = nil
+        style = nil
+        text = ""
+        active = -2
+    }
 
     func render(_ text: String, style: StyleSettings, canvas: CGSize, active: Int) -> SubtitleRenderer.Result? {
         if text == self.text, active == self.active, canvas == self.canvas, style == self.style, let result { return result }

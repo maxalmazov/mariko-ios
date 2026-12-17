@@ -1,5 +1,6 @@
 import CoreImage
 import ImageIO
+import os
 import UIKit
 
 /// A sticker over the video: drawn art, emoji, a caption, an animated sticker, an own picture or a GIF.
@@ -140,9 +141,11 @@ enum StickerStore {
     }()
 
     /// Picture of a sticker at time t (animated ones change with t), about px pixels wide.
-    static func image(_ key: String, px: CGFloat, t: Double = 0) -> CGImage? {
+    /// - Parameter waiting: For a GIF that is not decoded yet: wait for it (export) or return nil now and
+    ///   decode in the background (preview, which redraws when it is ready).
+    static func image(_ key: String, px: CGFloat, t: Double = 0, waiting: Bool = false) -> CGImage? {
         if key.hasPrefix("a:") { return StickerArt.animatedFrame(String(key.dropFirst(2)), px: max(64, Int(px)), t: t) }
-        if key.hasPrefix("g:") { return GifStore.frame(String(key.dropFirst(2)), t: t) }
+        if key.hasPrefix("g:") { return GifStore.frame(String(key.dropFirst(2)), t: t, waiting: waiting) }
         let size = bucket(px)
         let ck = "\(key)@\(size)" as NSString
         if let hit = cache.object(forKey: ck) { return hit }
@@ -170,6 +173,9 @@ enum StickerStore {
         return UIGraphicsImageRenderer(size: size, format: f).image { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }.cgImage
     }
 
+    /// Drops cached sticker pictures (memory warning); they are drawn again when needed.
+    static func purgeCache() { cache.removeAllObjects() }
+
     /// Kind of sticker for the settings header.
     static func kind(_ key: String) -> String {
         switch key.prefix(2) {
@@ -188,32 +194,56 @@ enum StickerStore {
 }
 
 /// Animated GIFs: frames and delays, with a strict memory budget.
+///
 /// A GIF keeps at most `maxFrames` frames (others are skipped, their time goes to the kept ones),
-/// frames are at most `maxSide` px, and only a couple of GIFs stay decoded at once.
+/// frames are at most `maxSide` px, and at most two GIFs / `budgetBytes` stay decoded.
+/// Decoding happens on one background queue, never under the lock, and each file is decoded
+/// only once even when several callers ask for it at the same time.
 enum GifStore {
     static let maxFrames = 90
     static let maxSide = 320
     static let budgetBytes = 64 * 1024 * 1024
+    /// Files larger than this, or with a bigger canvas, are refused before any frame is decoded.
+    static let maxFileBytes = 80 * 1024 * 1024
+    static let maxCanvasPixels = 40_000_000
+    static let notificationName = Notification.Name("GifStore.didDecode")
 
-    final class Gif {
+    /// Immutable after creation, so `@unchecked Sendable` is safe.
+    final class Gif: @unchecked Sendable {
         let frames: [CGImage]
         let starts: [Double]
         let total: Double
-        var bytes: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
+        let bytes: Int
 
         init(frames: [CGImage], starts: [Double], total: Double) {
             self.frames = frames
             self.starts = starts
             self.total = total
+            bytes = frames.reduce(0) { $0 + $1.bytesPerRow * $1.height }
         }
     }
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var loaded: [String: Gif] = [:]
-    nonisolated(unsafe) private static var order: [String] = []
+    private struct State {
+        var loaded: [String: Gif] = [:]
+        /// Least recently used first.
+        var order: [String] = []
+        var decoding: [String: DispatchGroup] = [:]
+        var failed = Set<String>()
+        var decodeCount = 0
+    }
 
-    static func frame(_ file: String, t: Double) -> CGImage? {
-        guard let g = gif(file), !g.frames.isEmpty else { return nil }
+    /// `uncheckedState`: Gif and DispatchGroup are thread-safe; State is only touched inside the lock.
+    private static let state = OSAllocatedUnfairLock(uncheckedState: State())
+    /// One decode at a time keeps peak memory low.
+    private static let decodeQueue = DispatchQueue(label: "mariko.gif", qos: .userInitiated)
+
+    /// How many decodes ran (diagnostics and tests).
+    static var decodeCount: Int { state.withLockUnchecked { $0.decodeCount } }
+    static var loadedCount: Int { state.withLockUnchecked { $0.loaded.count } }
+    static var loadedBytes: Int { state.withLockUnchecked { $0.loaded.values.reduce(0) { $0 + $1.bytes } } }
+
+    static func frame(_ file: String, t: Double, waiting: Bool = false) -> CGImage? {
+        guard let g = gif(file, waiting: waiting), !g.frames.isEmpty else { return nil }
         let tt = g.total > 0 ? t.truncatingRemainder(dividingBy: g.total) : 0
         var lo = 0, hi = g.starts.count - 1
         // Binary search: the last frame that starts at or before tt.
@@ -224,6 +254,68 @@ enum GifStore {
         return g.frames[lo]
     }
 
+    /// The decoded GIF, starting (or joining) its decode when needed.
+    static func gif(_ file: String, waiting: Bool) -> Gif? {
+        enum Step {
+            case hit(Gif)
+            case join(DispatchGroup)
+            case start(DispatchGroup)
+            case unavailable
+        }
+        let step: Step = state.withLockUnchecked { s in
+            if let g = s.loaded[file] {
+                s.order.removeAll { $0 == file }
+                s.order.append(file)
+                return .hit(g)
+            }
+            if s.failed.contains(file) { return .unavailable }
+            if let group = s.decoding[file] { return .join(group) }
+            let group = DispatchGroup()
+            group.enter()
+            s.decoding[file] = group
+            s.decodeCount += 1
+            return .start(group)
+        }
+        switch step {
+        case .hit(let g):
+            return g
+        case .unavailable:
+            return nil
+        case .join(let group):
+            guard waiting else { return nil }
+            group.wait()
+            return state.withLockUnchecked { $0.loaded[file] }
+        case .start(let group):
+            let url = StickerStore.dir.appendingPathComponent(file)
+            decodeQueue.async {
+                let g = autoreleasepool { decode(url) }
+                store(g, for: file)
+                group.leave()
+                NotificationCenter.default.post(name: notificationName, object: nil)
+            }
+            guard waiting else { return nil }
+            group.wait()
+            return state.withLockUnchecked { $0.loaded[file] }
+        }
+    }
+
+    private static func store(_ g: Gif?, for file: String) {
+        state.withLockUnchecked { s in
+            s.decoding[file] = nil
+            guard let g else {
+                s.failed.insert(file)
+                return
+            }
+            s.loaded[file] = g
+            s.order.removeAll { $0 == file }
+            s.order.append(file)
+            // Keep the newest GIFs within the budget, and never more than two.
+            while s.order.count > 1, s.order.count > 2 || s.order.compactMap({ s.loaded[$0]?.bytes }).reduce(0, +) > budgetBytes {
+                s.loaded.removeValue(forKey: s.order.removeFirst())
+            }
+        }
+    }
+
     /// Which source frames to keep: every k-th so that at most `limit` remain.
     static func keptIndices(count: Int, limit: Int) -> [Int] {
         guard count > 0 else { return [] }
@@ -231,10 +323,19 @@ enum GifStore {
         return Array(stride(from: 0, to: count, by: step))
     }
 
+    /// Decodes a GIF within the limits; nil for a file that is not a GIF or is too big to be sensible.
     static func decode(_ url: URL) -> Gif? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let fileBytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard fileBytes > 0, fileBytes <= maxFileBytes,
+              let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let count = CGImageSourceGetCount(src)
         guard count > 0 else { return nil }
+        // Check the canvas before allocating anything for frames.
+        if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            let w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
+            let h = props[kCGImagePropertyPixelHeight] as? Int ?? 0
+            guard w > 0, h > 0, w * h <= maxCanvasPixels else { return nil }
+        }
         var delays = [Double](repeating: 0.1, count: count)
         for i in 0..<count {
             if let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any],
@@ -250,39 +351,25 @@ enum GifStore {
         var starts: [Double] = []
         var t = 0.0
         for (n, i) in keep.enumerated() {
-            guard let img = CGImageSourceCreateThumbnailAtIndex(src, i, opts) else { continue }
             let next = n + 1 < keep.count ? keep[n + 1] : count
-            frames.append(img)
-            starts.append(t)
+            let frame = autoreleasepool { CGImageSourceCreateThumbnailAtIndex(src, i, opts) }
+            if let frame {
+                frames.append(frame)
+                starts.append(t)
+            }
             t += delays[i..<next].reduce(0, +)
         }
         return frames.isEmpty ? nil : Gif(frames: frames, starts: starts, total: t)
     }
 
-    private static func gif(_ file: String) -> Gif? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let g = loaded[file] {
-            order.removeAll { $0 == file }
-            order.append(file)
-            return g
-        }
-        guard let g = decode(StickerStore.dir.appendingPathComponent(file)) else { return nil }
-        loaded[file] = g
-        order.append(file)
-        // Keep the newest GIFs within the budget, and never more than two.
-        while order.count > 1, order.count > 2 || order.compactMap({ loaded[$0]?.bytes }).reduce(0, +) > budgetBytes {
-            loaded.removeValue(forKey: order.removeFirst())
-        }
-        return g
-    }
-
-    /// Frees every decoded GIF (e.g. when the app is short of memory).
+    /// Frees every decoded GIF that is not being decoded right now (memory warning). Callers that
+    /// hold a GIF keep it alive until they are done; a later request decodes it again.
     static func purge() {
-        lock.lock()
-        loaded.removeAll()
-        order.removeAll()
-        lock.unlock()
+        state.withLockUnchecked { s in
+            s.loaded.removeAll()
+            s.order.removeAll()
+            s.failed.removeAll()
+        }
     }
 }
 
@@ -787,7 +874,7 @@ enum StickerArt {
 }
 
 /// Stickers for one render: drawn by the compositor in the export.
-final class StickerTrack: @unchecked Sendable {
+final class StickerTrack: Sendable {
     let stickers: [Sticker]
 
     init(_ stickers: [Sticker]) { self.stickers = stickers }
@@ -801,7 +888,7 @@ final class StickerTrack: @unchecked Sendable {
             let a = StickerStore.anim(s.anim, tl)
             let scale = CGFloat(st.scale * a.scale)
             let w: CGFloat = max(8, size.width * scale)
-            guard let cg = StickerStore.image(s.key, px: w, t: tl) else { continue }
+            guard let cg = StickerStore.image(s.key, px: w, t: tl, waiting: true) else { continue }
             var img = CIImage(cgImage: cg)
             let k: CGFloat = w / CGFloat(cg.width)
             let h: CGFloat = CGFloat(cg.height) * k

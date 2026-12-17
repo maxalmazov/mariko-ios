@@ -2,10 +2,12 @@ import AVFoundation
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Metal
+import os
 import Photos
 import UIKit
 
 /// Subtitles for one render: global cue times and the style, with a small image cache.
+/// `@unchecked Sendable`: `cues` and `style` are immutable; the image cache is only touched under `lock`.
 final class SubtitleTrack: @unchecked Sendable {
     let cues: [Cue]
     let style: StyleSettings
@@ -53,7 +55,7 @@ final class SubtitleTrack: @unchecked Sendable {
 }
 
 /// How the main clip is drawn during one instruction.
-struct MainLayer: @unchecked Sendable {
+struct MainLayer: Sendable {
     let trackID: CMPersistentTrackID
     let orientation: CGImagePropertyOrientation
     /// Crop in fractions of the rotated frame: left, top, right, bottom.
@@ -92,6 +94,7 @@ struct OverlayLayer: Sendable {
 }
 
 /// One interval of the timeline with everything the compositor needs to draw it.
+/// `@unchecked Sendable`: an NSObject subclass (required by AVFoundation) with only immutable properties.
 final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
     let timeRange: CMTimeRange
     let enablePostProcessing = false
@@ -200,6 +203,8 @@ enum FilterRenderer {
 
 /// Composes every frame: the clip (crop, filter, transition) fitted into the output frame, windows over it,
 /// and subtitles on top.
+/// `@unchecked Sendable`: AVFoundation calls it from its own threads; drawing runs on `queue`,
+/// the generation counter is behind `generationLock`, and CIContext is thread-safe.
 final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     let sourcePixelBufferAttributes: [String: any Sendable]? = [
         kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
@@ -621,134 +626,152 @@ enum Exporter {
         return Int64(bits / 8 * 1.05)
     }
 
-    private final class Flag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = false
-        /// Returns true the first time only.
-        func setOnce() -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            if value { return false }
-            value = true
-            return true
+    /// Why an export could not produce a file.
+    enum ExportError: LocalizedError, Equatable {
+        /// The project has no video parts.
+        case emptyProject
+        /// The encoder refused a frame or a sound sample.
+        case writerFailed(String)
+        /// Decoding the source failed.
+        case readerFailed(String)
+        /// No frame arrived for too long.
+        case stalled
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyProject: return localized("Add a video first")
+            case .writerFailed, .readerFailed: return localized("Could not create the video.")
+            case .stalled: return localized("Creating the video stopped responding. Try again, or choose a lower quality.")
+            }
         }
     }
 
-    /// Feeds one reader output into one writer input until the source ends.
-    private static func drain(_ output: AVAssetReaderOutput, into input: AVAssetWriterInput, label: String,
-                              onTime: @escaping @Sendable (Double) -> Void) async {
-        let queue = DispatchQueue(label: "mariko.export." + label)
-        let finished = Flag()
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            input.requestMediaDataWhenReady(on: queue) {
-                while input.isReadyForMoreMediaData {
-                    guard let buf = output.copyNextSampleBuffer(), input.append(buf) else {
-                        input.markAsFinished()
-                        if finished.setOnce() { cont.resume() }
-                        return
+    /// Writes `reader`'s outputs into `writer`'s inputs and finalizes the file.
+    /// Throws `CancellationError` when the task is cancelled; never reports success if a stream failed.
+    static func transfer(reader: AVAssetReader, writer: AVAssetWriter, pairs: [(AVAssetReaderOutput, AVAssetWriterInput)],
+                         total: Double, stallTimeout: Double = 120, progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard reader.startReading() else { throw ExportError.readerFailed(reader.error?.localizedDescription ?? "start") }
+        guard writer.startWriting() else {
+            reader.cancelReading()
+            throw ExportError.writerFailed(writer.error?.localizedDescription ?? "start")
+        }
+        writer.startSession(atSourceTime: .zero)
+        let cancel = CancelFlag()
+        let outcomes: [DrainOutcome] = await withTaskCancellationHandler {
+            await withTaskGroup(of: DrainOutcome.self) { group in
+                for (n, pair) in pairs.enumerated() {
+                    let source = ReaderSource(output: pair.0)
+                    let sink = WriterSink(input: pair.1, writer: writer)
+                    let report: @Sendable (Double) -> Void = n == 0 ? { t in progress(min(1, max(0, t / max(0.1, total)))) } : { _ in }
+                    group.addTask {
+                        await drain(source, into: sink, label: "stream\(n)", stallTimeout: stallTimeout,
+                                    isCancelled: { cancel.isSet }, onTime: report)
                     }
-                    onTime(CMSampleBufferGetPresentationTimeStamp(buf).seconds)
                 }
+                var all: [DrainOutcome] = []
+                for await outcome in group {
+                    all.append(outcome)
+                    // One failed stream ends the export: stop the others instead of waiting for them.
+                    if outcome != .finished { cancel.set() }
+                }
+                return all
             }
+        } onCancel: {
+            cancel.set()
+        }
+        if Task.isCancelled || outcomes.contains(.cancelled) && !outcomes.contains(where: { $0 == .appendFailed || $0 == .stalled }) {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw CancellationError()
+        }
+        if outcomes.contains(.appendFailed) {
+            let reason = writer.error?.localizedDescription ?? reader.error?.localizedDescription ?? "append"
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw ExportError.writerFailed(reason)
+        }
+        if outcomes.contains(.stalled) {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw ExportError.stalled
+        }
+        if reader.status == .failed {
+            let reason = reader.error?.localizedDescription ?? "read"
+            writer.cancelWriting()
+            throw ExportError.readerFailed(reason)
+        }
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            throw ExportError.writerFailed(writer.error?.localizedDescription ?? "finish")
         }
     }
 
     static func export(project: Project, style: StyleSettings, quality: Int, fps: Int, compression: Int = 1,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        guard let first = project.clips.first else { throw EditorError.exportFailed }
+        guard let first = project.clips.first, project.total > 0.01 else { throw ExportError.emptyProject }
+        try Task.checkCancellation()
         let size = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: project.aspectIdx, quality: quality)
         try DiskSpace.require(estimatedBytes(size: size, fps: fps, compression: compression, duration: project.total))
         let subs = project.burn ? SubtitleTrack(cues: project.globalCues(), style: style) : nil
         let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs,
                                                        stickers: project.stickers.isEmpty ? nil : StickerTrack(project.stickers))
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(Int(Date().timeIntervalSince1970)).mp4")
-        try? FileManager.default.removeItem(at: url)
+        try Task.checkCancellation()
+        // A unique name per export: two exports at once never share a file.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(UUID().uuidString).mp4")
+        do {
+            let reader = try AVAssetReader(asset: built.asset)
+            let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: built.asset.tracks(withMediaType: .video),
+                                                               videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            videoOut.videoComposition = built.video
+            videoOut.alwaysCopiesSampleData = false
+            reader.add(videoOut)
 
-        let reader = try AVAssetReader(asset: built.asset)
-        let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: built.asset.tracks(withMediaType: .video),
-                                                           videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        videoOut.videoComposition = built.video
-        videoOut.alwaysCopiesSampleData = false
-        reader.add(videoOut)
-        var audioOut: AVAssetReaderAudioMixOutput?
-        let audioTracks = built.asset.tracks(withMediaType: .audio)
-        if !audioTracks.isEmpty {
-            let out = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
-                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
-                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+            writer.shouldOptimizeForNetworkUse = true
+            let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: Int(size.width),
+                AVVideoHeightKey: Int(size.height),
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: bitrate(for: size, fps: fps, compression: compression),
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                    AVVideoExpectedSourceFrameRateKey: fps,
+                    AVVideoMaxKeyFrameIntervalKey: fps * 2,
+                ],
+                AVVideoColorPropertiesKey: [
+                    AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                    AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+                ],
             ])
-            out.audioMix = built.audioMix
-            out.audioTimePitchAlgorithm = .spectral
-            out.alwaysCopiesSampleData = false
-            reader.add(out)
-            audioOut = out
-        }
+            videoIn.expectsMediaDataInRealTime = false
+            writer.add(videoIn)
+            var pairs: [(AVAssetReaderOutput, AVAssetWriterInput)] = [(videoOut, videoIn)]
 
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        writer.shouldOptimizeForNetworkUse = true
-        let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(size.width),
-            AVVideoHeightKey: Int(size.height),
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitrate(for: size, fps: fps, compression: compression),
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoExpectedSourceFrameRateKey: fps,
-                AVVideoMaxKeyFrameIntervalKey: fps * 2,
-            ],
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-        ])
-        videoIn.expectsMediaDataInRealTime = false
-        writer.add(videoIn)
-        var audioIn: AVAssetWriterInput?
-        if audioOut != nil {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
-            ])
-            input.expectsMediaDataInRealTime = false
-            writer.add(input)
-            audioIn = input
-        }
-
-        guard reader.startReading() else { throw reader.error ?? EditorError.exportFailed }
-        guard writer.startWriting() else { throw writer.error ?? EditorError.exportFailed }
-        writer.startSession(atSourceTime: .zero)
-        let total = max(0.1, built.asset.duration.seconds)
-        let readerRef = reader
-        let writerRef = writer
-        let audioPair = (audioOut, audioIn)
-        await withTaskCancellationHandler {
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    await drain(videoOut, into: videoIn, label: "video") { t in progress(min(1, max(0, t / total))) }
-                }
-                if let out = audioPair.0, let input = audioPair.1 {
-                    group.addTask { await drain(out, into: input, label: "audio") { _ in } }
-                }
+            let audioTracks = built.asset.tracks(withMediaType: .audio)
+            if !audioTracks.isEmpty {
+                let audioOut = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+                    AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+                ])
+                audioOut.audioMix = built.audioMix
+                audioOut.audioTimePitchAlgorithm = .spectral
+                audioOut.alwaysCopiesSampleData = false
+                reader.add(audioOut)
+                let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
+                ])
+                audioIn.expectsMediaDataInRealTime = false
+                writer.add(audioIn)
+                pairs.append((audioOut, audioIn))
             }
-        } onCancel: {
-            readerRef.cancelReading()
-        }
-        if Task.isCancelled || readerRef.status == .cancelled {
-            writerRef.cancelWriting()
+            try await transfer(reader: reader, writer: writer, pairs: pairs, total: built.asset.duration.seconds, progress: progress)
+            return url
+        } catch {
+            // Failed or cancelled: never leave a half-written file behind.
             try? FileManager.default.removeItem(at: url)
-            throw CancellationError()
+            throw error
         }
-        if readerRef.status == .failed {
-            writerRef.cancelWriting()
-            try? FileManager.default.removeItem(at: url)
-            throw readerRef.error ?? EditorError.exportFailed
-        }
-        await writerRef.finishWriting()
-        guard writerRef.status == .completed else {
-            try? FileManager.default.removeItem(at: url)
-            throw writerRef.error ?? EditorError.exportFailed
-        }
-        return url
     }
 
     static func saveToPhotos(_ url: URL) async throws {
@@ -757,5 +780,156 @@ enum Exporter {
         try await PHPhotoLibrary.shared().performChanges {
             _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
         }
+    }
+}
+
+// MARK: - Moving samples from a reader to a writer
+
+/// How one stream of an export ended.
+enum DrainOutcome: Equatable, Sendable {
+    /// The source ran out of samples: the end of the stream.
+    case finished
+    /// The sink refused a sample (or its writer failed).
+    case appendFailed
+    /// The export was cancelled.
+    case cancelled
+    /// Nothing moved for longer than the stall timeout.
+    case stalled
+}
+
+/// Where samples come from (an AVAssetReaderOutput in the app, a fake in tests).
+protocol SampleSource: AnyObject {
+    associatedtype Sample
+    /// The next sample, or nil at the end of the stream.
+    func nextSample() -> Sample?
+    /// Presentation time in seconds, for progress.
+    func seconds(of sample: Sample) -> Double
+}
+
+/// Where samples go (an AVAssetWriterInput in the app, a fake in tests).
+protocol SampleSink: AnyObject {
+    associatedtype Sample
+    var isReadyForMoreMediaData: Bool { get }
+    /// True once the writer behind this sink has failed: no more callbacks can be expected.
+    var hasFailed: Bool { get }
+    func append(_ sample: Sample) -> Bool
+    func markAsFinished()
+    /// Calls `block` on `queue` whenever the sink can take more samples.
+    func whenReady(on queue: DispatchQueue, _ block: @escaping @Sendable () -> Void)
+}
+
+/// Set once; read from any thread.
+final class CancelFlag: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: false)
+    var isSet: Bool { state.withLock { $0 } }
+    func set() { state.withLock { $0 = true } }
+}
+
+/// The continuation of one drain, resumed exactly once whoever gets there first
+/// (the sink callback, the watchdog or cancellation).
+private final class DrainCompletion: Sendable {
+    private let state = OSAllocatedUnfairLock<CheckedContinuation<DrainOutcome, Never>?>(initialState: nil)
+    private let done = OSAllocatedUnfairLock(initialState: false)
+    private let lastProgress = OSAllocatedUnfairLock(initialState: Date())
+
+    func attach(_ c: CheckedContinuation<DrainOutcome, Never>) { state.withLock { $0 = c } }
+
+    var isDone: Bool { done.withLock { $0 } }
+    func touch() { lastProgress.withLock { $0 = Date() } }
+    var idleSeconds: Double { lastProgress.withLock { Date().timeIntervalSince($0) } }
+
+    func finish(_ outcome: DrainOutcome) {
+        let first = done.withLock { (d: inout Bool) -> Bool in
+            if d { return false }
+            d = true
+            return true
+        }
+        guard first else { return }
+        let c = state.withLock { (c: inout CheckedContinuation<DrainOutcome, Never>?) -> CheckedContinuation<DrainOutcome, Never>? in
+            let current = c
+            c = nil
+            return current
+        }
+        c?.resume(returning: outcome)
+    }
+}
+
+/// Moves every sample of `source` into `sink`. End of stream marks the sink finished;
+/// a refused sample, a failed writer, cancellation or a stall end it with that outcome.
+func drain<Source: SampleSource, Sink: SampleSink>(
+    _ source: Source, into sink: Sink, label: String, stallTimeout: Double = 120,
+    isCancelled: @escaping @Sendable () -> Bool, onTime: @escaping @Sendable (Double) -> Void
+) async -> DrainOutcome where Source.Sample == Sink.Sample {
+    let completion = DrainCompletion()
+    let queue = DispatchQueue(label: "mariko.export." + label)
+    let box = UncheckedPair(source: source, sink: sink)
+    // The watchdog ends the wait if the sink stops calling back (writer failed, cancelled, stalled).
+    let watchdog = Task.detached {
+        while !completion.isDone {
+            try? await Task.sleep(for: .milliseconds(200))
+            if isCancelled() { completion.finish(.cancelled) }
+            else if box.sink.hasFailed { completion.finish(.appendFailed) }
+            else if completion.idleSeconds > stallTimeout { completion.finish(.stalled) }
+        }
+    }
+    let outcome = await withCheckedContinuation { (c: CheckedContinuation<DrainOutcome, Never>) in
+        completion.attach(c)
+        box.sink.whenReady(on: queue) {
+            while !completion.isDone && box.sink.isReadyForMoreMediaData {
+                if isCancelled() {
+                    completion.finish(.cancelled)
+                    return
+                }
+                guard let sample = box.source.nextSample() else {
+                    // End of the stream: the only case where the input is marked finished.
+                    box.sink.markAsFinished()
+                    completion.finish(.finished)
+                    return
+                }
+                guard box.sink.append(sample) else {
+                    completion.finish(.appendFailed)
+                    return
+                }
+                completion.touch()
+                onTime(box.source.seconds(of: sample))
+            }
+        }
+    }
+    watchdog.cancel()
+    return outcome
+}
+
+/// AVFoundation reader/writer objects are not Sendable but are used from one serial queue only.
+private final class UncheckedPair<Source, Sink>: @unchecked Sendable {
+    let source: Source
+    let sink: Sink
+    init(source: Source, sink: Sink) {
+        self.source = source
+        self.sink = sink
+    }
+}
+
+/// `@unchecked Sendable`: an AVAssetReaderOutput is only touched from its drain's serial queue.
+final class ReaderSource: SampleSource, @unchecked Sendable {
+    let output: AVAssetReaderOutput
+    init(output: AVAssetReaderOutput) { self.output = output }
+    func nextSample() -> CMSampleBuffer? { output.copyNextSampleBuffer() }
+    func seconds(of sample: CMSampleBuffer) -> Double { CMSampleBufferGetPresentationTimeStamp(sample).seconds }
+}
+
+/// `@unchecked Sendable`: the input is only fed from its drain's serial queue; `writer.status` is thread-safe to read.
+final class WriterSink: SampleSink, @unchecked Sendable {
+    let input: AVAssetWriterInput
+    let writer: AVAssetWriter
+    init(input: AVAssetWriterInput, writer: AVAssetWriter) {
+        self.input = input
+        self.writer = writer
+    }
+    var isReadyForMoreMediaData: Bool { input.isReadyForMoreMediaData }
+    var hasFailed: Bool { writer.status == .failed || writer.status == .cancelled }
+    func append(_ sample: CMSampleBuffer) -> Bool { input.append(sample) }
+    func markAsFinished() { input.markAsFinished() }
+    func whenReady(on queue: DispatchQueue, _ block: @escaping @Sendable () -> Void) {
+        input.requestMediaDataWhenReady(on: queue, using: block)
     }
 }

@@ -49,12 +49,13 @@ struct ImporterTests {
     }
 
     @Test func emptyFileIsReportedWithoutCrashing() async throws {
-        let name = "empty-\(UUID().uuidString).mov"
-        let url = MediaStore.url(for: name)
-        try Data().write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("empty-\(UUID().uuidString).mov")
+        try Data().write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let staged = try ImportStaging.stage(copyOf: source)
         await #expect(throws: ImportFailure.self) {
-            _ = try await VideoImporter.prepare(file: name, name: "empty") { _, _ in }
+            _ = try await VideoImporter.prepare(staged: staged, name: "empty") { _, _ in }
         }
+        #expect(!FileManager.default.fileExists(atPath: staged.deletingLastPathComponent().path))
     }
 }

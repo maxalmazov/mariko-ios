@@ -1,3 +1,4 @@
+import Combine
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -89,18 +90,28 @@ struct StickersPanel: View {
             guard let item else { return }
             pickItem = nil
             Task {
-                guard let d = try? await item.loadTransferable(type: Data.self) else { return }
-                let isGif = d.starts(with: [0x47, 0x49, 0x46])
-                if let key = StickerStore.saveMine(d, ext: isGif ? "gif" : "png") { ed.addSticker(key) }
+                do {
+                    guard let d = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadUnknown) }
+                    let isGif = d.starts(with: [0x47, 0x49, 0x46])
+                    guard let key = StickerStore.saveMine(d, ext: isGif ? "gif" : "png") else { throw CocoaError(.fileWriteUnknown) }
+                    ed.addSticker(key)
+                } catch {
+                    ed.showToast(localized("The picture could not be added: %@", error.localizedDescription))
+                }
             }
         }
         .fileImporter(isPresented: $fileImport, allowedContentTypes: [.image]) { r in
             guard case .success(let url) = r else { return }
             let ok = url.startAccessingSecurityScopedResource()
             defer { if ok { url.stopAccessingSecurityScopedResource() } }
-            guard let d = try? Data(contentsOf: url) else { return }
-            let ext = url.pathExtension.lowercased() == "gif" ? "gif" : "png"
-            if let key = StickerStore.saveMine(d, ext: ext) { ed.addSticker(key) }
+            do {
+                let d = try Data(contentsOf: url)
+                let ext = url.pathExtension.lowercased() == "gif" ? "gif" : "png"
+                guard let key = StickerStore.saveMine(d, ext: ext) else { throw CocoaError(.fileWriteUnknown) }
+                ed.addSticker(key)
+            } catch {
+                ed.showToast(localized("The picture could not be added: %@", error.localizedDescription))
+            }
         }
         .onAppear(perform: sync)
         .onChange(of: ed.selectedSticker) { _, _ in sync() }
@@ -282,6 +293,8 @@ struct StickerOverlay: View {
         self.size = size
     }
     @State private var start: Sticker.State?
+    /// Bumped when a GIF finishes decoding in the background, so it appears without waiting for playback.
+    @State private var gifsReady = 0
     @State private var pinch: Double?
     @State private var turn: Double?
 
@@ -292,6 +305,8 @@ struct StickerOverlay: View {
             }
         }
         .frame(width: size.width, height: size.height)
+        .id(gifsReady)
+        .onReceive(NotificationCenter.default.publisher(for: GifStore.notificationName).receive(on: RunLoop.main)) { _ in gifsReady += 1 }
     }
 
     @ViewBuilder private func item(_ i: Int) -> some View {

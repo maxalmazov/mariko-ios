@@ -74,14 +74,12 @@ extension Editor {
         guard !project.clips.isEmpty else { return }
         pause()
         let clips = project.clips
-        runWork(WorkProgress(title: localized("Looking for pauses"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Looking for pauses"), fraction: 0)) { [weak self] report in
             var found: [UUID: [SmartCut.Range]] = [:]
             for (i, c) in clips.enumerated() {
                 try Task.checkCancellation()
-                await MainActor.run {
-                    self?.work?.message = localized("Listening: part %d of %d", i + 1, clips.count)
-                    self?.work?.fraction = Double(i) / Double(clips.count)
-                }
+                report.message(localized("Listening: part %d of %d", i + 1, clips.count))
+                report.fraction(Double(i) / Double(clips.count))
                 guard c.hasAudio else { continue }
                 let e = try await Task.detached { try Recognizer.energy20ms(SpeechSource(clip: c)) }.value
                 // Pauses in source time → timeline time of the clip.
@@ -230,19 +228,24 @@ extension Editor {
             return
         }
         pause()
-        runWork(WorkProgress(title: localized("Adding video"))) { [weak self] in
+        runWork(WorkProgress(title: localized("Adding video"), keepsScreenOn: true)) { [weak self] report in
             var added: [Clip] = []
-            for item in items {
-                do {
-                    added.append(try await Editor.loadClip(item, name: localized("Window")) { msg, f in
-                        Task { @MainActor in
-                            self?.work?.message = msg
-                            self?.work?.fraction = f
-                        }
-                    })
-                } catch let e as ImportFailure {
-                    await MainActor.run { self?.importFailure = e }
+            do {
+                for item in items {
+                    do {
+                        added.append(try await Editor.loadClip(item, name: localized("Window")) { msg, f in
+                            report.message(msg)
+                            report.fraction(f)
+                        })
+                    } catch let e as ImportFailure {
+                        await MainActor.run { self?.importFailure = e }
+                    }
                 }
+                try Task.checkCancellation()
+            } catch {
+                MediaStore.discard(added.map(\.file))
+                for item in items { if let url = item.stagedURL { ImportStaging.discard(url) } }
+                throw error
             }
             let found = added
             await MainActor.run {

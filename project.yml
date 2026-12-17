@@ -13,6 +13,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # Full Sendable / actor-isolation diagnostics (warnings in the Swift 5 language mode).
+    SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:

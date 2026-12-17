@@ -129,7 +129,9 @@ enum GigaEngine {
     private static let pad = Int(0.25 * 16000)
     private static let mergeGap = Int(0.45 * 16000)
     private static let maxChunk = 12 * 16000
+    /// Guards `cached`. An NSLock (not an unfair lock) because loading the model inside it takes seconds.
     private static let lock = NSLock()
+    /// Reviewed `nonisolated(unsafe)`: read and written only while holding `lock`.
     nonisolated(unsafe) private static var cached: SherpaOnnxOfflineRecognizer?
 
     /// Frees the model (about 250 MB) after recognition; the next recognition loads it again.
@@ -160,11 +162,7 @@ enum GigaEngine {
         return r
     }
 
-    static func release() {
-        lock.lock()
-        cached = nil
-        lock.unlock()
-    }
+    static func release() { releaseModel() }
 
     /// Speech segments [start, end) in samples, found by Silero VAD (more sensitive than default:
     /// quiet and fast speech must not be lost).
@@ -475,6 +473,7 @@ enum AppleSpeech {
 }
 
 /// Resumes a continuation exactly once and lets the task be cancelled.
+/// `@unchecked Sendable`: every field is behind `lock`.
 private final class ResumeOnce: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false

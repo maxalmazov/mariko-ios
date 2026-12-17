@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 import UIKit
 
 /// Localized UI string. Keys are English; the Russian texts live in ru.lproj/Localizable.strings.
@@ -57,23 +58,18 @@ enum Theme {
     /// The selected theme, cached: colors are read thousands of times per frame.
     static var index: Int {
         _ = defaultsObserver
-        indexLock.lock()
-        defer { indexLock.unlock() }
-        if let cachedIndex { return cachedIndex }
+        if let i = cachedIndex.withLock({ $0 }) { return i }
         let i = max(0, min(themes.count - 1, UserDefaults.standard.integer(forKey: themeKey)))
-        cachedIndex = i
+        cachedIndex.withLock { $0 = i }
         return i
     }
 
-    private static let indexLock = NSLock()
-    nonisolated(unsafe) private static var cachedIndex: Int?
+    private static let cachedIndex = OSAllocatedUnfairLock<Int?>(initialState: nil)
     /// A new theme written through @AppStorage drops the cached index.
     private static let defaultsObserver: NSObjectProtocol = NotificationCenter.default.addObserver(
         forName: UserDefaults.didChangeNotification, object: nil, queue: nil
     ) { _ in
-        indexLock.lock()
-        cachedIndex = nil
-        indexLock.unlock()
+        cachedIndex.withLock { $0 = nil }
     }
     private static func c(_ k: Int) -> Color { Color(argb: themes[index][k]) }
 
@@ -132,6 +128,7 @@ struct MText: View {
     }
 }
 
+/// An icon is decoration next to its text; buttons made only of an icon set their own label.
 struct MIcon: View {
     let name: String
     var size: CGFloat = 24
@@ -144,13 +141,33 @@ struct MIcon: View {
             .scaledToFit()
             .frame(width: size, height: size)
             .foregroundStyle(tint)
+            .accessibilityHidden(true)
     }
 }
 
 struct IconButton: View {
     let icon: String
     var tint: Color = Theme.text
+    /// What VoiceOver says; by default a name for the icon.
+    var label: String? = nil
     let action: () -> Void
+
+    /// Spoken names of the icons used as buttons.
+    static func spokenName(for icon: String) -> String {
+        switch icon {
+        case "ic_close": return localized("Close")
+        case "ic_back": return localized("Back")
+        case "ic_check": return localized("Done")
+        case "ic_delete": return localized("Delete")
+        case "ic_settings": return localized("Settings")
+        case "ic_text": return localized("Rename")
+        case "ic_undo": return localized("Undo")
+        case "ic_video": return localized("Check: draft preview")
+        case "ic_play": return localized("Play")
+        case "ic_pause": return localized("Pause")
+        default: return icon.replacingOccurrences(of: "ic_", with: "")
+        }
+    }
 
     var body: some View {
         Button(action: action) {
@@ -159,6 +176,7 @@ struct IconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(label ?? Self.spokenName(for: icon))
     }
 }
 

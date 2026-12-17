@@ -1077,6 +1077,9 @@ struct Project: Codable, Identifiable {
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
 
+    /// Every file of the media folder this project uses.
+    var mediaFiles: Set<String> { Set(clips.map(\.file) + audios.map(\.file) + overlays.map(\.file)) }
+
     /// Everything that needs a new composition (files, timing, sound). Filters, crop, transitions,
     /// window looks, subtitles and stickers are left out: changing them only redraws the frames.
     func compositionSignature() -> Data {

@@ -63,7 +63,9 @@ final class FxProcessor {
         case 4: chain = [.shelf(3500, gainDb: 5, high: true, sr: sr)]
         default: chain = []
         }
+        // Everything the real-time callback needs is allocated here, never in `process`.
         filters = Array(repeating: chain, count: max(1, channels))
+        scratch = [Double](repeating: 0, count: max(8, channels))
         attack = exp(-1 / (0.005 * sr))
         release = exp(-1 / (0.25 * sr))
         gateCoef = exp(-1 / (0.03 * sr))
@@ -92,14 +94,15 @@ final class FxProcessor {
     /// Processes `frames` frames of Float32 audio in place.
     func process(_ abl: UnsafeMutableAudioBufferListPointer, frames: Int, interleaved: Bool, channels: Int) {
         if kind == 0 && abs(gain - 1) < 0.001 { return }
-        let nch = max(1, channels)
-        if filters.count < nch { filters += Array(repeating: filters.first ?? [], count: nch - filters.count) }
-        if scratch.count < nch { scratch = [Double](repeating: 0, count: nch) }
+        // No allocation on the audio thread: channels beyond what `prepare` set up are left untouched.
+        let nch = max(1, min(channels, filters.count, scratch.count))
+        // Interleaved samples are laid out with the real channel count, even if fewer are processed.
+        let stride = max(1, channels)
 
         func sample(_ ch: Int, _ i: Int) -> UnsafeMutablePointer<Float>? {
             if interleaved {
                 guard let p = abl[0].mData?.assumingMemoryBound(to: Float.self) else { return nil }
-                return p + i * nch + ch
+                return p + i * stride + ch
             }
             guard ch < abl.count, let p = abl[ch].mData?.assumingMemoryBound(to: Float.self) else { return nil }
             return p + i
@@ -140,6 +143,8 @@ private final class TapContext {
     let fx: FxProcessor
     var interleaved = false
     var channels = 2
+    /// The processing works on 32-bit float samples only; anything else passes through unchanged.
+    var supported = false
 
     init(fx: FxProcessor) { self.fx = fx }
 }
@@ -163,6 +168,7 @@ enum AudioTap {
                 let f = format.pointee
                 ctx.channels = Int(f.mChannelsPerFrame)
                 ctx.interleaved = (f.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
+                ctx.supported = (f.mFormatFlags & kAudioFormatFlagIsFloat) != 0 && f.mBitsPerChannel == 32
                 ctx.fx.prepare(sampleRate: f.mSampleRate, channels: ctx.channels)
             },
             unprepare: nil,
@@ -170,6 +176,7 @@ enum AudioTap {
                 let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferList, flagsOut, nil, numberFramesOut)
                 guard status == noErr else { return }
                 let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+                guard ctx.supported else { return }
                 ctx.fx.process(UnsafeMutableAudioBufferListPointer(bufferList), frames: Int(numberFramesOut.pointee),
                                interleaved: ctx.interleaved, channels: ctx.channels)
             })

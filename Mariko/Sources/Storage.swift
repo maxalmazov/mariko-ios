@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreText
+import os
 import CoreTransferable
 import SwiftUI
 import UIKit
@@ -17,7 +18,13 @@ enum MediaStore {
 
     /// Reads the video properties and makes a clip covering the whole file.
     static func makeClip(file: String, name: String) async throws -> Clip {
-        let asset = AVURLAsset(url: url(for: file))
+        try await makeClip(reading: url(for: file), file: file, name: name)
+    }
+
+    /// Reads the properties of the video at `source` and makes a clip that will refer to `file`
+    /// (the name it gets in the media folder once the import is committed).
+    static func makeClip(reading source: URL, file: String, name: String) async throws -> Clip {
+        let asset = AVURLAsset(url: source)
         let duration = try await asset.load(.duration).seconds
         guard let v = try await asset.loadTracks(withMediaType: .video).first else { throw EditorError.noVideoTrack }
         let (size, t) = try await v.load(.naturalSize, .preferredTransform)
@@ -26,6 +33,11 @@ enum MediaStore {
         guard duration.isFinite, duration > 0.05 else { throw EditorError.noVideoTrack }
         return Clip(file: file, name: name, duration: duration, srcStart: 0, srcDuration: duration,
                     dispW: abs(r.width), dispH: abs(r.height), hasAudio: hasAudio)
+    }
+
+    /// Deletes media files that a cancelled import moved in but no project took.
+    static func discard(_ files: [String]) {
+        for f in files { try? FileManager.default.removeItem(at: url(for: f)) }
     }
 
     /// Deletes media files no saved project refers to.
@@ -37,19 +49,55 @@ enum MediaStore {
     }
 }
 
-/// A video picked in PhotosPicker, copied straight into the media folder.
+/// A video picked in PhotosPicker, copied into a fresh import staging folder (not the media folder:
+/// it only goes there once the import succeeds).
 struct PickedMovie: Transferable {
-    let file: String
+    let url: URL
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(contentType: .movie) { m in
-            SentTransferredFile(MediaStore.url(for: m.file))
+            SentTransferredFile(m.url)
         } importing: { received in
-            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
-            let name = UUID().uuidString + "." + ext
-            try FileManager.default.copyItem(at: received.file, to: MediaStore.url(for: name))
-            return PickedMovie(file: name)
+            PickedMovie(url: try ImportStaging.stage(copyOf: received.file))
         }
+    }
+}
+
+/// Temporary folders for imports in progress: tmp/MarikoImport/<uuid>/. A folder is removed when its
+/// import ends, whatever the outcome; leftovers of a crash are removed at the next launch.
+enum ImportStaging {
+    static let root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("MarikoImport", isDirectory: true)
+
+    static func newDirectory() throws -> URL {
+        let dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Copies `source` into a new staging folder and returns the copy.
+    static func stage(copyOf source: URL) throws -> URL {
+        let dir = try newDirectory()
+        let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension.lowercased()
+        let dest = dir.appendingPathComponent("source." + ext)
+        do {
+            try FileManager.default.copyItem(at: source, to: dest)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+        return dest
+    }
+
+    /// Removes the staging folder that holds `file`.
+    static func discard(_ file: URL) {
+        let dir = file.deletingLastPathComponent()
+        guard dir.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL else { return }
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    /// Import folders that are still on disk (tests and diagnostics).
+    static var pendingCount: Int {
+        ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).count
     }
 }
 
@@ -69,6 +117,8 @@ enum EditorError: LocalizedError {
 }
 
 /// Saved projects: Documents/Projects/<id>/project.json plus thumb.jpg.
+let storageLog = Logger(subsystem: "com.mtarasyuk.mariko", category: "storage")
+
 enum ProjectStore {
     struct Info: Identifiable {
         let id: String
@@ -95,15 +145,8 @@ enum ProjectStore {
     private static func folder(_ id: String) -> URL { dir.appendingPathComponent(id, isDirectory: true) }
     static func thumbURL(_ id: String) -> URL { folder(id).appendingPathComponent("thumb.jpg") }
 
-    static func save(_ p: Project) {
-        guard !p.clips.isEmpty else { return }
-        var p = p
-        p.savedAt = Date()
-        let f = folder(p.id)
-        try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(p) {
-            try? d.write(to: f.appendingPathComponent("project.json"), options: .atomic)
-        }
+    /// The project's cover picture, made once in the background.
+    static func makeThumbnailIfNeeded(_ p: Project) {
         if !FileManager.default.fileExists(atPath: thumbURL(p.id).path), let c = p.clips.first {
             let url = thumbURL(p.id)
             Task.detached {
@@ -119,8 +162,14 @@ enum ProjectStore {
     }
 
     static func load(_ id: String) -> Project? {
-        guard let d = try? Data(contentsOf: folder(id).appendingPathComponent("project.json")) else { return nil }
-        return try? JSONDecoder().decode(Project.self, from: d)
+        let url = folder(id).appendingPathComponent("project.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        do {
+            return try JSONDecoder().decode(Project.self, from: Data(contentsOf: url))
+        } catch {
+            storageLog.error("Project \(id, privacy: .public) could not be read: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 
     static func list() -> [Info] {
@@ -132,12 +181,10 @@ enum ProjectStore {
         .sorted { $0.savedAt > $1.savedAt }
     }
 
-    static func rename(_ id: String, to name: String) {
-        guard var p = load(id) else { return }
+    static func rename(_ id: String, to name: String) throws {
+        guard var p = load(id) else { throw CocoaError(.fileReadNoSuchFile) }
         p.name = name
-        if let d = try? JSONEncoder().encode(p) {
-            try? d.write(to: folder(id).appendingPathComponent("project.json"), options: .atomic)
-        }
+        try JSONEncoder().encode(p).write(to: folder(id).appendingPathComponent("project.json"), options: .atomic)
     }
 
     static func remove(_ id: String) {
@@ -145,11 +192,11 @@ enum ProjectStore {
         if currentID == id { currentID = nil }
     }
 
-    /// Media files referenced by any saved project or by `extra`.
+    /// Media files referenced by any saved project or by `extra`: videos, audio tracks and windows.
     static func usedMedia(extra: Project?) -> Set<String> {
         var s = Set<String>()
-        for i in list() { load(i.id)?.clips.forEach { s.insert($0.file) } }
-        extra?.clips.forEach { s.insert($0.file) }
+        let ids = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for p in ids.compactMap(load) + [extra].compactMap({ $0 }) { s.formUnion(p.mediaFiles) }
         return s
     }
 
@@ -161,28 +208,128 @@ enum ProjectStore {
     }
 }
 
-/// Frames for the timeline film strip, generated on demand and cached.
+/// Makes small frames of one video file (AVAssetImageGenerator in the app, a fake in tests).
+protocol FrameGenerating: AnyObject, Sendable {
+    func image(atSeconds seconds: Double) async throws -> CGImage
+    func cancelAll()
+}
+
+/// `@unchecked Sendable`: AVAssetImageGenerator is documented as safe to use from any thread.
+final class AssetFrameGenerator: FrameGenerating, @unchecked Sendable {
+    private let generator: AVAssetImageGenerator
+
+    init(url: URL) {
+        generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 180, height: 180)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+    }
+
+    func image(atSeconds seconds: Double) async throws -> CGImage {
+        try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+    }
+
+    func cancelAll() { generator.cancelAllCGImageGeneration() }
+}
+
+/// Writes projects off the main thread, in order: a save of an older revision that arrives after a newer
+/// one is skipped, so a stale autosave never overwrites newer work. Files are replaced atomically,
+/// so a crash during a save leaves the previous version intact.
+actor ProjectSaver {
+    static let shared = ProjectSaver(directory: ProjectStore.dir)
+
+    enum Outcome: Equatable {
+        case written
+        /// A newer revision is already on disk.
+        case stale
+        /// Projects without video are not saved.
+        case empty
+    }
+
+    private let directory: URL
+    private var written: [String: Int] = [:]
+
+    init(directory: URL) {
+        self.directory = directory
+    }
+
+    @discardableResult
+    func save(_ project: Project, revision: Int) throws -> Outcome {
+        guard !project.clips.isEmpty else { return .empty }
+        if let last = written[project.id], revision <= last { return .stale }
+        let folder = directory.appendingPathComponent(project.id, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(project)
+        try data.write(to: folder.appendingPathComponent("project.json"), options: .atomic)
+        written[project.id] = revision
+        return .written
+    }
+
+    func lastWrittenRevision(of id: String) -> Int? { written[id] }
+}
+
+/// Frames for the timeline film strip, generated on demand, one at a time, and cached.
+///
+/// Every collection is bounded: frames and generators are evicted least recently used first,
+/// the request queue keeps only the newest requests, and failed frames are remembered for a
+/// limited number of entries. A session counter drops results that arrive after the project
+/// changed.
 @MainActor
 final class FilmStrip: ObservableObject {
     static let shared = FilmStrip()
     /// Bumped (at most ~6 times a second) when new frames arrive.
     @Published private(set) var version = 0
 
-    private struct Request: Hashable {
+    struct Request: Hashable {
         let file: String
         let second: Int
     }
 
+    struct Limits {
+        var frames = 500
+        var generators = 6
+        var queue = 60
+        var failed = 2000
+        /// Frames kept when the system is short of memory (the ones used most recently: on screen now).
+        var framesUnderPressure = 80
+    }
+
+    private let limits: Limits
+    private let makeGenerator: (URL) -> FrameGenerating
     private var cache: [Request: CGImage] = [:]
     /// Least recently used first.
     private var recent: [Request] = []
-    private var queue: [Request] = []
-    private var urls: [String: URL] = [:]
-    private var failed = Set<Request>()
-    private var working = false
+    private var queue: [(request: Request, url: URL)] = []
+    private var failed: [Request] = []
+    private var failedSet = Set<Request>()
+    private var generators: [String: FrameGenerating] = [:]
+    /// Least recently used file first.
+    private var generatorOrder: [String] = []
+    private var inFlight: (request: Request, task: Task<Void, Never>)?
+    private var session = 0
     private var publishPending = false
-    private let limit = 500
-    private var generators: [String: AVAssetImageGenerator] = [:]
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limits: Limits = Limits(), makeGenerator: @escaping (URL) -> FrameGenerating = { AssetFrameGenerator(url: $0) }) {
+        self.limits = limits
+        self.makeGenerator = makeGenerator
+    }
+
+    // MARK: Inspection (tests and diagnostics)
+
+    var cachedFrameCount: Int { cache.count }
+    var generatorCount: Int { generators.count }
+    var queuedCount: Int { queue.count }
+    var isIdle: Bool { inFlight == nil && queue.isEmpty }
+
+    /// Returns when no frame is being made or waiting.
+    func waitUntilIdle() async {
+        if isIdle { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
+    }
+
+    // MARK: Frames
 
     /// The frame nearest to `seconds` (whole seconds); queues generation when it is missing.
     func frame(file: String, url: URL, seconds: Double) -> CGImage? {
@@ -201,6 +348,31 @@ final class FilmStrip: ObservableObject {
         return nil
     }
 
+    /// A new project is open: requests and frames of other files are dropped, results still on their way are ignored.
+    func beginSession(keeping files: Set<String>) {
+        session += 1
+        inFlight?.task.cancel()
+        inFlight = nil
+        queue.removeAll()
+        failed.removeAll()
+        failedSet.removeAll()
+        for file in generators.keys where !files.contains(file) { removeGenerator(file) }
+        for r in cache.keys where !files.contains(r.file) { cache[r] = nil }
+        recent.removeAll { !files.contains($0.file) }
+        resumeIdleWaiters()
+    }
+
+    /// Memory warning: keep only the frames used most recently and the generator being used now.
+    func trim() {
+        queue.removeAll()
+        let keep = Set(recent.suffix(limits.framesUnderPressure))
+        for r in cache.keys where !keep.contains(r) { cache[r] = nil }
+        recent = recent.filter { keep.contains($0) }
+        for file in generators.keys where file != inFlight?.request.file { removeGenerator(file) }
+        failed.removeAll()
+        failedSet.removeAll()
+    }
+
     private func touch(_ r: Request) {
         if let i = recent.lastIndex(of: r), i != recent.count - 1 {
             recent.remove(at: i)
@@ -209,56 +381,88 @@ final class FilmStrip: ObservableObject {
     }
 
     private func enqueue(_ r: Request, url: URL) {
-        guard !failed.contains(r), !queue.contains(r) else { return }
-        urls[r.file] = url
-        // Newest requests first: what is on screen now matters most.
-        queue.append(r)
-        if queue.count > 60 { queue.removeFirst(queue.count - 60) }
-        if !working { work() }
+        // The same frame is never made twice at once.
+        guard !failedSet.contains(r), inFlight?.request != r, !queue.contains(where: { $0.request == r }) else { return }
+        queue.append((r, url))
+        if queue.count > limits.queue { queue.removeFirst(queue.count - limits.queue) }
+        if inFlight == nil { work() }
     }
 
-    /// One frame at a time, so scrolling the timeline never floods the decoder.
+    /// One frame at a time, newest request first, so scrolling never floods the decoder.
     private func work() {
-        guard let r = queue.popLast(), let url = urls[r.file] else {
-            working = false
+        guard let next = queue.popLast() else {
+            resumeIdleWaiters()
             return
         }
-        working = true
-        let gen = generator(file: r.file, url: url)
-        Task {
-            let image = try? await gen.image(at: CMTime(seconds: Double(r.second), preferredTimescale: 600)).image
+        let gen = generator(file: next.request.file, url: next.url)
+        let mySession = session
+        let r = next.request
+        let task = Task { [weak self] in
+            let image = try? await gen.image(atSeconds: Double(r.second))
+            guard let self, self.session == mySession else { return }
+            self.inFlight = nil
+            if Task.isCancelled { return }
             if let image {
-                cache[r] = image
-                recent.append(r)
-                if recent.count > limit { cache[recent.removeFirst()] = nil }
-                publish()
+                self.store(image, for: r)
             } else {
                 // Not retried: a frame past the end or an unreadable file would loop forever.
-                failed.insert(r)
+                self.markFailed(r)
             }
-            work()
+            self.work()
+        }
+        inFlight = (r, task)
+    }
+
+    private func store(_ image: CGImage, for r: Request) {
+        cache[r] = image
+        recent.append(r)
+        while recent.count > limits.frames { cache[recent.removeFirst()] = nil }
+        publish()
+    }
+
+    private func markFailed(_ r: Request) {
+        failed.append(r)
+        failedSet.insert(r)
+        if failed.count > limits.failed {
+            let old = failed.removeFirst()
+            failedSet.remove(old)
         }
     }
 
     private func publish() {
         if publishPending { return }
         publishPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(160))
             guard let self else { return }
             self.publishPending = false
             self.version += 1
         }
     }
 
-    private func generator(file: String, url: URL) -> AVAssetImageGenerator {
+    private func resumeIdleWaiters() {
+        guard isIdle else { return }
+        let waiters = idleWaiters
+        idleWaiters.removeAll()
+        for w in waiters { w.resume() }
+    }
+
+    private func generator(file: String, url: URL) -> FrameGenerating {
+        generatorOrder.removeAll { $0 == file }
+        generatorOrder.append(file)
         if let g = generators[file] { return g }
-        let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        g.appliesPreferredTrackTransform = true
-        g.maximumSize = CGSize(width: 180, height: 180)
-        g.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
-        g.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let g = makeGenerator(url)
         generators[file] = g
+        // Least recently used generators go first; the one in use stays.
+        while generators.count > limits.generators, let old = generatorOrder.first(where: { $0 != file && $0 != inFlight?.request.file }) {
+            removeGenerator(old)
+        }
         return g
+    }
+
+    private func removeGenerator(_ file: String) {
+        generators.removeValue(forKey: file)?.cancelAll()
+        generatorOrder.removeAll { $0 == file }
     }
 }
 

@@ -178,7 +178,11 @@ struct CaptionsPanel: View {
             if case .success(let url) = r {
                 let ok = url.startAccessingSecurityScopedResource()
                 defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                if let t = try? String(contentsOf: url, encoding: .utf8) { ed.importSrt(t) }
+                do {
+                    ed.importSrt(try String(contentsOf: url, encoding: .utf8))
+                } catch {
+                    ed.showToast(localized("The file could not be opened: %@", error.localizedDescription))
+                }
             }
         }
         .fileExporter(isPresented: Binding(get: { srtFile != nil }, set: { if !$0 { srtFile = nil } }),

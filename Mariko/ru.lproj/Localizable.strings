@@ -593,3 +593,20 @@
 "Window frame" = "Кадр окошка";
 "Window motion" = "Движение окошка";
 "Window speed" = "Скорость окошка";
+
+/* Stability, lifecycle, accessibility */
+"\"%@\" stopped because the app was minimized. Start it again." = "«%@» остановлено, потому что приложение свернули. Запустите заново.";
+"%@ of %@" = "%@ из %@";
+"Back" = "Назад";
+"Close" = "Закрыть";
+"Creating the video stopped responding. Try again, or choose a lower quality." = "Создание видео перестало отвечать. Попробуйте снова или выберите качество ниже.";
+"Double tap to play or pause." = "Дважды коснитесь, чтобы запустить или остановить.";
+"Play" = "Воспроизвести";
+"Preview" = "Предпросмотр";
+"Rename" = "Переименовать";
+"Swipe up or down to move by one second." = "Смахните вверх или вниз, чтобы сдвинуться на секунду.";
+"The project could not be saved: %@" = "Проект не удалось сохранить: %@";
+"Timeline" = "Таймлайн";
+"Undo" = "Отменить";
+"The file could not be opened: %@" = "Файл не открылся: %@";
+"The picture could not be added: %@" = "Картинку не удалось добавить: %@";

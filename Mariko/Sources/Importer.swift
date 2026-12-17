@@ -1,26 +1,21 @@
 import AVFoundation
 import Foundation
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 import ffmpegkit
 
 /// Step log of one import: shown in the error window and copied with it.
-final class ImportLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lines: [String] = []
+final class ImportLog: Sendable {
+    private let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
     private let started = Date()
 
     func add(_ s: String) {
-        lock.lock()
-        lines.append(String(format: "[%5.1f s] ", Date().timeIntervalSince(started)) + s)
-        lock.unlock()
+        let line = String(format: "[%5.1f s] ", Date().timeIntervalSince(started)) + s
+        lines.withLock { $0.append(line) }
     }
 
-    var text: String {
-        lock.lock()
-        defer { lock.unlock() }
-        return lines.joined(separator: "\n")
-    }
+    var text: String { lines.withLock { $0.joined(separator: "\n") } }
 }
 
 /// A video that could not be added, with everything needed to understand why.
@@ -70,17 +65,28 @@ enum VideoImporter {
 
     static func byteString(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 
-    /// Checks the file, converts it with FFmpeg when iOS cannot play it, and returns a clip.
-    /// `stage` reports a message and an optional fraction.
-    static func prepare(file: String, name: String, stage: @escaping @Sendable (String, Double?) -> Void) async throws -> Clip {
+    /// Imports the staged file at `staged` (see `ImportStaging`) as one transaction: checks it, converts it
+    /// with FFmpeg when iOS cannot play it, and only then moves the final file into the media folder.
+    /// On failure or cancellation the staging folder is removed and the media folder is untouched.
+    static func prepare(staged: URL, name: String, stage: @escaping @Sendable (String, Double?) -> Void) async throws -> Clip {
+        defer { ImportStaging.discard(staged) }
         let log = ImportLog()
-        let url = MediaStore.url(for: file)
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
-        let type = UTType(filenameExtension: url.pathExtension)?.localizedDescription ?? url.pathExtension.uppercased()
-        log.add("file \(url.pathExtension.lowercased()), \(byteString(size))")
+        let size = (try? staged.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+        let type = UTType(filenameExtension: staged.pathExtension)?.localizedDescription ?? staged.pathExtension.uppercased()
+        log.add("file \(staged.pathExtension.lowercased()), \(byteString(size))")
 
         func fail(_ reason: String, _ p: Probe) -> ImportFailure {
             ImportFailure(reason: reason, fileName: name, size: byteString(size), type: type, tracks: p.tracks, log: log.text)
+        }
+
+        /// Moves a checked file into the media folder: the commit of the transaction.
+        func commit(_ source: URL, ext: String) async throws -> Clip {
+            try Task.checkCancellation()
+            let file = UUID().uuidString + "." + ext
+            let clip = try await withTimeout(30) { try await MediaStore.makeClip(reading: source, file: file, name: name) }
+            try Task.checkCancellation()
+            try FileManager.default.moveItem(at: source, to: MediaStore.url(for: file))
+            return clip
         }
 
         if size == 0 {
@@ -89,12 +95,15 @@ enum VideoImporter {
         }
 
         stage(localized("Checking the video"), nil)
-        var p = await probe(url, log: log)
+        var p = await probe(staged, log: log)
+        try Task.checkCancellation()
         if p.ok {
             do {
-                let clip = try await withTimeout(30) { try await MediaStore.makeClip(file: file, name: name) }
+                let clip = try await commit(staged, ext: staged.pathExtension.isEmpty ? "mov" : staged.pathExtension.lowercased())
                 log.add("added as is")
                 return clip
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 log.add("makeClip failed: \(error.localizedDescription)")
                 p.ok = false
@@ -102,7 +111,7 @@ enum VideoImporter {
             }
         }
 
-        // iOS cannot play it: convert to H.264 + AAC MP4.
+        // iOS cannot play it: convert to H.264 + AAC MP4, inside the staging folder.
         log.add("needs conversion: \(p.reason)")
         do {
             try DiskSpace.require(size + size / 2)
@@ -110,8 +119,7 @@ enum VideoImporter {
             log.add("not enough space: \(DiskSpace.available) bytes free")
             throw fail(error.localizedDescription, p)
         }
-        let out = UUID().uuidString + ".mp4"
-        let outURL = MediaStore.url(for: out)
+        let outURL = staged.deletingLastPathComponent().appendingPathComponent("converted.mp4")
         let attempts: [[String]] = [
             ["-c:v", "h264_videotoolbox", "-b:v", "12M", "-allow_sw", "1", "-c:a", "aac_at", "-b:a", "192k"],
             ["-c:v", "mpeg4", "-q:v", "3", "-c:a", "aac_at", "-b:a", "192k"],
@@ -121,7 +129,7 @@ enum VideoImporter {
         for (k, codec) in attempts.enumerated() {
             try Task.checkCancellation()
             log.add("ffmpeg attempt \(k + 1): \(codec[1]) / \(codec[codec.count - 3])")
-            let args = ["-y", "-hide_banner", "-i", url.path, "-map", "0:v:0", "-map", "0:a:0?",
+            let args = ["-y", "-hide_banner", "-i", staged.path, "-map", "0:v:0", "-map", "0:a:0?",
                         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"] + codec + ["-movflags", "+faststart", outURL.path]
             if try await FFmpegRunner.run(args, duration: p.duration, log: log, progress: { f in stage(localized("Converting the video"), f) }) {
                 converted = true
@@ -135,15 +143,13 @@ enum VideoImporter {
 
         stage(localized("Checking the video"), nil)
         let p2 = await probe(outURL, log: log)
-        guard p2.ok else {
-            try? FileManager.default.removeItem(at: outURL)
-            throw fail(localized("The converted video could not be opened."), p2)
-        }
+        guard p2.ok else { throw fail(localized("The converted video could not be opened."), p2) }
         do {
-            let clip = try await withTimeout(30) { try await MediaStore.makeClip(file: out, name: name) }
-            try? FileManager.default.removeItem(at: url)
+            let clip = try await commit(outURL, ext: "mp4")
             log.add("added after conversion")
             return clip
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw fail(localized("The converted video could not be opened."), p2)
         }
@@ -220,14 +226,49 @@ func withTimeout<T: Sendable>(_ seconds: Double, _ job: @escaping @Sendable () a
 /// FFmpegKit call as async: true on success; cancelling the task cancels the session.
 /// Every run writes its log to Caches/ffmpeg-logs; logs older than a day are deleted (see Housekeeping).
 enum FFmpegRunner {
+    /// State shared by FFmpegKit's log, statistics and completion callbacks, which run on different
+    /// threads: every field is behind one lock. `@unchecked` only because FFmpegSession and
+    /// FileHandle are not marked Sendable; they are only touched inside the lock.
     private final class Box: @unchecked Sendable {
-        var session: FFmpegSession?
-        var duration: Double
-        var lastLog = ""
-        let file: FileHandle?
+        private struct State {
+            var session: FFmpegSession?
+            var duration: Double
+            var lastLog = ""
+            var file: FileHandle?
+        }
+        private let state: OSAllocatedUnfairLock<State>
+
         init(_ d: Double, file: FileHandle?) {
-            duration = d
-            self.file = file
+            state = OSAllocatedUnfairLock(uncheckedState: State(duration: d, file: file))
+        }
+
+        var duration: Double { state.withLockUnchecked { $0.duration } }
+        var lastLog: String { state.withLockUnchecked { $0.lastLog } }
+        func setSession(_ s: FFmpegSession?) { state.withLockUnchecked { $0.session = s } }
+        func cancel() { state.withLockUnchecked { $0.session }?.cancel() }
+        func write(_ text: String) { state.withLockUnchecked { $0.file?.write(Data(text.utf8)) } }
+
+        func noteLine(_ line: String) {
+            state.withLockUnchecked { s in
+                if !line.isEmpty { s.lastLog = String(line.suffix(300)) }
+                // "Duration: 00:01:23.45" when AVFoundation could not tell the length.
+                if s.duration <= 0, let r = line.range(of: "Duration: ") {
+                    let t = line[r.upperBound...].prefix(11).split(separator: ":")
+                    if t.count == 3, let h = Double(t[0]), let mi = Double(t[1]), let se = Double(t[2]) {
+                        s.duration = h * 3600 + mi * 60 + se
+                    }
+                }
+            }
+        }
+
+        /// Closes the log and drops the session (breaking the session <-> callback cycle).
+        func close(result: String) {
+            state.withLockUnchecked { s in
+                s.file?.write(Data("\nresult: \(result)\n".utf8))
+                try? s.file?.close()
+                s.file = nil
+                s.session = nil
+            }
         }
     }
 
@@ -249,18 +290,15 @@ enum FFmpegRunner {
         // Sessions keep every log line and per-frame statistics in memory: keep none of the old ones.
         FFmpegKitConfig.setSessionHistorySize(1)
         let box = Box(duration, file: openLog())
-        box.file?.write(Data(("ffmpeg " + args.joined(separator: " ") + "\n").utf8))
+        box.write("ffmpeg " + args.joined(separator: " ") + "\n")
         let ok: Bool = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
-                box.session = FFmpegKit.execute(withArgumentsAsync: args, withCompleteCallback: { s in
+                let session = FFmpegKit.execute(withArgumentsAsync: args, withCompleteCallback: { s in
                     let rc = s?.getReturnCode()
                     let cancelled = rc.map { ReturnCode.isCancel($0) } ?? false
                     let success = rc.map { ReturnCode.isSuccess($0) } ?? false
                     if !success && !cancelled { log.add("ffmpeg rc \(rc?.getValue() ?? -1): " + box.lastLog) }
-                    box.file?.write(Data("\nresult: \(success ? "ok" : cancelled ? "cancelled" : "failed")\n".utf8))
-                    try? box.file?.close()
-                    // Break the session <-> callback cycle and drop the session history.
-                    box.session = nil
+                    box.close(result: success ? "ok" : cancelled ? "cancelled" : "failed")
                     FFmpegKitConfig.clearSessions()
                     if cancelled {
                         cont.resume(throwing: CancellationError())
@@ -269,23 +307,16 @@ enum FFmpegRunner {
                     }
                 }, withLogCallback: { l in
                     guard let m = l?.getMessage() else { return }
-                    box.file?.write(Data(m.utf8))
-                    let line = m.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !line.isEmpty { box.lastLog = String(line.suffix(300)) }
-                    // "Duration: 00:01:23.45" when AVFoundation could not tell the length.
-                    if box.duration <= 0, let r = line.range(of: "Duration: ") {
-                        let t = line[r.upperBound...].prefix(11).split(separator: ":")
-                        if t.count == 3, let h = Double(t[0]), let mi = Double(t[1]), let se = Double(t[2]) {
-                            box.duration = h * 3600 + mi * 60 + se
-                        }
-                    }
+                    box.write(m)
+                    box.noteLine(m.trimmingCharacters(in: .whitespacesAndNewlines))
                 }, withStatisticsCallback: { st in
                     guard let st, box.duration > 0 else { return }
                     progress(min(1, max(0, st.getTime() / 1000 / box.duration)))
                 })
+                box.setSession(session)
             }
         } onCancel: {
-            box.session?.cancel()
+            box.cancel()
         }
         return ok
     }
@@ -326,6 +357,9 @@ enum Housekeeping {
         Task.detached(priority: .background) {
             removeFiles(in: FFmpegRunner.logDirectory, olderThan: maximumLogAge)
             removeFiles(in: FileManager.default.temporaryDirectory, olderThan: maximumLogAge) { $0.lastPathComponent.hasPrefix("Mariko-") }
+            // Imports interrupted by a crash or a kill.
+            removeFiles(in: ImportStaging.root, olderThan: 3600)
+            removeFiles(in: FileManager.default.temporaryDirectory, olderThan: maximumLogAge) { $0.pathExtension == "download" }
         }
     }
 

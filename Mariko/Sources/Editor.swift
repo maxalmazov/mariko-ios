@@ -23,11 +23,30 @@ struct ExportedVideo: Identifiable {
 }
 
 struct WorkProgress: Equatable {
+    /// What happens to the operation when the app goes to the background.
+    enum BackgroundPolicy: Equatable {
+        /// GPU / video encoder work that iOS stops in the background: cancel it cleanly.
+        case cancel
+        /// CPU or network work: keep going within the background time iOS allows.
+        case finishIfPossible
+    }
+
     var title: String
     var message: String = ""
     var fraction: Double? = nil
     /// Long video work (export, conversion): the screen stays on and the card asks not to leave the app.
     var keepsScreenOn = false
+    var background: BackgroundPolicy = .finishIfPossible
+
+    init(title: String, message: String = "", fraction: Double? = nil, keepsScreenOn: Bool = false,
+         background: BackgroundPolicy? = nil) {
+        self.title = title
+        self.message = message
+        self.fraction = fraction
+        self.keepsScreenOn = keepsScreenOn
+        // Work that keeps the screen on is video work.
+        self.background = background ?? (keepsScreenOn ? .cancel : .finishIfPossible)
+    }
 }
 
 /// Editor state: the project, playback, selection and every editing action.
@@ -103,10 +122,17 @@ final class Editor: ObservableObject {
         var videoFx: Int
     }
     private var undoStack: [Snapshot] = []
-    private var timeObserver: Any?
+    private var saveRevision = 0
+    private var pendingSave: Task<Void, Never>?
+    private var lastSaveFailure = Date.distantPast
+    /// Removes the periodic observer when the editor goes away.
+    private var timeObservation: TimeObservation?
+    private var systemObservers: [AnyCancellable] = []
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// Why the last long operation stopped while the app was in the background (shown on return).
+    private var backgroundInterruption: String?
     private var endObserver: AnyCancellable?
     private var rebuildTask: Task<Void, Never>?
-    private var workTask: Task<Void, Never>?
     private var autosaveTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var seekTarget: CMTime?
@@ -124,24 +150,32 @@ final class Editor: ObservableObject {
             project = Project(name: ProjectStore.defaultName(), aspectIdx: p.aspectIdx, quality: p.quality, fps: p.fps)
         }
         pos = project.position
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            // Playback still works with the default session; only the silent switch behaves differently.
+            print("Mariko: audio session setup failed: \(error)")
+        }
         player.actionAtItemEnd = .pause
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
+        let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self, self.playing, !self.seeking else { return }
                 self.pos = min(self.total, max(0, t.seconds))
             }
         }
+        timeObservation = TimeObservation(player: player, token: token)
+        // Only the editor's own item: the "Check" player ending must not stop the editor.
         endObserver = NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
+            .sink { [weak self] note in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, let item = note.object as? AVPlayerItem, item === self.player.currentItem else { return }
                     self.playing = false
                     if self.recorder != nil { self.stopRecording() }
                 }
             }
+        observeSystemEvents()
         rebuild()
     }
 
@@ -376,11 +410,38 @@ final class Editor: ObservableObject {
         }
     }
 
+    /// Saves the project in the background (see `ProjectSaver`); returns at once.
     func saveNow() {
         guard !project.clips.isEmpty else { return }
-        project.position = pos
-        ProjectStore.save(project)
+        saveRevision += 1
+        var snapshot = project
+        snapshot.position = pos
+        snapshot.savedAt = Date()
+        let revision = saveRevision
         ProjectStore.currentID = project.id
+        let previous = pendingSave
+        pendingSave = Task { [weak self] in
+            await previous?.value
+            do {
+                if try await ProjectSaver.shared.save(snapshot, revision: revision) == .written {
+                    ProjectStore.makeThumbnailIfNeeded(snapshot)
+                }
+            } catch {
+                self?.reportSaveFailure(error)
+            }
+        }
+    }
+
+    /// Waits until every requested save is on disk.
+    func waitForSaves() async {
+        await pendingSave?.value
+    }
+
+    private func reportSaveFailure(_ error: Error) {
+        // One message a minute at most: autosave retries on the next edit anyway.
+        guard Date().timeIntervalSince(lastSaveFailure) > 60 else { return }
+        lastSaveFailure = Date()
+        showToast(localized("The project could not be saved: %@", error.localizedDescription))
     }
 
     func showToast(_ s: String) {
@@ -395,6 +456,8 @@ final class Editor: ObservableObject {
     // MARK: - Projects
 
     private func resetState() {
+        // Frames of the previous project are dropped; late results of its requests are ignored.
+        FilmStrip.shared.beginSession(keeping: Set(project.clips.map(\.file) + project.overlays.map(\.file)))
         undoStack.removeAll()
         canUndo = false
         panel = nil
@@ -444,16 +507,26 @@ final class Editor: ObservableObject {
             project.name = n
             saveNow()
         } else {
-            ProjectStore.rename(id, to: n)
+            do {
+                try ProjectStore.rename(id, to: n)
+            } catch {
+                showToast(localized("The project could not be saved: %@", error.localizedDescription))
+            }
         }
     }
 
     // MARK: - Adding video
 
-    /// Source of a picked video: a Photos item or a file from "Files" (already copied into the media folder).
-    enum VideoSource: @unchecked Sendable {
+    /// Source of a picked video: a Photos item, or a file from "Files" already copied into an import staging folder.
+    enum VideoSource: Sendable {
         case photos(PhotosPickerItem)
-        case file(String, String)
+        case staged(URL, name: String)
+
+        /// The staging copy to remove if the import never gets to this source.
+        var stagedURL: URL? {
+            if case .staged(let url, _) = self { return url }
+            return nil
+        }
     }
 
     func addVideos(_ items: [PhotosPickerItem]) { addVideos(sources: items.map { .photos($0) }) }
@@ -465,12 +538,10 @@ final class Editor: ObservableObject {
             let ok = url.startAccessingSecurityScopedResource()
             defer { if ok { url.stopAccessingSecurityScopedResource() } }
             let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension.lowercased()
-            let name = UUID().uuidString + "." + ext
             do {
                 let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                 try DiskSpace.require(size)
-                try FileManager.default.copyItem(at: url, to: MediaStore.url(for: name))
-                sources.append(.file(name, url.deletingPathExtension().lastPathComponent))
+                sources.append(.staged(try ImportStaging.stage(copyOf: url), name: url.deletingPathExtension().lastPathComponent))
             } catch {
                 let reason = error is DiskSpace.NotEnoughSpace ? error.localizedDescription : localized("The file could not be copied.")
                 importFailure = ImportFailure(reason: reason, fileName: url.lastPathComponent, size: "-",
@@ -482,7 +553,7 @@ final class Editor: ObservableObject {
 
     /// Loads, checks and if needed converts each video; a failure opens the window with details.
     nonisolated static func loadClip(_ src: VideoSource, name: String, stage: @escaping @Sendable (String, Double?) -> Void) async throws -> Clip {
-        let file: String
+        let staged: URL
         var title = name
         switch src {
         case .photos(let item):
@@ -505,34 +576,40 @@ final class Editor: ObservableObject {
             guard let movie else {
                 throw ImportFailure(reason: localized("The video could not be taken from the gallery."), fileName: name, size: "-", type: "-", tracks: "-", log: "")
             }
-            file = movie.file
-        case .file(let f, let n):
-            file = f
+            staged = movie.url
+        case .staged(let url, let n):
+            staged = url
             title = n
         }
-        return try await VideoImporter.prepare(file: file, name: title, stage: stage)
+        return try await VideoImporter.prepare(staged: staged, name: title, stage: stage)
     }
 
     func addVideos(sources items: [VideoSource]) {
         guard !items.isEmpty else { return }
         pause()
         let wasEmpty = project.clips.isEmpty
-        runWork(WorkProgress(title: localized("Adding video"), keepsScreenOn: true)) { [weak self] in
+        runWork(WorkProgress(title: localized("Adding video"), keepsScreenOn: true)) { [weak self] report in
             var added: [Clip] = []
             var failure: ImportFailure?
-            for (i, item) in items.enumerated() {
-                let head = items.count > 1 ? localized("Video %d of %d", i + 1, items.count) + " · " : ""
-                do {
-                    let clip = try await Editor.loadClip(item, name: localized("Video %d", i + 1)) { msg, f in
-                        Task { @MainActor in
-                            self?.work?.message = head + msg
-                            self?.work?.fraction = f
+            do {
+                for (i, item) in items.enumerated() {
+                    let head = items.count > 1 ? localized("Video %d of %d", i + 1, items.count) + " · " : ""
+                    do {
+                        let clip = try await Editor.loadClip(item, name: localized("Video %d", i + 1)) { msg, f in
+                            report.message(head + msg)
+                            report.fraction(f)
                         }
+                        added.append(clip)
+                    } catch let e as ImportFailure {
+                        failure = e
                     }
-                    added.append(clip)
-                } catch let e as ImportFailure {
-                    failure = e
                 }
+                try Task.checkCancellation()
+            } catch {
+                // Cancelled: nothing of this import stays on disk.
+                MediaStore.discard(added.map(\.file))
+                for item in items { if let url = item.stagedURL { ImportStaging.discard(url) } }
+                throw error
             }
             let newClips = added
             let fail = failure
@@ -547,11 +624,8 @@ final class Editor: ObservableObject {
                 if wasEmpty { self.pos = 0 } else { self.pos = self.offset(of: insertAt) + 0.001 }
                 self.clipsChanged()
                 if wasEmpty && self.prefs.autoRecognize && fail == nil {
-                    // Start after the progress card of this job closes.
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(300))
-                        self.recognize(replaceAll: true)
-                    }
+                    // Recognition takes over the progress card; this import is already applied.
+                    self.recognize(replaceAll: true)
                 }
             }
         }
@@ -559,27 +633,20 @@ final class Editor: ObservableObject {
 
     // MARK: - Long work with progress
 
-    func runWork(_ p: WorkProgress, _ job: @escaping @Sendable () async throws -> Void) {
-        workTask?.cancel()
-        work = p
-        UIApplication.shared.isIdleTimerDisabled = p.keepsScreenOn
-        workTask = Task {
-            do {
-                try await job()
-            } catch is CancellationError {
-            } catch {
-                if !Task.isCancelled { showToast(error.localizedDescription) }
-            }
-            work = nil
-            UIApplication.shared.isIdleTimerDisabled = false
-        }
+    /// Starts a long operation with a progress card; see `WorkCoordinator` for ownership rules.
+    func runWork(_ p: WorkProgress, _ job: @escaping @Sendable (WorkReporter) async throws -> Void) {
+        coordinator.start(p, job)
     }
 
     func cancelWork() {
-        workTask?.cancel()
-        work = nil
-        UIApplication.shared.isIdleTimerDisabled = false
+        coordinator.cancel()
     }
+
+    private lazy var coordinator = WorkCoordinator(
+        idleTimer: UIApplication.shared,
+        onChange: { [weak self] in self?.work = $0 },
+        onError: { [weak self] in self?.showToast($0.localizedDescription) }
+    )
 
     // MARK: - Video actions
 
@@ -857,7 +924,7 @@ final class Editor: ObservableObject {
         if cueCount > 0 { pushUndo() }
         let clips = project.clips
         let prefs = self.prefs
-        runWork(WorkProgress(title: localized("Speech recognition"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Speech recognition"), fraction: 0)) { [weak self] report in
             // The model takes about 250 MB: free it as soon as this recognition is over.
             defer { GigaEngine.releaseModel() }
             var results: [UUID: [Cue]] = [:]
@@ -866,10 +933,8 @@ final class Editor: ObservableObject {
                 let tag = todo.count > 1 ? localized("Part %d/%d: ", n + 1, todo.count) : ""
                 let cues = try await Recognizer.transcribe(SpeechSource(clip: clip), engine: prefs.engine, localeID: prefs.speechLocale,
                                                            maxChars: prefs.maxChars) { msg, f in
-                    Task { @MainActor in
-                        self?.work?.message = tag + msg
-                        self?.work?.fraction = (Double(n) + f) / Double(todo.count)
-                    }
+                    report.message(tag + msg)
+                    report.fraction((Double(n) + f) / Double(todo.count))
                 }
                 results[clip.id] = cues
             }
@@ -891,12 +956,10 @@ final class Editor: ObservableObject {
 
     func downloadModel(then proceed: (() -> Void)? = nil) {
         let next = proceed
-        runWork(WorkProgress(title: localized("Downloading the GigaAM model"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Downloading the GigaAM model"), fraction: 0)) { [weak self] report in
             try await ModelStore.download { msg, f in
-                Task { @MainActor in
-                    self?.work?.message = msg
-                    self?.work?.fraction = f
-                }
+                report.message(msg)
+                report.fraction(f)
             }
             await MainActor.run {
                 guard let self else { return }
@@ -994,15 +1057,13 @@ final class Editor: ObservableObject {
         pause()
         let track = project.audios[i]
         let prefs = self.prefs
-        runWork(WorkProgress(title: localized("Subtitles for the track"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Subtitles for the track"), fraction: 0)) { [weak self] report in
             // The model takes about 250 MB: free it as soon as this recognition is over.
             defer { GigaEngine.releaseModel() }
             let cues = try await Recognizer.transcribe(SpeechSource(track: track), engine: prefs.engine, localeID: prefs.speechLocale,
                                                        maxChars: prefs.maxChars) { msg, f in
-                Task { @MainActor in
-                    self?.work?.message = msg
-                    self?.work?.fraction = f
-                }
+                report.message(msg)
+                report.fraction(f)
             }
             await MainActor.run {
                 guard let self, let idx = self.project.audios.firstIndex(where: { $0.id == track.id }) else { return }
@@ -1132,11 +1193,11 @@ final class Editor: ObservableObject {
         prefs.compression = compression
         let p = project
         let st = style
-        runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true)) { [weak self] in
+        runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true)) { [weak self] report in
             let url = try await Exporter.export(project: p, style: st, quality: quality, fps: fps, compression: compression) { f in
-                Task { @MainActor in self?.work?.fraction = f }
+                report.fraction(f)
             }
-            await MainActor.run { self?.work?.message = localized("Saving to Photos…") }
+            report.message(localized("Saving to Photos…"))
             var saved = true
             do {
                 try await Exporter.saveToPhotos(url)
@@ -1164,11 +1225,114 @@ final class Editor: ObservableObject {
         pause()
         let p = project
         let st = style
-        runWork(WorkProgress(title: localized("Check: draft preview"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Check: draft preview"), fraction: 0, background: .cancel)) { [weak self] report in
             let url = try await Exporter.export(project: p, style: st, quality: 480, fps: 24) { f in
-                Task { @MainActor in self?.work?.fraction = f }
+                report.fraction(f)
             }
             await MainActor.run { self?.checkURL = url }
         }
+    }
+}
+
+/// Owns a periodic time observer and removes it exactly once, when the editor is released.
+/// `AVPlayer.removeTimeObserver` may be called from any thread, so this works from `deinit`.
+final class TimeObservation {
+    private let player: AVPlayer
+    private let token: Any
+
+    init(player: AVPlayer, token: Any) {
+        self.player = player
+        self.token = token
+    }
+
+    deinit { player.removeTimeObserver(token) }
+}
+
+// MARK: - Memory, audio interruptions and the app lifecycle
+
+extension Editor {
+    fileprivate func observeSystemEvents() {
+        let center = NotificationCenter.default
+        systemObservers = [
+            center.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.releaseMemory() } },
+            // A call, an alarm or Siri: playback stops; the user starts it again.
+            center.publisher(for: AVAudioSession.interruptionNotification)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] note in
+                    MainActor.assumeIsolated {
+                        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                        if raw.flatMap(AVAudioSession.InterruptionType.init) == .began { self?.pause() }
+                    }
+                },
+            // Headphones unplugged: stop instead of playing from the speaker.
+            center.publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] note in
+                    MainActor.assumeIsolated {
+                        let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                        if raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable { self?.pause() }
+                    }
+                },
+        ]
+    }
+
+    /// Memory warning: drop what can be made again. Frames on screen, the frame being made,
+    /// GIFs held by a running export and the player item are kept.
+    func releaseMemory() {
+        FilmStrip.shared.trim()
+        GifStore.purge()
+        StickerStore.purgeCache()
+        SubtitleImageCache.shared.clear()
+        Task { await FilterPreviews.shared.clear() }
+        // The recognition model is loaded only while recognizing and freed right after.
+    }
+
+    /// The app went to the background. Playback pauses and the project is saved. Video work
+    /// (export, conversion, draft) needs the GPU and video encoder, which iOS stops in the background,
+    /// so it is cancelled cleanly; recognition, pause search and downloads may finish within
+    /// the background time iOS gives, and are cancelled if that runs out.
+    func enterBackground() {
+        pause()
+        saveNow()
+        // Give the save the time it needs to reach the disk before the app is suspended.
+        let saving = UIApplication.shared.beginBackgroundTask(withName: "Save project")
+        Task {
+            await waitForSaves()
+            UIApplication.shared.endBackgroundTask(saving)
+        }
+        guard let w = work else { return }
+        switch w.background {
+        case .cancel:
+            backgroundInterruption = localized("\"%@\" stopped because the app was minimized. Start it again.", w.title)
+            cancelWork()
+        case .finishIfPossible:
+            guard backgroundTask == .invalid else { return }
+            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: w.title) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.work != nil {
+                        self.backgroundInterruption = localized("\"%@\" stopped because the app was minimized. Start it again.", w.title)
+                        self.cancelWork()
+                    }
+                    self.endBackgroundTask()
+                }
+            }
+        }
+    }
+
+    func enterForeground() {
+        endBackgroundTask()
+        if let message = backgroundInterruption {
+            backgroundInterruption = nil
+            showToast(message)
+        }
+    }
+
+    fileprivate func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
     }
 }

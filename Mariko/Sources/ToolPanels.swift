@@ -386,6 +386,8 @@ actor FilterPreviews {
     private let context = CIContext()
     private var cache: [String: CGImage] = [:]
 
+    func clear() { cache.removeAll() }
+
     func preview(of image: CGImage, filter id: Int) -> CGImage? {
         let key = "\(id)-\(ObjectIdentifier(image).hashValue)"
         if let hit = cache[key] { return hit }
