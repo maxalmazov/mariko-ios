@@ -289,10 +289,8 @@ extension Editor {
         pushUndo()
         var b = o
         b.id = UUID()
-        b.start = o.start + off
-        b.srcStart = o.srcStart + off
-        b.duration = o.duration - off
-        project.overlays[i].duration = off
+        b.trimStart(by: off)
+        project.overlays[i].trimEnd(by: off - o.duration, timelineLength: total)
         project.overlays.insert(b, at: i + 1)
         selectedOverlay = i + 1
         clipsChanged()
@@ -306,7 +304,7 @@ extension Editor {
         let start = srcStart ?? o.srcStart
         guard end - start >= 0.3 else { return }
         o.srcStart = max(0, start)
-        o.duration = min(end, o.srcDuration) - o.srcStart
+        o.duration = (min(end, o.srcDuration) - o.srcStart) / o.speed
         project.overlays[i] = o
         clipsChanged()
     }
@@ -322,5 +320,44 @@ extension Editor {
         if let s = selectedOverlay, project.overlays.indices.contains(s),
            pos >= project.overlays[s].start, pos < project.overlays[s].end { return s }
         return project.overlays.indices.last { pos >= project.overlays[$0].start && pos < project.overlays[$0].end }
+    }
+
+    // MARK: - Window speed and motion
+
+    func setOverlaySpeed(_ i: Int, _ speed: Double) {
+        updateOverlay(i) { $0.setSpeed(speed, timelineLength: total) }
+    }
+
+    /// Writes (or updates) a motion key of window `i` at the playhead.
+    func setOverlayKey(_ i: Int) {
+        guard let o = project.overlays[safe: i] else { return }
+        let t = pos - o.start
+        guard t >= 0, t <= o.duration else {
+            showToast(localized("Put the playhead where the window is visible"))
+            return
+        }
+        updateOverlay(i) { o in
+            o.applyMotion(at: t)
+            o.setKey(at: t)
+        }
+    }
+
+    func removeOverlayKey(_ i: Int) {
+        guard let o = project.overlays[safe: i] else { return }
+        let t = pos - o.start
+        updateOverlay(i) { $0.removeKey(near: t) }
+    }
+
+    func clearOverlayMotion(_ i: Int) {
+        updateOverlay(i) { $0.keys.removeAll() }
+    }
+
+    func overlayMotionPreset(_ i: Int, kind: Int) {
+        guard let o = project.overlays[safe: i] else { return }
+        let t = max(0, pos - o.start)
+        updateOverlay(i) { o in
+            o.keys = Motion.preset(kind, for: o.motionState(at: t), length: o.duration)
+            o.applyMotion(at: t)
+        }
     }
 }

@@ -62,25 +62,26 @@ struct StageView: View {
     }
 }
 
-/// Invisible handle over the active video window: drag to move it, pinch to resize.
+/// Invisible handle over the active video window: drag to move it, pinch to resize, turn with two fingers.
+/// With keyframes, every change writes a key at the playhead.
 struct OverlayHandles: View {
     @ObservedObject var ed: Editor
     @ObservedObject private var clock: Clock
     let size: CGSize
+    @State private var start: MotionState?
 
     init(ed: Editor, size: CGSize) {
         _ed = ObservedObject(wrappedValue: ed)
         _clock = ObservedObject(wrappedValue: ed.clock)
         self.size = size
     }
-    @State private var start: (Double, Double)?
-    @State private var scaleStart: Double?
 
     var body: some View {
         if let i = ed.overlayAtPlayhead {
             let o = ed.project.overlays[i]
-            let w = size.width * o.scale
-            let h = o.shape == 2 ? w : w * o.dispH / max(1, o.dispW)
+            let st = o.motionState(at: clock.t - o.start)
+            let w = size.width * st.scale
+            let h = o.shape == 2 ? w : w * o.effH / max(1, o.effW)
             Rectangle()
                 .fill(Color.white.opacity(0.001))
                 .overlay(
@@ -88,42 +89,80 @@ struct OverlayHandles: View {
                         .stroke(ed.panel == .overlay && ed.selectedOverlay == i ? Theme.accent : .clear, lineWidth: 2)
                 )
                 .frame(width: w, height: h)
+                .rotationEffect(.degrees(st.rot))
                 .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 3)
-                        .onChanged { v in
-                            if start == nil {
-                                ed.pause()
-                                ed.pushUndo()
-                                ed.selectedOverlay = i
-                                start = (o.cx, o.cy)
-                            }
-                            guard let s = start else { return }
-                            ed.project.overlays[i].cx = max(0, min(1, s.0 + Double(v.translation.width / size.width)))
-                            ed.project.overlays[i].cy = max(0, min(1, s.1 + Double(v.translation.height / size.height)))
-                        }
-                        .onEnded { _ in
-                            start = nil
-                            ed.clipsChanged()
-                        }
-                        .simultaneously(with: MagnifyGesture()
-                            .onChanged { v in
-                                if scaleStart == nil { scaleStart = o.scale }
-                                ed.project.overlays[i].scale = max(0.04, min(1, (scaleStart ?? o.scale) * v.magnification))
-                            }
-                            .onEnded { _ in
-                                scaleStart = nil
-                                ed.clipsChanged()
-                            })
-                )
+                .gesture(drag(i).simultaneously(with: pinch(i)).simultaneously(with: turn(i)))
                 .onTapGesture {
                     ed.pause()
                     ed.selectedOverlay = i
                     ed.panel = .overlay
                 }
-                .position(x: o.cx * size.width, y: o.cy * size.height)
+                .position(x: CGFloat(st.cx) * size.width, y: CGFloat(st.cy) * size.height)
                 .frame(width: size.width, height: size.height)
         }
+    }
+
+    private func begin(_ i: Int) -> MotionState? {
+        guard let o = ed.project.overlays[safe: i] else { return nil }
+        if start == nil {
+            ed.pause()
+            ed.pushUndo()
+            ed.selectedOverlay = i
+            start = o.motionState(at: ed.pos - o.start)
+        }
+        return start
+    }
+
+    /// Applies a change at the playhead; with keyframes a key is written there.
+    private func change(_ i: Int, _ f: (inout OverlayItem, MotionState) -> Void) {
+        guard var o = ed.project.overlays[safe: i], let s = start else { return }
+        let t = ed.pos - o.start
+        o.applyMotion(at: t)
+        f(&o, s)
+        if !o.keys.isEmpty { o.setKey(at: t) }
+        ed.project.overlays[i] = o
+    }
+
+    private func finish() {
+        guard start != nil else { return }
+        start = nil
+        ed.clipsChanged()
+    }
+
+    private func drag(_ i: Int) -> some Gesture {
+        DragGesture(minimumDistance: 3)
+            .onChanged { v in
+                guard begin(i) != nil else { return }
+                let dx = Double(v.translation.width / size.width), dy = Double(v.translation.height / size.height)
+                change(i) { o, s in
+                    o.cx = max(-0.2, min(1.2, s.cx + dx))
+                    o.cy = max(-0.2, min(1.2, s.cy + dy))
+                }
+            }
+            .onEnded { _ in finish() }
+    }
+
+    private func pinch(_ i: Int) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                guard begin(i) != nil else { return }
+                let m = Double(v.magnification)
+                change(i) { o, s in o.scale = max(0.04, min(1.2, s.scale * m)) }
+            }
+            .onEnded { _ in finish() }
+    }
+
+    private func turn(_ i: Int) -> some Gesture {
+        RotateGesture()
+            .onChanged { v in
+                guard begin(i) != nil else { return }
+                change(i) { o, s in
+                    var r = s.rot + v.rotation.degrees
+                    if abs(r.truncatingRemainder(dividingBy: 360)) < 4 { r = 0 }
+                    o.rot = r.rounded()
+                }
+            }
+            .onEnded { _ in finish() }
     }
 }
 

@@ -47,6 +47,18 @@ Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same 
 - `Editor.swift`, `EditorView.swift`, `TimelineView.swift`, `Panels.swift`, `SoundPanel.swift`, `Screens.swift`: state and UI.
 - `ru.lproj/`: the Russian UI texts and permission prompts. `tools/check_strings.py` fails the build if a UI key has no translation.
 
+## Editing features
+- Timeline: hold a part and drag it to reorder; hold a subtitle line and drag it to move it whole; drag the edges of the selected part, window or audio track to trim them (audio tracks have an in-point in the file).
+- Windows over the video: speed (0.25x-4x), crop, rotation, keyframe motion and ready-made motions (fly in, float up, zoom, blink).
+- Own subtitle fonts: TTF/OTF files are copied into the app and registered at every launch.
+- Export through AVAssetWriter with three compression levels (bitrate per pixel), a file size estimate and a free space check; the screen stays on during export and conversion. After export the video is in Photos and can be shared or saved to Files.
+
+## Resource limits
+- GigaAM is unloaded after each recognition (about 250 MB).
+- GIF stickers keep at most 90 frames of at most 320 px, two GIFs and 64 MB at a time.
+- FFmpeg logs go to `Caches/ffmpeg-logs` and are deleted after a day; FFmpegKit's in-memory session history is cleared after every run.
+- Importing, converting and exporting check free space first (plus a 200 MB reserve).
+
 ## Tests
 `MarikoTests` (Swift Testing) covers the model and editing logic: cues and word timing, clip split/speed/trim/crop, window trimming, sticker keyframes, animations and drawing, smart cuts (fillers, pauses), SRT and subtitle line building, output sizes and time formats, filters, the composition signature (which edits need a new composition), compatibility with older saved projects, recognized-word assembly, the importer (timeouts, reports, empty files) and the Russian localization. GitHub Actions runs them on the newest iPhone simulator before building the .ipa; a failing test stops the build.
 
@@ -63,4 +75,4 @@ Code follows the [Swift API Design Guidelines](https://www.swift.org/documentati
 
 ## Limitations
 - Subtitles are burned into the picture.
-- Not ported yet: the hidden performance diagnostics, keyframe motion for overlay windows.
+- Not ported yet: the interactive tour and hints, the hidden performance diagnostics, choosing model files by hand and resuming the model download.

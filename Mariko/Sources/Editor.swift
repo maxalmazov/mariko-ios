@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import PhotosUI
 import SwiftUI
+import UIKit
 
 enum Panel: Equatable {
     case video, captions, style, sound, overlay, filters, stickers
@@ -14,10 +15,19 @@ final class Clock: ObservableObject {
     @Published var t: Double = 0
 }
 
+/// An exported video file waiting in the temporary folder until the user is done with it.
+struct ExportedVideo: Identifiable {
+    var id: URL { url }
+    let url: URL
+    let savedToPhotos: Bool
+}
+
 struct WorkProgress: Equatable {
     var title: String
     var message: String = ""
     var fraction: Double? = nil
+    /// Long video work (export, conversion): the screen stays on and the card asks not to leave the app.
+    var keepsScreenOn = false
 }
 
 /// Editor state: the project, playback, selection and every editing action.
@@ -60,6 +70,10 @@ final class Editor: ObservableObject {
     /// Changes when the composition is rebuilt (forces the stage to refresh).
     @Published var compositionVersion = 0
     @Published var checkURL: URL?
+    /// A finished export, offered for sharing or saving to Files.
+    @Published var exported: ExportedVideo? { didSet { if let exported { exportedFile = exported.url } } }
+    /// Kept apart from `exported`: the sheet clears that binding before its dismiss handler runs.
+    private var exportedFile: URL?
     /// Selected audio track (index in project.audios).
     @Published var selectedAudio: Int?
     /// Selected window over the video (index in project.overlays).
@@ -453,10 +467,13 @@ final class Editor: ObservableObject {
             let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension.lowercased()
             let name = UUID().uuidString + "." + ext
             do {
+                let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                try DiskSpace.require(size)
                 try FileManager.default.copyItem(at: url, to: MediaStore.url(for: name))
                 sources.append(.file(name, url.deletingPathExtension().lastPathComponent))
             } catch {
-                importFailure = ImportFailure(reason: localized("The file could not be copied."), fileName: url.lastPathComponent, size: "-",
+                let reason = error is DiskSpace.NotEnoughSpace ? error.localizedDescription : localized("The file could not be copied.")
+                importFailure = ImportFailure(reason: reason, fileName: url.lastPathComponent, size: "-",
                                               type: ext.uppercased(), tracks: "-", log: error.localizedDescription)
             }
         }
@@ -470,6 +487,12 @@ final class Editor: ObservableObject {
         switch src {
         case .photos(let item):
             stage(localized("Copying from the gallery"), nil)
+            do {
+                // The size is unknown until the copy is made: ask for room for a typical long video.
+                try DiskSpace.require(800_000_000)
+            } catch {
+                throw ImportFailure(reason: error.localizedDescription, fileName: name, size: "-", type: "-", tracks: "-", log: "")
+            }
             let movie: PickedMovie?
             do {
                 movie = try await item.loadTransferable(type: PickedMovie.self)
@@ -494,7 +517,7 @@ final class Editor: ObservableObject {
         guard !items.isEmpty else { return }
         pause()
         let wasEmpty = project.clips.isEmpty
-        runWork(WorkProgress(title: localized("Adding video"))) { [weak self] in
+        runWork(WorkProgress(title: localized("Adding video"), keepsScreenOn: true)) { [weak self] in
             var added: [Clip] = []
             var failure: ImportFailure?
             for (i, item) in items.enumerated() {
@@ -539,6 +562,7 @@ final class Editor: ObservableObject {
     func runWork(_ p: WorkProgress, _ job: @escaping @Sendable () async throws -> Void) {
         workTask?.cancel()
         work = p
+        UIApplication.shared.isIdleTimerDisabled = p.keepsScreenOn
         workTask = Task {
             do {
                 try await job()
@@ -547,12 +571,14 @@ final class Editor: ObservableObject {
                 if !Task.isCancelled { showToast(error.localizedDescription) }
             }
             work = nil
+            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
     func cancelWork() {
         workTask?.cancel()
         work = nil
+        UIApplication.shared.isIdleTimerDisabled = false
     }
 
     // MARK: - Video actions
@@ -592,6 +618,24 @@ final class Editor: ObservableObject {
         pos = offset(of: j) + 0.001
         clipsChanged()
         showToast(localized("Part moved"))
+    }
+
+    /// Puts part `from` at position `to` (long-press drag on the timeline). Undo is pushed by the caller.
+    func moveClip(from: Int, to: Int) {
+        guard project.clips.indices.contains(from), project.clips.indices.contains(to), from != to else { return }
+        let c = project.clips.remove(at: from)
+        project.clips.insert(c, at: to)
+        pos = offset(of: to) + 0.001
+        clipsChanged()
+        showToast(localized("Part moved"))
+    }
+
+    /// Moves a whole subtitle line (long-press drag), keeping it between its neighbors.
+    func moveCue(owner: CueOwner, original: Cue, by delta: Double, within bounds: ClosedRange<Double>) {
+        guard let qi = cues(owner).firstIndex(where: { $0.id == original.id }) else { return }
+        let moved = original.moved(by: delta, within: bounds)
+        setCue(CueRef(owner: owner, index: qi), moved)
+        pos = ownerOffset(owner) + moved.start + 0.001
     }
 
     func setSpeed(_ v: Double) {
@@ -814,6 +858,8 @@ final class Editor: ObservableObject {
         let clips = project.clips
         let prefs = self.prefs
         runWork(WorkProgress(title: localized("Speech recognition"), fraction: 0)) { [weak self] in
+            // The model takes about 250 MB: free it as soon as this recognition is over.
+            defer { GigaEngine.releaseModel() }
             var results: [UUID: [Cue]] = [:]
             for (n, i) in todo.enumerated() {
                 let clip = clips[i]
@@ -949,6 +995,8 @@ final class Editor: ObservableObject {
         let track = project.audios[i]
         let prefs = self.prefs
         runWork(WorkProgress(title: localized("Subtitles for the track"), fraction: 0)) { [weak self] in
+            // The model takes about 250 MB: free it as soon as this recognition is over.
+            defer { GigaEngine.releaseModel() }
             let cues = try await Recognizer.transcribe(SpeechSource(track: track), engine: prefs.engine, localeID: prefs.speechLocale,
                                                        maxChars: prefs.maxChars) { msg, f in
                 Task { @MainActor in
@@ -1072,7 +1120,7 @@ final class Editor: ObservableObject {
 
     // MARK: - Export
 
-    func export(quality: Int, fps: Int, aspect: Int) {
+    func export(quality: Int, fps: Int, aspect: Int, compression: Int) {
         pause()
         project.quality = quality
         project.fps = fps
@@ -1081,17 +1129,30 @@ final class Editor: ObservableObject {
             rebuild()
         }
         saveNow()
+        prefs.compression = compression
         let p = project
         let st = style
-        runWork(WorkProgress(title: localized("Creating video"), fraction: 0)) { [weak self] in
-            let url = try await Exporter.export(project: p, style: st, quality: quality, fps: fps) { f in
+        runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true)) { [weak self] in
+            let url = try await Exporter.export(project: p, style: st, quality: quality, fps: fps, compression: compression) { f in
                 Task { @MainActor in self?.work?.fraction = f }
             }
             await MainActor.run { self?.work?.message = localized("Saving to Photos…") }
-            try await Exporter.saveToPhotos(url)
-            try? FileManager.default.removeItem(at: url)
-            await MainActor.run { self?.showToast(localized("Video saved to Photos")) }
+            var saved = true
+            do {
+                try await Exporter.saveToPhotos(url)
+            } catch {
+                saved = false
+            }
+            let inPhotos = saved
+            await MainActor.run { self?.exported = ExportedVideo(url: url, savedToPhotos: inPhotos) }
         }
+    }
+
+    /// Deletes the exported file once the result window is closed (it is in Photos or was shared).
+    func discardExport() {
+        if let url = exportedFile { try? FileManager.default.removeItem(at: url) }
+        exportedFile = nil
+        exported = nil
     }
 
     /// Quick 480p draft render with the export code, then playback.

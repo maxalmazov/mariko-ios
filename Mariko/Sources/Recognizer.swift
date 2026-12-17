@@ -24,7 +24,7 @@ struct SpeechSource: Sendable {
 
     init(track: AudioTrack) {
         url = track.url
-        srcStart = 0
+        srcStart = track.srcStart
         srcSpan = track.duration
         speed = 1
         length = track.duration
@@ -131,6 +131,19 @@ enum GigaEngine {
     private static let maxChunk = 12 * 16000
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cached: SherpaOnnxOfflineRecognizer?
+
+    /// Frees the model (about 250 MB) after recognition; the next recognition loads it again.
+    static func releaseModel() {
+        lock.lock()
+        cached = nil
+        lock.unlock()
+    }
+
+    static var isModelLoaded: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cached != nil
+    }
 
     private static func recognizer() -> SherpaOnnxOfflineRecognizer {
         lock.lock()

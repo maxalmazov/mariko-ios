@@ -104,6 +104,12 @@ enum VideoImporter {
 
         // iOS cannot play it: convert to H.264 + AAC MP4.
         log.add("needs conversion: \(p.reason)")
+        do {
+            try DiskSpace.require(size + size / 2)
+        } catch {
+            log.add("not enough space: \(DiskSpace.available) bytes free")
+            throw fail(error.localizedDescription, p)
+        }
         let out = UUID().uuidString + ".mp4"
         let outURL = MediaStore.url(for: out)
         let attempts: [[String]] = [
@@ -212,33 +218,58 @@ func withTimeout<T: Sendable>(_ seconds: Double, _ job: @escaping @Sendable () a
 }
 
 /// FFmpegKit call as async: true on success; cancelling the task cancels the session.
+/// Every run writes its log to Caches/ffmpeg-logs; logs older than a day are deleted (see Housekeeping).
 enum FFmpegRunner {
     private final class Box: @unchecked Sendable {
         var session: FFmpegSession?
         var duration: Double
         var lastLog = ""
-        init(_ d: Double) { duration = d }
+        let file: FileHandle?
+        init(_ d: Double, file: FileHandle?) {
+            duration = d
+            self.file = file
+        }
+    }
+
+    static let logDirectory: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ffmpeg-logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    private static func openLog() -> FileHandle? {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let url = logDirectory.appendingPathComponent("ffmpeg-\(f.string(from: Date()))-\(UUID().uuidString.prefix(4)).log")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        return try? FileHandle(forWritingTo: url)
     }
 
     static func run(_ args: [String], duration: Double, log: ImportLog, progress: @escaping @Sendable (Double?) -> Void) async throws -> Bool {
-        let box = Box(duration)
+        // Sessions keep every log line and per-frame statistics in memory: keep none of the old ones.
+        FFmpegKitConfig.setSessionHistorySize(1)
+        let box = Box(duration, file: openLog())
+        box.file?.write(Data(("ffmpeg " + args.joined(separator: " ") + "\n").utf8))
         let ok: Bool = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
                 box.session = FFmpegKit.execute(withArgumentsAsync: args, withCompleteCallback: { s in
-                    guard let s else {
-                        cont.resume(returning: false)
-                        return
-                    }
-                    let rc = s.getReturnCode()
-                    if ReturnCode.isCancel(rc) {
+                    let rc = s?.getReturnCode()
+                    let cancelled = rc.map { ReturnCode.isCancel($0) } ?? false
+                    let success = rc.map { ReturnCode.isSuccess($0) } ?? false
+                    if !success && !cancelled { log.add("ffmpeg rc \(rc?.getValue() ?? -1): " + box.lastLog) }
+                    box.file?.write(Data("\nresult: \(success ? "ok" : cancelled ? "cancelled" : "failed")\n".utf8))
+                    try? box.file?.close()
+                    // Break the session <-> callback cycle and drop the session history.
+                    box.session = nil
+                    FFmpegKitConfig.clearSessions()
+                    if cancelled {
                         cont.resume(throwing: CancellationError())
                     } else {
-                        let success = ReturnCode.isSuccess(rc)
-                        if !success { log.add("ffmpeg rc \(rc?.getValue() ?? -1): " + box.lastLog) }
                         cont.resume(returning: success)
                     }
                 }, withLogCallback: { l in
                     guard let m = l?.getMessage() else { return }
+                    box.file?.write(Data(m.utf8))
                     let line = m.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !line.isEmpty { box.lastLog = String(line.suffix(300)) }
                     // "Duration: 00:01:23.45" when AVFoundation could not tell the length.
@@ -257,6 +288,57 @@ enum FFmpegRunner {
             box.session?.cancel()
         }
         return ok
+    }
+}
+
+/// Free space checks before copying, converting and exporting big videos.
+enum DiskSpace {
+    struct NotEnoughSpace: LocalizedError {
+        let needed: Int64
+        let available: Int64
+
+        var errorDescription: String? {
+            localized("Not enough free space: about %@ is needed, %@ is free. Free some space on the phone and try again.",
+                      VideoImporter.byteString(needed), VideoImporter.byteString(available))
+        }
+    }
+
+    /// Bytes the app can use now (what iOS would free for an important task included).
+    static var available: Int64 {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        if let v = values?.volumeAvailableCapacityForImportantUsage, v > 0 { return v }
+        return Int64(values?.volumeAvailableCapacity ?? Int.max)
+    }
+
+    /// Throws when fewer than `bytes` plus a 200 MB reserve are free.
+    static func require(_ bytes: Int64, available free: Int64 = DiskSpace.available) throws {
+        let needed = max(0, bytes) + 200_000_000
+        if free < needed { throw NotEnoughSpace(needed: needed, available: free) }
+    }
+}
+
+/// Cleaning at launch: FFmpeg logs older than a day and exports left behind by a crash.
+enum Housekeeping {
+    static let maximumLogAge: TimeInterval = 24 * 3600
+
+    static func run() {
+        Task.detached(priority: .background) {
+            removeFiles(in: FFmpegRunner.logDirectory, olderThan: maximumLogAge)
+            removeFiles(in: FileManager.default.temporaryDirectory, olderThan: maximumLogAge) { $0.lastPathComponent.hasPrefix("Mariko-") }
+        }
+    }
+
+    /// Deletes files in `dir` modified more than `age` seconds ago (and matching `filter`). Returns how many.
+    @discardableResult
+    static func removeFiles(in dir: URL, olderThan age: TimeInterval, now: Date = Date(), where filter: (URL) -> Bool = { _ in true }) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        var removed = 0
+        for url in files where filter(url) {
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
+            if now.timeIntervalSince(date) > age, (try? FileManager.default.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
     }
 }
 

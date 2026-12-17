@@ -76,10 +76,19 @@ struct MainLayer: @unchecked Sendable {
 struct OverlayLayer: Sendable {
     let trackID: CMPersistentTrackID
     let orientation: CGImagePropertyOrientation
-    let cx: Double, cy: Double, scale: Double, alpha: Double
+    /// Window start on the timeline: keyframe times count from it.
+    let start: Double
+    let motion: [MotionKey]
+    let fixed: MotionState
     let shape: Int
     let filter: Int
     let filterPct: Double
+    /// Crop in fractions of the rotated frame: left, top, right, bottom.
+    let crop: [Double]
+
+    var hasCrop: Bool { crop[0] > 0.001 || crop[1] > 0.001 || crop[2] < 0.999 || crop[3] < 0.999 }
+
+    func state(at time: Double) -> MotionState { Motion.state(of: motion, at: time - start, fallback: fixed) }
 }
 
 /// One interval of the timeline with everything the compositor needs to draw it.
@@ -286,15 +295,21 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         }
     }
 
-    private func drawOverlay(_ o: OverlayLayer, _ buf: CVPixelBuffer, size: CGSize) -> CIImage? {
+    private func drawOverlay(_ o: OverlayLayer, _ buf: CVPixelBuffer, size: CGSize, time: Double) -> CIImage? {
         var v = Self.oriented(buf, o.orientation)
+        let st = o.state(at: time)
+        if o.hasCrop {
+            let w = v.extent.width, h = v.extent.height
+            let r = CGRect(x: o.crop[0] * w, y: (1 - o.crop[3]) * h, width: (o.crop[2] - o.crop[0]) * w, height: (o.crop[3] - o.crop[1]) * h)
+            v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+        }
         if o.shape == 2 {
             // Circle: a centered square.
             let s = min(v.extent.width, v.extent.height)
             let r = CGRect(x: (v.extent.width - s) / 2, y: (v.extent.height - s) / 2, width: s, height: s)
             v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
         }
-        let targetW = max(8, size.width * o.scale)
+        let targetW = max(8, size.width * st.scale)
         let s = targetW / v.extent.width
         v = v.transformed(by: CGAffineTransform(scaleX: s, y: s))
         v = v.transformed(by: CGAffineTransform(translationX: -v.extent.minX, y: -v.extent.minY))
@@ -311,11 +326,15 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                                                                      kCIInputBackgroundImageKey: CIImage.empty()])
             }
         }
-        if o.alpha < 0.999 {
-            v = v.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: o.alpha)])
+        if st.alpha < 0.999 {
+            v = v.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(max(0, st.alpha)))])
         }
-        let cx = o.cx * size.width, cy = (1 - o.cy) * size.height
-        return v.transformed(by: CGAffineTransform(translationX: cx - ext.width / 2 - ext.minX, y: cy - ext.height / 2 - ext.minY))
+        let cx = CGFloat(st.cx) * size.width, cy = (1 - CGFloat(st.cy)) * size.height
+        let angle = CGFloat(-st.rot * Double.pi / 180)
+        let t = CGAffineTransform(translationX: -ext.midX, y: -ext.midY)
+            .concatenating(CGAffineTransform(rotationAngle: angle))
+            .concatenating(CGAffineTransform(translationX: cx, y: cy))
+        return v.transformed(by: t)
     }
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
@@ -342,7 +361,7 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                     image = CIImage(color: .black).cropped(to: frame)
                 }
                 for o in inst.overlays {
-                    if let buf = request.sourceFrame(byTrackID: o.trackID), let ov = drawOverlay(o, buf, size: size) {
+                    if let buf = request.sourceFrame(byTrackID: o.trackID), let ov = drawOverlay(o, buf, size: size, time: t) {
                         image = ov.composited(over: image)
                     }
                 }
@@ -451,17 +470,21 @@ enum CompositionBuilder {
         var overlayAudio: [(item: OverlayItem, audio: AVMutableCompositionTrack)] = []
         for (index, o) in project.overlays.enumerated() {
             let start = max(0, o.start)
-            let len = min(o.duration, total.seconds - start, o.srcDuration - o.srcStart)
+            let speed = max(0.25, min(4, o.speed))
+            let len = min(o.duration, total.seconds - start, (o.srcDuration - o.srcStart) / speed)
             guard len > 0.05 else { continue }
             let asset = AVURLAsset(url: o.url)
             guard let src = try await asset.loadTracks(withMediaType: .video).first,
                   let t = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             let transform = try await src.load(.preferredTransform)
-            let range = CMTimeRange(start: cm(o.srcStart), duration: cm(len))
+            let range = CMTimeRange(start: cm(o.srcStart), duration: cm(len * speed))
+            let placed = CMTimeRange(start: cm(start), duration: range.duration)
             try t.insertTimeRange(range, of: src, at: cm(start))
+            if abs(speed - 1) > 0.001 { t.scaleTimeRange(placed, toDuration: cm(len)) }
             if let a = try await asset.loadTracks(withMediaType: .audio).first,
                let track = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                 try track.insertTimeRange(range, of: a, at: cm(start))
+                if abs(speed - 1) > 0.001 { track.scaleTimeRange(placed, toDuration: cm(len)) }
                 overlayAudio.append((o, track))
             }
             layout.overlays.append(.init(range: CMTimeRange(start: cm(start), duration: cm(len)), trackID: t.trackID,
@@ -495,11 +518,13 @@ enum CompositionBuilder {
                   let t = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             let fileDur = try await asset.load(.duration)
             let end = min(a.end(total: total.seconds), total.seconds)
+            let from = max(0, min(a.srcStart, fileDur.seconds - 0.05))
+            let pass = max(0.05, min(a.duration, fileDur.seconds - from))
             var at = a.start
             while at < end - 0.02 {
-                let len = min(fileDur.seconds, end - at)
+                let len = min(pass, end - at)
                 if len <= 0.02 { break }
-                try t.insertTimeRange(CMTimeRange(start: .zero, duration: cm(len)), of: src, at: cm(at))
+                try t.insertTimeRange(CMTimeRange(start: cm(from), duration: cm(len)), of: src, at: cm(at))
                 at += len
                 if !a.loop { break }
             }
@@ -532,8 +557,10 @@ enum CompositionBuilder {
         let overlays: [(range: CMTimeRange, layer: OverlayLayer)] = layout.overlays.compactMap { slot in
             guard project.overlays.indices.contains(slot.overlayIndex) else { return nil }
             let o = project.overlays[slot.overlayIndex]
-            return (slot.range, OverlayLayer(trackID: slot.trackID, orientation: slot.orientation, cx: o.cx, cy: o.cy,
-                                             scale: o.scale, alpha: o.alpha, shape: o.shape, filter: o.filter, filterPct: o.filterPct))
+            return (slot.range, OverlayLayer(trackID: slot.trackID, orientation: slot.orientation, start: slot.range.start.seconds,
+                                             motion: o.keys, fixed: MotionState(cx: o.cx, cy: o.cy, scale: o.scale, rot: o.rot, alpha: o.alpha),
+                                             shape: o.shape, filter: o.filter, filterPct: o.filterPct,
+                                             crop: [o.cropL, o.cropT, o.cropR, o.cropB]))
         }
         let endTicks = ticks(layout.end)
         var instructions: [FrameInstruction] = []
@@ -575,34 +602,151 @@ enum CompositionBuilder {
     }
 }
 
-/// Renders the final video file.
+/// Renders the final video file with AVAssetWriter, so the bitrate (compression) can be chosen.
 enum Exporter {
-    static func export(project: Project, style: StyleSettings, quality: Int, fps: Int,
+    /// Compression levels: smaller file, normal, better picture.
+    static let compressionNames = ["Smaller file", "Normal", "Better picture"]
+    /// H.264 bits per pixel per frame for each level.
+    private static let bitsPerPixel: [Double] = [0.05, 0.09, 0.15]
+
+    /// Average video bitrate in bits per second.
+    static func bitrate(for size: CGSize, fps: Int, compression: Int) -> Int {
+        let bpp = bitsPerPixel[max(0, min(bitsPerPixel.count - 1, compression))]
+        return max(500_000, Int(Double(size.width * size.height) * Double(max(1, fps)) * bpp))
+    }
+
+    /// Expected file size in bytes (video, 192 kbit/s sound and 5 % for the container).
+    static func estimatedBytes(size: CGSize, fps: Int, compression: Int, duration: Double) -> Int64 {
+        let bits = Double(bitrate(for: size, fps: fps, compression: compression) + 192_000) * max(0, duration)
+        return Int64(bits / 8 * 1.05)
+    }
+
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        /// Returns true the first time only.
+        func setOnce() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if value { return false }
+            value = true
+            return true
+        }
+    }
+
+    /// Feeds one reader output into one writer input until the source ends.
+    private static func drain(_ output: AVAssetReaderOutput, into input: AVAssetWriterInput, label: String,
+                              onTime: @escaping @Sendable (Double) -> Void) async {
+        let queue = DispatchQueue(label: "mariko.export." + label)
+        let finished = Flag()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            input.requestMediaDataWhenReady(on: queue) {
+                while input.isReadyForMoreMediaData {
+                    guard let buf = output.copyNextSampleBuffer(), input.append(buf) else {
+                        input.markAsFinished()
+                        if finished.setOnce() { cont.resume() }
+                        return
+                    }
+                    onTime(CMSampleBufferGetPresentationTimeStamp(buf).seconds)
+                }
+            }
+        }
+    }
+
+    static func export(project: Project, style: StyleSettings, quality: Int, fps: Int, compression: Int = 1,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let first = project.clips.first else { throw EditorError.exportFailed }
         let size = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: project.aspectIdx, quality: quality)
+        try DiskSpace.require(estimatedBytes(size: size, fps: fps, compression: compression, duration: project.total))
         let subs = project.burn ? SubtitleTrack(cues: project.globalCues(), style: style) : nil
         let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs,
                                                        stickers: project.stickers.isEmpty ? nil : StickerTrack(project.stickers))
-        guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else {
-            throw EditorError.exportFailed
-        }
-        session.videoComposition = built.video
-        session.audioMix = built.audioMix
-        session.audioTimePitchAlgorithm = .spectral
-        session.shouldOptimizeForNetworkUse = true
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(Int(Date().timeIntervalSince1970)).mp4")
         try? FileManager.default.removeItem(at: url)
-        let watcher = Task {
-            for await state in session.states(updateInterval: 0.25) {
-                if case .exporting(let p) = state { progress(p.fractionCompleted) }
-            }
+
+        let reader = try AVAssetReader(asset: built.asset)
+        let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: built.asset.tracks(withMediaType: .video),
+                                                           videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        videoOut.videoComposition = built.video
+        videoOut.alwaysCopiesSampleData = false
+        reader.add(videoOut)
+        var audioOut: AVAssetReaderAudioMixOutput?
+        let audioTracks = built.asset.tracks(withMediaType: .audio)
+        if !audioTracks.isEmpty {
+            let out = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+            ])
+            out.audioMix = built.audioMix
+            out.audioTimePitchAlgorithm = .spectral
+            out.alwaysCopiesSampleData = false
+            reader.add(out)
+            audioOut = out
         }
-        defer { watcher.cancel() }
-        try await withTaskCancellationHandler {
-            try await session.export(to: url, as: .mp4)
+
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer.shouldOptimizeForNetworkUse = true
+        let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitrate(for: size, fps: fps, compression: compression),
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoExpectedSourceFrameRateKey: fps,
+                AVVideoMaxKeyFrameIntervalKey: fps * 2,
+            ],
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
+        ])
+        videoIn.expectsMediaDataInRealTime = false
+        writer.add(videoIn)
+        var audioIn: AVAssetWriterInput?
+        if audioOut != nil {
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
+            ])
+            input.expectsMediaDataInRealTime = false
+            writer.add(input)
+            audioIn = input
+        }
+
+        guard reader.startReading() else { throw reader.error ?? EditorError.exportFailed }
+        guard writer.startWriting() else { throw writer.error ?? EditorError.exportFailed }
+        writer.startSession(atSourceTime: .zero)
+        let total = max(0.1, built.asset.duration.seconds)
+        let readerRef = reader
+        let writerRef = writer
+        let audioPair = (audioOut, audioIn)
+        await withTaskCancellationHandler {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    await drain(videoOut, into: videoIn, label: "video") { t in progress(min(1, max(0, t / total))) }
+                }
+                if let out = audioPair.0, let input = audioPair.1 {
+                    group.addTask { await drain(out, into: input, label: "audio") { _ in } }
+                }
+            }
         } onCancel: {
-            session.cancelExport()
+            readerRef.cancelReading()
+        }
+        if Task.isCancelled || readerRef.status == .cancelled {
+            writerRef.cancelWriting()
+            try? FileManager.default.removeItem(at: url)
+            throw CancellationError()
+        }
+        if readerRef.status == .failed {
+            writerRef.cancelWriting()
+            try? FileManager.default.removeItem(at: url)
+            throw readerRef.error ?? EditorError.exportFailed
+        }
+        await writerRef.finishWriting()
+        guard writerRef.status == .completed else {
+            try? FileManager.default.removeItem(at: url)
+            throw writerRef.error ?? EditorError.exportFailed
         }
         return url
     }

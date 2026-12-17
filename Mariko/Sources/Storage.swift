@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreText
 import CoreTransferable
 import SwiftUI
 import UIKit
@@ -258,5 +259,68 @@ final class FilmStrip: ObservableObject {
         g.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
         generators[file] = g
         return g
+    }
+}
+
+/// Fonts the user added (TTF/OTF): kept in Documents/Fonts and registered for the app at every launch.
+enum FontStore {
+    struct Installed: Identifiable, Equatable {
+        /// Style family value: "asset:<PostScript name>".
+        var id: String { family }
+        let name: String
+        let family: String
+    }
+
+    enum InstallError: LocalizedError {
+        case notAFont
+
+        var errorDescription: String? { localized("This is not a TTF or OTF font") }
+    }
+
+    static let dir: URL = {
+        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Fonts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    private static func files() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["ttf", "otf"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private static func describe(_ url: URL) -> Installed? {
+        guard let list = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor], let d = list.first,
+              let ps = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String else { return nil }
+        let name = CTFontDescriptorCopyAttribute(d, kCTFontDisplayNameAttribute) as? String ?? ps
+        return Installed(name: name, family: "asset:" + ps)
+    }
+
+    static func registerAll() {
+        for url in files() { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
+    }
+
+    static func installed() -> [Installed] { files().compactMap(describe) }
+
+    /// Copies a picked font file into the app and registers it.
+    @discardableResult
+    static func install(from source: URL) throws -> Installed {
+        guard ["ttf", "otf"].contains(source.pathExtension.lowercased()), describe(source) != nil else { throw InstallError.notAFont }
+        let dest = dir.appendingPathComponent(source.lastPathComponent)
+        if FileManager.default.fileExists(atPath: dest.path) {
+            CTFontManagerUnregisterFontsForURL(dest as CFURL, .process, nil)
+            try FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.copyItem(at: source, to: dest)
+        CTFontManagerRegisterFontsForURL(dest as CFURL, .process, nil)
+        guard let font = describe(dest) else { throw InstallError.notAFont }
+        return font
+    }
+
+    static func remove(_ font: Installed) {
+        for url in files() where describe(url)?.family == font.family {
+            CTFontManagerUnregisterFontsForURL(url as CFURL, .process, nil)
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }

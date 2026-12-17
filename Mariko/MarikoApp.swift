@@ -6,6 +6,8 @@ struct MarikoApp: App {
     init() {
         UIWindow.appearance().backgroundColor = Theme.uiBG
         UITextView.appearance().backgroundColor = .clear
+        FontStore.registerAll()
+        Housekeeping.run()
     }
 
     var body: some Scene {

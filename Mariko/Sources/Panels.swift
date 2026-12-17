@@ -337,6 +337,8 @@ struct StylePanel: View {
     @State private var naming = false
     @State private var newName = ""
     @State private var deleting: StyleSettings.Named?
+    @State private var userFonts: [FontStore.Installed] = []
+    @State private var fontImport = false
 
     private let tabs1 = ["Templates", "Highlight", "Font", "Color"]
     private let tabs2 = ["Background", "Outline", "Position"]
@@ -454,6 +456,37 @@ struct StylePanel: View {
                      label: localized(f.0), selected: f.1 == ed.style.family) {
                     ed.style.family = f.1
                 }
+            }
+        }
+        MText(localized("Own fonts"), size: 13, color: Theme.text2).padding(.top, 6)
+        TileGrid(columns: 3) {
+            ForEach(userFonts) { f in
+                Tile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.family), size: 22) as CTFont),
+                     label: f.name, selected: f.family == ed.style.family) {
+                    ed.style.family = f.family
+                }
+                .contextMenu {
+                    Button(localized("Delete"), role: .destructive) {
+                        FontStore.remove(f)
+                        if ed.style.family == f.family { ed.style.family = "sans-serif" }
+                        userFonts = FontStore.installed()
+                    }
+                }
+            }
+            Tile(glyph: "+", glyphFont: .system(size: 24, weight: .semibold), label: localized("Own font")) { fontImport = true }
+        }
+        .onAppear { userFonts = FontStore.installed() }
+        .fileImporter(isPresented: $fontImport, allowedContentTypes: [.font, UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font]) { r in
+            guard case .success(let url) = r else { return }
+            let ok = url.startAccessingSecurityScopedResource()
+            defer { if ok { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let f = try FontStore.install(from: url)
+                userFonts = FontStore.installed()
+                ed.style.family = f.family
+                ed.showToast(localized("Font added: %@", f.name))
+            } catch {
+                ed.showToast(error.localizedDescription)
             }
         }
         HStack(spacing: 6) {

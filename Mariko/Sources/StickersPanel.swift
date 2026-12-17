@@ -41,27 +41,7 @@ extension Editor {
     /// Ready-made motions: two or three keys from the sticker start.
     func motionPreset(_ kind: Int) {
         updateSticker { st in
-            st.keys.removeAll()
-            let len = max(0.4, st.end - st.start)
-            let d = min(0.9, len / 2)
-            var a = Sticker.Key(t: 0, cx: st.cx, cy: st.cy, scale: st.scale, rot: st.rot, alpha: 1)
-            var b = a
-            b.t = d
-            switch kind {
-            case 0: a.cx = -0.2
-            case 1: a.cx = 1.2
-            case 2: a.cy = min(1.2, st.cy + 0.35); a.alpha = 0
-            case 3: a.scale = st.scale * 0.3; a.alpha = 0
-            default:
-                a.alpha = 0
-                var c = a
-                c.t = d * 2
-                c.alpha = 0.2
-                st.keys = [a, b] + (len > d * 3 ? [c] : [])
-                st.applyEval(max(0, pos - st.start))
-                return
-            }
-            st.keys = [a, b]
+            st.keys = Motion.preset(kind, for: st.eval(max(0, pos - st.start)), length: max(0.4, st.end - st.start))
             st.applyEval(max(0, pos - st.start))
         }
     }

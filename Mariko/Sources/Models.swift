@@ -62,6 +62,16 @@ struct Cue: Codable, Identifiable, Equatable {
         return c
     }
 
+    /// The same line moved by `delta` seconds as a whole, but never outside `bounds` (neighbors or the owner length).
+    func moved(by delta: Double, within bounds: ClosedRange<Double>) -> Cue {
+        let low = bounds.lowerBound - start
+        let high = bounds.upperBound - end
+        let d = low > high ? low : max(low, min(high, delta))
+        var c = self
+        c.shift(by: d)
+        return c
+    }
+
     mutating func clampWordStarts() {
         guard let ws = wordStarts else { return }
         wordStarts = ws.map { max(start, min(end - 0.000001, $0)) }
@@ -233,8 +243,11 @@ struct AudioTrack: Codable, Identifiable, Equatable {
     var voice = false
     /// Where it starts on the timeline.
     var start: Double = 0
-    /// File length.
+    /// How long it plays (one pass, before looping).
     var duration: Double
+    /// Where playback starts in the file, and the file length.
+    var srcStart: Double = 0
+    var srcDuration: Double
     /// 0...200
     var volPct: Double = 100
     /// Mute the video sound while this track plays.
@@ -247,10 +260,134 @@ struct AudioTrack: Codable, Identifiable, Equatable {
     var cues: [Cue] = []
     var fx = 0
 
+    init(file: String, name: String, duration: Double) {
+        self.file = file
+        self.name = name
+        self.duration = duration
+        self.srcDuration = duration
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        file = try c.decode(String.self, forKey: .file)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        voice = try c.decodeIfPresent(Bool.self, forKey: .voice) ?? false
+        start = try c.decodeIfPresent(Double.self, forKey: .start) ?? 0
+        duration = try c.decode(Double.self, forKey: .duration)
+        srcStart = try c.decodeIfPresent(Double.self, forKey: .srcStart) ?? 0
+        // Projects saved before trimming: the track was the whole file.
+        srcDuration = try c.decodeIfPresent(Double.self, forKey: .srcDuration) ?? duration
+        volPct = try c.decodeIfPresent(Double.self, forKey: .volPct) ?? 100
+        muteVideo = try c.decodeIfPresent(Bool.self, forKey: .muteVideo) ?? false
+        loop = try c.decodeIfPresent(Bool.self, forKey: .loop) ?? false
+        subs = try c.decodeIfPresent(Bool.self, forKey: .subs) ?? false
+        cues = try c.decodeIfPresent([Cue].self, forKey: .cues) ?? []
+        fx = try c.decodeIfPresent(Int.self, forKey: .fx) ?? 0
+    }
+
     var url: URL { MediaStore.url(for: file) }
 
     /// Where the track ends on the timeline.
     func end(total: Double) -> Double { loop ? max(start + duration, total) : start + duration }
+
+    /// The shortest track that can be left after trimming, in seconds.
+    static let minimumDuration = 0.3
+
+    /// Moves the left edge by `delta` seconds, keeping the right edge in place; subtitles stay on their words.
+    mutating func trimStart(by delta: Double) {
+        let d = max(-min(srcStart, start), min(duration - Self.minimumDuration, delta))
+        start += d
+        srcStart += d
+        duration -= d
+        cues = cues.compactMap { cue in
+            var q = cue.shifted(by: -d)
+            q.id = cue.id
+            guard q.end > 0, q.start < duration else { return nil }
+            q.start = max(0, q.start)
+            q.end = min(duration, q.end)
+            q.clampWordStarts()
+            return q
+        }
+    }
+
+    /// Moves the right edge by `delta` seconds, within the file.
+    mutating func trimEnd(by delta: Double) {
+        let longest = max(Self.minimumDuration, srcDuration - srcStart)
+        duration = max(Self.minimumDuration, min(longest, duration + delta))
+        cues = cues.filter { $0.start < duration }.map { cue in
+            var q = cue
+            q.end = min(duration, q.end)
+            q.clampWordStarts()
+            return q
+        }
+    }
+}
+
+/// One moment of a keyframe motion (stickers and windows): position, size, rotation and opacity.
+struct MotionKey: Codable, Equatable {
+    var t: Double
+    var cx: Double, cy: Double, scale: Double, rot: Double, alpha: Double
+}
+
+/// What a moving object looks like at one moment.
+struct MotionState: Equatable {
+    var cx: Double, cy: Double, scale: Double, rot: Double, alpha: Double
+}
+
+enum Motion {
+    private static func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }
+
+    /// The state at `t` between sorted `keys` (smoothly); `fallback` when there are no keys.
+    static func state(of keys: [MotionKey], at t: Double, fallback: MotionState) -> MotionState {
+        guard let first = keys.first, let last = keys.last else { return fallback }
+        func state(_ k: MotionKey) -> MotionState { MotionState(cx: k.cx, cy: k.cy, scale: k.scale, rot: k.rot, alpha: k.alpha) }
+        if t <= first.t { return state(first) }
+        if t >= last.t { return state(last) }
+        for i in 0..<(keys.count - 1) {
+            let p = keys[i], q = keys[i + 1]
+            if t >= p.t && t <= q.t {
+                let f = smooth((t - p.t) / max(0.001, q.t - p.t))
+                return MotionState(cx: p.cx + (q.cx - p.cx) * f, cy: p.cy + (q.cy - p.cy) * f, scale: p.scale + (q.scale - p.scale) * f,
+                                   rot: p.rot + (q.rot - p.rot) * f, alpha: p.alpha + (q.alpha - p.alpha) * f)
+            }
+        }
+        return state(last)
+    }
+
+    /// Writes `state` as a key at `t` (clamped to 0...length); a key closer than 0.1 s is updated instead.
+    static func setting(_ state: MotionState, at t: Double, in keys: [MotionKey], length: Double) -> [MotionKey] {
+        let time = max(0, min(max(0, length), t))
+        var out = keys
+        if let i = out.firstIndex(where: { abs($0.t - time) < 0.1 }) {
+            out[i] = MotionKey(t: out[i].t, cx: state.cx, cy: state.cy, scale: state.scale, rot: state.rot, alpha: state.alpha)
+        } else {
+            out.append(MotionKey(t: time, cx: state.cx, cy: state.cy, scale: state.scale, rot: state.rot, alpha: state.alpha))
+            out.sort { $0.t < $1.t }
+        }
+        return out
+    }
+
+    /// Ready-made motions from the start: 0 fly in from the left, 1 from the right, 2 float up, 3 zoom in, 4 blink.
+    static func preset(_ kind: Int, for state: MotionState, length: Double) -> [MotionKey] {
+        let d = min(0.9, max(0.2, length / 2))
+        var a = MotionKey(t: 0, cx: state.cx, cy: state.cy, scale: state.scale, rot: state.rot, alpha: 1)
+        var b = a
+        b.t = d
+        switch kind {
+        case 0: a.cx = -0.2
+        case 1: a.cx = 1.2
+        case 2: a.cy = min(1.2, state.cy + 0.35); a.alpha = 0
+        case 3: a.scale = state.scale * 0.3; a.alpha = 0
+        default:
+            a.alpha = 0
+            var c = a
+            c.t = d * 2
+            c.alpha = 0.2
+            return length > d * 3 ? [a, b, c] : [a, b]
+        }
+        return [a, b]
+    }
 }
 
 /// A second video in a small window over the main one ("Overlay").
@@ -258,7 +395,7 @@ struct OverlayItem: Codable, Identifiable, Equatable {
     var id = UUID()
     var file: String
     var name: String
-    /// Where it starts on the timeline and how long it plays.
+    /// Where it starts on the timeline and how long it plays there.
     var start: Double = 0
     var duration: Double
     /// Where it starts in the source file, and the source length.
@@ -267,10 +404,11 @@ struct OverlayItem: Codable, Identifiable, Equatable {
     var dispW: Double
     var dispH: Double
     var hasAudio: Bool
-    /// Window center (fractions of the frame), width (fraction of the frame width) and opacity.
+    /// Window center (fractions of the frame), width (fraction of the frame width), rotation and opacity.
     var cx: Double = 0.72
     var cy: Double = 0.3
     var scale: Double = 0.4
+    var rot: Double = 0
     var alpha: Double = 1
     /// 0 rectangle, 1 rounded, 2 circle.
     var shape = 1
@@ -278,26 +416,114 @@ struct OverlayItem: Codable, Identifiable, Equatable {
     var muteVideo = false
     var filter = 0
     var filterPct: Double = 100
+    /// 0.25...4: timeline length = source length / speed.
+    var speed: Double = 1
+    /// Visible part of the window video, fractions of the rotated frame (left, top, right, bottom).
+    var cropL: Double = 0, cropT: Double = 0, cropR: Double = 1, cropB: Double = 1
+    /// Keyframe motion, times from the window start.
+    var keys: [MotionKey] = []
+
+    init(file: String, name: String, duration: Double, srcDuration: Double, dispW: Double, dispH: Double, hasAudio: Bool) {
+        self.file = file
+        self.name = name
+        self.duration = duration
+        self.srcDuration = srcDuration
+        self.dispW = dispW
+        self.dispH = dispH
+        self.hasAudio = hasAudio
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        file = try c.decode(String.self, forKey: .file)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        start = try c.decodeIfPresent(Double.self, forKey: .start) ?? 0
+        duration = try c.decode(Double.self, forKey: .duration)
+        srcStart = try c.decodeIfPresent(Double.self, forKey: .srcStart) ?? 0
+        srcDuration = try c.decode(Double.self, forKey: .srcDuration)
+        dispW = try c.decode(Double.self, forKey: .dispW)
+        dispH = try c.decode(Double.self, forKey: .dispH)
+        hasAudio = try c.decodeIfPresent(Bool.self, forKey: .hasAudio) ?? false
+        cx = try c.decodeIfPresent(Double.self, forKey: .cx) ?? 0.72
+        cy = try c.decodeIfPresent(Double.self, forKey: .cy) ?? 0.3
+        scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 0.4
+        rot = try c.decodeIfPresent(Double.self, forKey: .rot) ?? 0
+        alpha = try c.decodeIfPresent(Double.self, forKey: .alpha) ?? 1
+        shape = try c.decodeIfPresent(Int.self, forKey: .shape) ?? 1
+        volPct = try c.decodeIfPresent(Double.self, forKey: .volPct) ?? 100
+        muteVideo = try c.decodeIfPresent(Bool.self, forKey: .muteVideo) ?? false
+        filter = try c.decodeIfPresent(Int.self, forKey: .filter) ?? 0
+        filterPct = try c.decodeIfPresent(Double.self, forKey: .filterPct) ?? 100
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        cropL = try c.decodeIfPresent(Double.self, forKey: .cropL) ?? 0
+        cropT = try c.decodeIfPresent(Double.self, forKey: .cropT) ?? 0
+        cropR = try c.decodeIfPresent(Double.self, forKey: .cropR) ?? 1
+        cropB = try c.decodeIfPresent(Double.self, forKey: .cropB) ?? 1
+        keys = try c.decodeIfPresent([MotionKey].self, forKey: .keys) ?? []
+    }
 
     var url: URL { MediaStore.url(for: file) }
     var end: Double { start + duration }
+    var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
+    /// Window video size after cropping.
+    var effW: Double { max(2, ((cropR - cropL) * dispW).rounded()) }
+    var effH: Double { max(2, ((cropB - cropT) * dispH).rounded()) }
+    /// How much of the source the window covers.
+    var srcSpan: Double { duration * speed }
 
     /// The shortest window that can be left after trimming, in seconds.
     static let minimumDuration = 0.3
 
-    /// Moves the left edge by `delta` seconds, keeping the right edge in place: the window starts later
+    /// Position, size, rotation and opacity at `t` seconds from the window start (keyframes, or the fixed values).
+    func motionState(at t: Double) -> MotionState {
+        Motion.state(of: keys, at: t, fallback: MotionState(cx: cx, cy: cy, scale: scale, rot: rot, alpha: alpha))
+    }
+
+    /// The fields become what is shown at `t` (before a gesture changes them).
+    mutating func applyMotion(at t: Double) {
+        guard !keys.isEmpty else { return }
+        let s = motionState(at: t)
+        cx = s.cx
+        cy = s.cy
+        scale = s.scale
+        rot = s.rot
+        alpha = s.alpha
+    }
+
+    /// Writes the current fields as a key at `t`.
+    mutating func setKey(at t: Double) {
+        keys = Motion.setting(MotionState(cx: cx, cy: cy, scale: scale, rot: rot, alpha: alpha), at: t, in: keys, length: duration)
+    }
+
+    func hasKey(near t: Double) -> Bool { keys.contains { abs($0.t - t) < 0.1 } }
+    mutating func removeKey(near t: Double) { keys.removeAll { abs($0.t - t) < 0.1 } }
+
+    /// Moves the left edge by `delta` timeline seconds, keeping the right edge in place: the window starts later
     /// (or earlier) both on the timeline and in its source file.
     mutating func trimStart(by delta: Double) {
-        let d = max(-min(srcStart, start), min(duration - Self.minimumDuration, delta))
+        let d = max(-min(srcStart / speed, start), min(duration - Self.minimumDuration, delta))
         start += d
-        srcStart += d
+        srcStart += d * speed
         duration -= d
+        keys = keys.map { var k = $0; k.t -= d; return k }.filter { $0.t >= -0.001 && $0.t <= duration + 0.001 }
     }
 
     /// Moves the right edge by `delta` seconds, within the source file and the timeline.
     mutating func trimEnd(by delta: Double, timelineLength: Double) {
-        let longest = max(Self.minimumDuration, min(srcDuration - srcStart, timelineLength - start))
+        let longest = max(Self.minimumDuration, min((srcDuration - srcStart) / speed, timelineLength - start))
         duration = max(Self.minimumDuration, min(longest, duration + delta))
+        keys = keys.filter { $0.t <= duration + 0.001 }
+    }
+
+    /// Changes the speed: the covered source stays, so the window gets longer or shorter (within the timeline).
+    mutating func setSpeed(_ newSpeed: Double, timelineLength: Double) {
+        let ns = max(0.25, min(4, newSpeed))
+        let span = srcSpan
+        let k = speed / ns
+        speed = ns
+        duration = max(Self.minimumDuration, min(span / ns, timelineLength - start))
+        keys = keys.map { var key = $0; key.t *= k; return key }.filter { $0.t <= duration + 0.001 }
     }
 }
 
@@ -796,6 +1022,8 @@ struct AppPrefs: Codable, Equatable {
     var engine: SpeechEngine = .giga
     /// Do not offer the GigaAM download again.
     var skipModelOffer = false
+    /// Export compression: 0 smaller file, 1 normal, 2 better picture.
+    var compression = 1
 
     init() {}
 
@@ -810,6 +1038,7 @@ struct AppPrefs: Codable, Equatable {
         speechLocale = try c.decodeIfPresent(String.self, forKey: .speechLocale) ?? d.speechLocale
         engine = try c.decodeIfPresent(SpeechEngine.self, forKey: .engine) ?? d.engine
         skipModelOffer = try c.decodeIfPresent(Bool.self, forKey: .skipModelOffer) ?? d.skipModelOffer
+        compression = try c.decodeIfPresent(Int.self, forKey: .compression) ?? d.compression
     }
 
     private static let key = "app.prefs"
@@ -884,6 +1113,12 @@ struct Project: Codable, Identifiable {
             p.overlays[i].shape = 0
             p.overlays[i].filter = 0
             p.overlays[i].filterPct = 0
+            p.overlays[i].rot = 0
+            p.overlays[i].keys = []
+            p.overlays[i].cropL = 0
+            p.overlays[i].cropT = 0
+            p.overlays[i].cropR = 1
+            p.overlays[i].cropB = 1
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

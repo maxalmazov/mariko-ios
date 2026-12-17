@@ -128,6 +128,7 @@ struct ExportSheet: View {
     @State private var q = 1
     @State private var f = 1
     @State private var a = 0
+    @State private var c = 1
 
     private let qualities = [720, 1080, 1440, 2160]
     private let qualityNames = ["720p", "1080p", "2K", "4K"]
@@ -155,10 +156,20 @@ struct ExportSheet: View {
                 }
             }
             .padding(.top, 6)
+            .padding(.bottom, 12)
+            MText(localized("Compression"), size: 13, color: Theme.text2)
+            FlowLayout(spacing: 8) {
+                ForEach(Exporter.compressionNames.indices, id: \.self) { i in
+                    Chip(label: localized(Exporter.compressionNames[i]), selected: c == i) { c = i }
+                }
+            }
+            .padding(.top, 6)
             .padding(.bottom, 10)
             if let first = ed.project.clips.first {
                 let s = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: a, quality: qualities[q])
+                let bytes = Exporter.estimatedBytes(size: s, fps: fpsValues[f], compression: c, duration: ed.total)
                 MText(localized("Result: %d×%d, %d fps, %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total))
+                      + "\n" + localized("File: about %@", VideoImporter.byteString(bytes))
                       + (q >= 2 ? "\n" + localized("This is heavy for a phone: slower and a bigger file.") : ""),
                       size: 12, color: Theme.text2)
             }
@@ -167,7 +178,7 @@ struct ExportSheet: View {
                 Chip(label: localized("Cancel")) { dismiss() }
                 PrimaryButton(label: localized("Save"), fullWidth: true) {
                     dismiss()
-                    ed.export(quality: qualities[q], fps: fpsValues[f], aspect: a)
+                    ed.export(quality: qualities[q], fps: fpsValues[f], aspect: a, compression: c)
                 }
             }
         }
@@ -182,6 +193,7 @@ struct ExportSheet: View {
             q = qualities.firstIndex(of: ed.project.quality) ?? 1
             f = fpsValues.firstIndex(of: ed.project.fps) ?? 1
             a = ed.project.aspectIdx
+            c = ed.prefs.compression
         }
     }
 }

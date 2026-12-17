@@ -64,6 +64,7 @@ struct EditorView: View {
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
         .sheet(item: $ed.sheet) { ActionSheetView(content: $0) }
         .sheet(item: $ed.importFailure) { ImportErrorView(failure: $0) }
+        .sheet(item: $ed.exported, onDismiss: { ed.discardExport() }) { ExportResultView(video: $0) }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: VideoImporter.fileTypes, allowsMultipleSelection: true) { r in
             if case .success(let urls) = r, !urls.isEmpty { ed.addVideoFiles(urls, overlay: filesForOverlay) }
         }
@@ -241,6 +242,16 @@ struct WorkOverlay: View {
             VStack(alignment: .leading, spacing: 12) {
                 MText(work.title, size: 17, bold: true)
                 if !work.message.isEmpty { MText(work.message, size: 13, color: Theme.text2) }
+                if work.keepsScreenOn {
+                    HStack(alignment: .top, spacing: 8) {
+                        MIcon(name: "ic_video", size: 18, tint: Theme.coral)
+                        MText(localized("Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background."),
+                              size: 12, color: Theme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.coral.opacity(0.15)))
+                }
                 if let f = work.fraction {
                     ProgressView(value: min(1, max(0, f))).tint(Theme.accent)
                     MText("\(Int((f * 100).rounded()))%", size: 13, color: Theme.text2)
@@ -297,5 +308,34 @@ struct TimeLabel: View {
 
     var body: some View {
         MText("\(TimeFmt.tenths(clock.t)) / \(TimeFmt.clock(total))", size: 13, color: Theme.text2)
+    }
+}
+
+/// After export: the video is in Photos; it can also be shared or saved to Files.
+struct ExportResultView: View {
+    let video: ExportedVideo
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MText(video.savedToPhotos ? localized("Video saved to Photos") : localized("The video is ready"), size: 20, bold: true)
+            if !video.savedToPhotos {
+                MText(localized("It could not be saved to Photos (no access?). Share it or save it to Files."), size: 13, color: Theme.text2)
+            }
+            ShareLink(item: video.url) {
+                HStack(spacing: 10) {
+                    MIcon(name: "ic_export", size: 22, tint: Theme.onAccent)
+                    MText(localized("Share or save to Files"), size: 16, color: Theme.onAccent, bold: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(RoundedRectangle(cornerRadius: 26).fill(Theme.accent))
+            }
+            Chip(label: localized("Done")) { dismiss() }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .presentationDetents([.height(260)])
+        .presentationBackground(Theme.surface)
+        .preferredColorScheme(.dark)
     }
 }

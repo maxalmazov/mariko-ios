@@ -139,8 +139,15 @@ struct FillerSheet: View {
 
 // MARK: - Frame crop
 
+/// What the frame screen crops: the part under the playhead or a window over the video.
+enum CropTarget {
+    case clip
+    case overlay(Int)
+}
+
 struct CropScreen: View {
     @ObservedObject var ed: Editor
+    var target: CropTarget = .clip
     @Environment(\.dismiss) private var dismiss
     @State private var frame: UIImage?
     @State private var rect: [Double] = [0, 0, 1, 1]
@@ -148,7 +155,30 @@ struct CropScreen: View {
     @State private var all = false
     @State private var dragStart: [Double]?
 
-    private var clip: Clip? { ed.selectedClipIndex.map { ed.project.clips[$0] } }
+    /// The video being cropped: its file, frame size, current crop and the source time to show.
+    private struct Source {
+        let url: URL
+        let dispW: Double
+        let dispH: Double
+        let crop: [Double]
+        let time: Double
+        let sharedFileParts: Int
+    }
+
+    private var clip: Source? {
+        switch target {
+        case .clip:
+            guard let i = ed.selectedClipIndex else { return nil }
+            let c = ed.project.clips[i]
+            return Source(url: c.url, dispW: c.dispW, dispH: c.dispH, crop: [c.cropL, c.cropT, c.cropR, c.cropB],
+                          time: c.srcStart + max(0, min(c.duration, ed.pos - ed.offset(of: i))) * c.speed,
+                          sharedFileParts: ed.project.clips.filter { $0.file == c.file }.count)
+        case .overlay(let i):
+            guard let o = ed.project.overlays[safe: i] else { return nil }
+            return Source(url: o.url, dispW: o.dispW, dispH: o.dispH, crop: [o.cropL, o.cropT, o.cropR, o.cropB],
+                          time: o.srcStart + max(0, min(o.duration, ed.pos - o.start)) * o.speed, sharedFileParts: 1)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -197,11 +227,19 @@ struct CropScreen: View {
                         }
                     }
                 }
-                if let c = clip, ed.project.clips.filter({ $0.file == c.file }).count > 1 {
+                if let c = clip, c.sharedFileParts > 1 {
                     Chip(label: localized("For all parts of this video"), selected: all) { all.toggle() }
                 }
                 PrimaryButton(label: localized("Done"), height: 46, fullWidth: true) {
-                    ed.setCrop(rect, all: all)
+                    switch target {
+                    case .clip: ed.setCrop(rect, all: all)
+                    case .overlay(let i): ed.updateOverlay(i) { o in
+                        o.cropL = rect[0]
+                        o.cropT = rect[1]
+                        o.cropR = rect[2]
+                        o.cropB = rect[3]
+                    }
+                    }
                     dismiss()
                 }
                 .padding(.top, 4)
@@ -214,10 +252,10 @@ struct CropScreen: View {
     }
 
     private func load() {
-        guard let c = clip, let i = ed.selectedClipIndex else { return }
-        rect = [c.cropL, c.cropT, c.cropR, c.cropB]
-        all = ed.project.clips.filter { $0.file == c.file }.count > 1
-        let t = c.srcStart + max(0, min(c.duration, ed.pos - ed.offset(of: i))) * c.speed
+        guard let c = clip else { return }
+        rect = c.crop
+        all = c.sharedFileParts > 1
+        let t = c.time
         Task {
             let gen = AVAssetImageGenerator(asset: AVURLAsset(url: c.url))
             gen.appliesPreferredTrackTransform = true
@@ -415,6 +453,7 @@ struct OverlayPanel: View {
     @State private var vol: Double = 100
     @State private var inT: Double = 0
     @State private var outT: Double = 1
+    @State private var cropOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -432,6 +471,34 @@ struct OverlayPanel: View {
             sync()
         }
         .onChange(of: ed.selectedOverlay) { _, _ in sync() }
+        .fullScreenCover(isPresented: $cropOpen) {
+            if let i = current { CropScreen(ed: ed, target: .overlay(i)) }
+        }
+    }
+
+    @ViewBuilder private func overlayMotion(_ i: Int, _ o: OverlayItem) -> some View {
+        let t = ed.pos - o.start
+        SectionLabel(text: localized("Window motion"))
+        HStack(spacing: 8) {
+            BigAction(icon: "ic_add", label: o.hasKey(near: t) ? localized("Update key") : localized("Key here")) { ed.setOverlayKey(i) }
+            if o.hasKey(near: t) {
+                BigAction(icon: "ic_close", label: localized("Remove key"), danger: true) { ed.removeOverlayKey(i) }
+            }
+            if !o.keys.isEmpty {
+                BigAction(icon: "ic_delete", label: localized("Remove motion"), danger: true) { ed.clearOverlayMotion(i) }
+            }
+        }
+        MText(o.keys.isEmpty
+              ? localized("Set a key, move further in time and move the window: it travels between the keys by itself.")
+              : localized("Keys: %d. Move, resize or turn the window at any moment: a key is created by itself.", o.keys.count),
+              size: 11, color: Theme.text2)
+        TileGrid(columns: 3) {
+            let names = [localized("Fly in from the left"), localized("Fly in from the right"), localized("Float up"), localized("Zoom in"), localized("Blink")]
+            let icons = ["ic_forward", "ic_back", "ic_up", "ic_add", "ic_overlay"]
+            ForEach(names.indices, id: \.self) { k in
+                Tile(icon: icons[k], label: names[k]) { ed.overlayMotionPreset(i, kind: k) }
+            }
+        }
     }
 
     private var current: Int? {
@@ -446,7 +513,7 @@ struct OverlayPanel: View {
         alpha = o.alpha * 100
         vol = o.volPct
         inT = o.srcStart
-        outT = o.srcStart + o.duration
+        outT = o.srcStart + o.srcSpan
     }
 
     private func fmt(_ v: Double) -> String { String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",") + " " + localized("s") }
@@ -471,12 +538,20 @@ struct OverlayPanel: View {
         SectionLabel(text: localized("Window"))
         Segmented(names: [localized("Rect."), localized("Rounded"), localized("Circle")], selected: o.shape) { k in ed.updateOverlay(i) { $0.shape = k } }
         SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
-            ed.updateOverlay(i) { $0.scale = size / 100 }
+            ed.updateOverlay(i) { o in
+                o.applyMotion(at: ed.pos - o.start)
+                o.scale = size / 100
+                if !o.keys.isEmpty { o.setKey(at: ed.pos - o.start) }
+            }
         }
         SliderRow(title: localized("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
-            ed.updateOverlay(i) { $0.alpha = alpha / 100 }
+            ed.updateOverlay(i) { o in
+                o.applyMotion(at: ed.pos - o.start)
+                o.alpha = alpha / 100
+                if !o.keys.isEmpty { o.setKey(at: ed.pos - o.start) }
+            }
         }
-        MText(localized("Drag the window on the video with a finger; pinch to resize."), size: 11, color: Theme.text2)
+        MText(localized("Drag the window on the video with a finger; pinch to resize, turn with two fingers."), size: 11, color: Theme.text2)
         if o.hasAudio {
             SectionLabel(text: localized("Window sound"))
             SliderRow(title: localized("Volume"), range: 0...200, value: $vol, format: { "\(Int($0))%" }) {
@@ -496,6 +571,17 @@ struct OverlayPanel: View {
             ed.pushUndo()
             ed.trimOverlay(i, srcStart: inT, srcEnd: outT)
         }
+        SectionLabel(text: localized("Speed and frame"))
+        HStack(spacing: 8) {
+            BigAction(icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(o.speed))) {
+                ed.sheet = ActionSheetContent(title: localized("Window speed"), actions: SpeedFmt.values.map { v in
+                    SheetAction(icon: "ic_speed", title: v == 1 ? localized("Normal speed") : SpeedFmt.label(v),
+                                selected: abs(o.speed - v) < 0.001) { ed.setOverlaySpeed(i, v) }
+                })
+            }
+            BigAction(icon: "ic_crop", label: o.hasCrop ? localized("Frame changed") : localized("Window frame")) { cropOpen = true }
+        }
+        overlayMotion(i, o)
         SectionLabel(text: localized("Window filter"))
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 6) {

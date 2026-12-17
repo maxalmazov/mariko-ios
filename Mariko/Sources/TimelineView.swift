@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Timeline like in video editors: tracks move under a fixed playhead in the center.
 struct TimelineView: View {
@@ -23,8 +24,16 @@ struct TimelineView: View {
     @State private var trackIndex = 0
     @State private var trackStart: Double = 0
     @State private var overlayOrig: OverlayItem?
+    @State private var audioOrig: AudioTrack?
+    /// Long press: the pending touch that may turn into a drag of a part or of a subtitle line.
+    @State private var longPressToken = UUID()
+    @State private var reorderFrom = 0
+    @State private var reorderTarget = 0
+    @State private var reorderX: CGFloat = 0
+    @State private var cueMove: (owner: CueOwner, cue: Cue, bounds: ClosedRange<Double>)?
 
-    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, overlayTrimStart, overlayTrimEnd }
+    private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, overlayTrimStart, overlayTrimEnd,
+                                  audioTrimStart, audioTrimEnd, reorderClip, moveCue }
 
     private static let music = Color(argb: 0xFF1F7A6B)
     private static let voice = Color(argb: 0xFFE5484D)
@@ -339,7 +348,21 @@ struct TimelineView: View {
             }
             if ed.panel == .sound && ed.selectedAudio == i {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
+                drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
+                drawHandle(&ctx, edge: min(r.maxX, xOf(a.start + a.duration, w)), top: r.minY, bottom: r.maxY, left: false)
             }
+        }
+
+        // A part being moved: a ghost under the finger and a marker where it will go.
+        if mode == .reorderClip, ed.project.clips.indices.contains(reorderTarget) {
+            let target = reorderTarget
+            let edgeT = target > reorderFrom ? ed.offset(of: target) + ed.project.clips[target].duration : ed.offset(of: target)
+            let mx = xOf(edgeT, w)
+            ctx.fill(Path(roundedRect: CGRect(x: mx - 2, y: clipY - 4, width: 4, height: clipH + 8), cornerRadius: 2), with: .color(Theme.accent))
+            let ghost = CGRect(x: reorderX - 36, y: clipY - 8, width: 72, height: clipH + 4)
+            ctx.fill(Path(roundedRect: ghost, cornerRadius: 10), with: .color(Theme.accent.opacity(0.85)))
+            ctx.draw(Text(verbatim: "\(reorderFrom + 1)").font(AppFont.semibold(16)).foregroundColor(Theme.onAccent),
+                     at: CGPoint(x: ghost.midX, y: ghost.midY))
         }
 
         // Playhead.
@@ -379,11 +402,15 @@ struct TimelineView: View {
     private func drag(width w: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { v in
-                if mode == .none { begin(at: v.startLocation, w: w) }
+                if mode == .none {
+                    begin(at: v.startLocation, w: w)
+                    if mode == .pending { scheduleLongPress(at: v.startLocation, w: w) }
+                }
                 let dt = Double(v.translation.width) / pxPerSec
                 switch mode {
                 case .pending:
                     if abs(v.translation.width) > 6 || abs(v.translation.height) > 6 {
+                        longPressToken = UUID()
                         mode = .scrub
                         ed.pause()
                         scrubStart = ed.pos
@@ -398,6 +425,22 @@ struct TimelineView: View {
                     ed.moveTrack(trackIndex, to: trackStart + dt)
                 case .moveOverlay:
                     ed.moveOverlay(trackIndex, to: trackStart + dt)
+                case .audioTrimStart, .audioTrimEnd:
+                    guard var a = audioOrig, ed.project.audios.indices.contains(trackIndex) else { break }
+                    if mode == .audioTrimStart {
+                        a.trimStart(by: dt)
+                        ed.pos = min(ed.total, a.start)
+                    } else {
+                        a.trimEnd(by: dt)
+                        ed.pos = min(ed.total, a.start + a.duration)
+                    }
+                    ed.project.audios[trackIndex] = a
+                case .reorderClip:
+                    reorderX = v.location.x
+                    let t = timeAt(v.location.x, w)
+                    reorderTarget = t <= 0 ? 0 : (ed.clipIndex(at: t) ?? reorderFrom)
+                case .moveCue:
+                    if let m = cueMove { ed.moveCue(owner: m.owner, original: m.cue, by: dt, within: m.bounds) }
                 case .overlayTrimStart, .overlayTrimEnd:
                     guard var o = overlayOrig, ed.project.overlays.indices.contains(trackIndex) else { break }
                     if mode == .overlayTrimStart {
@@ -425,6 +468,9 @@ struct TimelineView: View {
                 case .trimLeft, .trimRight: endTrim()
                 case .cueStart, .cueEnd: ed.scheduleAutosave()
                 case .moveTrack, .moveOverlay: ed.clipsChanged()
+                case .audioTrimStart, .audioTrimEnd: ed.clipsChanged()
+                case .reorderClip: ed.moveClip(from: reorderFrom, to: reorderTarget)
+                case .moveCue: ed.scheduleAutosave()
                 case .overlayTrimStart, .overlayTrimEnd:
                     if let o = ed.project.overlays[safe: trackIndex] {
                         ed.pos = mode == .overlayTrimStart ? o.start + 0.001 : max(o.start, o.end - 0.15)
@@ -437,6 +483,9 @@ struct TimelineView: View {
                 trimOrig = nil
                 cueOrig = nil
                 overlayOrig = nil
+                audioOrig = nil
+                cueMove = nil
+                longPressToken = UUID()
             }
     }
 
@@ -497,6 +546,18 @@ struct TimelineView: View {
             trackStart = ed.project.overlays[i].start
             return
         }
+        if ed.panel == .sound, let i = ed.selectedAudio, ed.project.audios.indices.contains(i) {
+            let r = trackRect(i, w, lanes: lanes)
+            let right = min(r.maxX, xOf(ed.project.audios[i].start + ed.project.audios[i].duration, w))
+            if p.y > r.minY - 8, p.y < r.maxY + 8, abs(p.x - r.minX) < 20 || abs(p.x - right) < 20 {
+                mode = abs(p.x - r.minX) < abs(p.x - right) ? .audioTrimStart : .audioTrimEnd
+                ed.pause()
+                ed.pushUndo()
+                trackIndex = i
+                audioOrig = ed.project.audios[i]
+                return
+            }
+        }
         if ed.panel == .sound, let i = ed.selectedAudio, ed.project.audios.indices.contains(i),
            trackRect(i, w, lanes: lanes).insetBy(dx: 0, dy: -4).contains(p) {
             mode = .moveTrack
@@ -537,6 +598,45 @@ struct TimelineView: View {
         } else {
             let ne = min(o.nextStart, max(o.cue.start + 0.2, o.cue.end + dt))
             ed.setCueBounds(owner: o.owner, cueID: o.cue.id, start: o.cue.start, end: ne)
+        }
+    }
+
+    /// A finger held still for a moment over a part or a subtitle line starts dragging it.
+    private func scheduleLongPress(at p: CGPoint, w: CGFloat) {
+        let token = UUID()
+        longPressToken = token
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard longPressToken == token, mode == .pending else { return }
+            beginLongPress(at: p, w: w)
+        }
+    }
+
+    private func beginLongPress(at p: CGPoint, w: CGFloat) {
+        let t = timeAt(p.x, w)
+        if p.y >= subY - 4 && p.y <= subY + subH + 4, let o = ed.cueOwner(at: t) {
+            let off = ed.ownerOffset(o)
+            let list = ed.cues(o)
+            if let qi = list.firstIndex(where: { t >= off + $0.start && t < off + $0.end }) {
+                let low = qi > 0 ? list[qi - 1].end : 0
+                let high = qi + 1 < list.count ? list[qi + 1].start : ed.ownerLength(o)
+                ed.pause()
+                ed.pushUndo()
+                cueMove = (o, list[qi], low...max(low, high))
+                mode = .moveCue
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                return
+            }
+        }
+        if p.y >= clipY - 4 && p.y <= clipY + clipH + 4, ed.project.clips.count > 1, t >= 0, t <= ed.total,
+           let i = ed.clipIndex(at: t) {
+            ed.pause()
+            ed.pushUndo()
+            reorderFrom = i
+            reorderTarget = i
+            reorderX = p.x
+            mode = .reorderClip
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
     }
 

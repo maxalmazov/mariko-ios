@@ -444,7 +444,6 @@
 "Circle" = "Круг";
 "Size" = "Размер";
 "Opacity" = "Прозрачность";
-"Drag the window on the video with a finger; pinch to resize." = "Двигайте окошко пальцем прямо на видео, щипком меняйте размер.";
 "Drag the window on the video; pinch to resize." = "Двигайте окошко по видео, щипком меняйте размер.";
 "Window sound" = "Звук окошка";
 "Mute the main video" = "Заглушить основное видео";
@@ -569,3 +568,28 @@
 "© 1917–%d Mariko. Property of the author." = "© 1917–%d Mariko. Собственность автора.";
 "The preview could not start: %@" = "Предпросмотр не запустился: %@";
 "Unknown error" = "Неизвестная ошибка";
+
+/* Timeline, windows, fonts, export */
+"Better picture" = "Лучше картинка";
+"Compression" = "Сжатие";
+"Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background." = "Не сворачивайте приложение и не блокируйте экран, пока не закончится: в фоне iOS останавливает работу с видео.";
+"Drag the window on the video with a finger; pinch to resize, turn with two fingers." = "Двигайте окошко по видео пальцем, двумя пальцами меняйте размер и поворачивайте.";
+"File: about %@" = "Файл: около %@";
+"Font added: %@" = "Шрифт добавлен: %@";
+"Frame changed" = "Кадр изменён";
+"It could not be saved to Photos (no access?). Share it or save it to Files." = "Не удалось сохранить в «Фото» (нет доступа?). Поделитесь видео или сохраните его в «Файлы».";
+"Keys: %d. Move, resize or turn the window at any moment: a key is created by itself." = "Ключей: %d. Двигайте, меняйте размер или поворачивайте окошко в любой момент: ключ создастся сам.";
+"Normal speed" = "Обычная скорость";
+"Not enough free space: about %@ is needed, %@ is free. Free some space on the phone and try again." = "Не хватает места: нужно около %@, свободно %@. Освободите место на телефоне и попробуйте снова.";
+"Own font" = "Свой шрифт";
+"Own fonts" = "Свои шрифты";
+"Put the playhead where the window is visible" = "Поставьте линию туда, где видно окошко";
+"Set a key, move further in time and move the window: it travels between the keys by itself." = "Поставьте ключ, перейдите дальше по времени и подвиньте окошко: между ключами оно поедет само.";
+"Share or save to Files" = "Поделиться или сохранить в «Файлы»";
+"Smaller file" = "Меньше файл";
+"Speed and frame" = "Скорость и кадр";
+"The video is ready" = "Видео готово";
+"This is not a TTF or OTF font" = "Это не шрифт TTF/OTF";
+"Window frame" = "Кадр окошка";
+"Window motion" = "Движение окошка";
+"Window speed" = "Скорость окошка";

@@ -5,11 +5,9 @@ import UIKit
 /// A sticker over the video: drawn art, emoji, a caption, an animated sticker, an own picture or a GIF.
 /// Position is in fractions of the frame, time is on the common timeline. It can move by keyframes.
 struct Sticker: Codable, Identifiable, Equatable {
-    /// State at time t (from the sticker start). Values between keys change smoothly.
-    struct Key: Codable, Equatable {
-        var t: Double
-        var cx: Double, cy: Double, scale: Double, rot: Double, alpha: Double
-    }
+    /// State at a moment of the keyframe motion.
+    typealias Key = MotionKey
+    typealias State = MotionState
 
     var id = UUID()
     /// "v:heart" drawn, "e:🎄" emoji, "t:WOW|1" caption, "a:fire" animated, "f:<file>" picture, "g:<file>" GIF.
@@ -27,27 +25,9 @@ struct Sticker: Codable, Identifiable, Equatable {
     var anim = 0
     var keys: [Key] = []
 
-    struct State {
-        var cx: Double, cy: Double, scale: Double, rot: Double, alpha: Double
-    }
-
-    private static func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }
-
     /// Values at time tl (from the sticker start).
     func eval(_ tl: Double) -> State {
-        guard let a = keys.first, let b = keys.last else { return State(cx: cx, cy: cy, scale: scale, rot: rot, alpha: alpha) }
-        func st(_ k: Key) -> State { State(cx: k.cx, cy: k.cy, scale: k.scale, rot: k.rot, alpha: k.alpha) }
-        if tl <= a.t { return st(a) }
-        if tl >= b.t { return st(b) }
-        for i in 0..<(keys.count - 1) {
-            let p = keys[i], q = keys[i + 1]
-            if tl >= p.t && tl <= q.t {
-                let f = Self.smooth((tl - p.t) / max(0.001, q.t - p.t))
-                return State(cx: p.cx + (q.cx - p.cx) * f, cy: p.cy + (q.cy - p.cy) * f, scale: p.scale + (q.scale - p.scale) * f,
-                             rot: p.rot + (q.rot - p.rot) * f, alpha: p.alpha + (q.alpha - p.alpha) * f)
-            }
-        }
-        return st(b)
+        Motion.state(of: keys, at: tl, fallback: State(cx: cx, cy: cy, scale: scale, rot: rot, alpha: alpha))
     }
 
     /// The fields become what is shown at tl (needed for gestures on the screen).
@@ -58,15 +38,8 @@ struct Sticker: Codable, Identifiable, Equatable {
     }
 
     /// Writes a keyframe at tl with the current fields; one closer than 0.1 s is updated.
-    mutating func setKey(_ tlIn: Double) {
-        let tl = max(0, min(max(0, end - start), tlIn))
-        let k = Key(t: tl, cx: cx, cy: cy, scale: scale, rot: rot, alpha: alpha)
-        if let i = keys.firstIndex(where: { abs($0.t - tl) < 0.1 }) {
-            keys[i] = Key(t: keys[i].t, cx: cx, cy: cy, scale: scale, rot: rot, alpha: alpha)
-        } else {
-            keys.append(k)
-            keys.sort { $0.t < $1.t }
-        }
+    mutating func setKey(_ tl: Double) {
+        keys = Motion.setting(State(cx: cx, cy: cy, scale: scale, rot: rot, alpha: alpha), at: tl, in: keys, length: end - start)
     }
 
     func hasKey(near tl: Double) -> Bool { keys.contains { abs($0.t - tl) < 0.1 } }
@@ -214,12 +187,20 @@ enum StickerStore {
     }
 }
 
-/// Animated GIFs: frames and delays, at most a few decoded at once.
+/// Animated GIFs: frames and delays, with a strict memory budget.
+/// A GIF keeps at most `maxFrames` frames (others are skipped, their time goes to the kept ones),
+/// frames are at most `maxSide` px, and only a couple of GIFs stay decoded at once.
 enum GifStore {
-    private final class Gif {
+    static let maxFrames = 90
+    static let maxSide = 320
+    static let budgetBytes = 64 * 1024 * 1024
+
+    final class Gif {
         let frames: [CGImage]
         let starts: [Double]
         let total: Double
+        var bytes: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
+
         init(frames: [CGImage], starts: [Double], total: Double) {
             self.frames = frames
             self.starts = starts
@@ -234,41 +215,74 @@ enum GifStore {
     static func frame(_ file: String, t: Double) -> CGImage? {
         guard let g = gif(file), !g.frames.isEmpty else { return nil }
         let tt = g.total > 0 ? t.truncatingRemainder(dividingBy: g.total) : 0
-        var i = 0
-        while i + 1 < g.starts.count && g.starts[i + 1] <= tt { i += 1 }
-        return g.frames[i]
+        var lo = 0, hi = g.starts.count - 1
+        // Binary search: the last frame that starts at or before tt.
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if g.starts[mid] <= tt { lo = mid } else { hi = mid - 1 }
+        }
+        return g.frames[lo]
+    }
+
+    /// Which source frames to keep: every k-th so that at most `limit` remain.
+    static func keptIndices(count: Int, limit: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let step = max(1, Int((Double(count) / Double(max(1, limit))).rounded(.up)))
+        return Array(stride(from: 0, to: count, by: step))
+    }
+
+    static func decode(_ url: URL) -> Gif? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let count = CGImageSourceGetCount(src)
+        guard count > 0 else { return nil }
+        var delays = [Double](repeating: 0.1, count: count)
+        for i in 0..<count {
+            if let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any],
+               let g = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
+                let d = (g[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (g[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+                delays[i] = d < 0.02 ? 0.1 : d
+            }
+        }
+        let keep = keptIndices(count: count, limit: maxFrames)
+        let opts = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: maxSide,
+                    kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        var frames: [CGImage] = []
+        var starts: [Double] = []
+        var t = 0.0
+        for (n, i) in keep.enumerated() {
+            guard let img = CGImageSourceCreateThumbnailAtIndex(src, i, opts) else { continue }
+            let next = n + 1 < keep.count ? keep[n + 1] : count
+            frames.append(img)
+            starts.append(t)
+            t += delays[i..<next].reduce(0, +)
+        }
+        return frames.isEmpty ? nil : Gif(frames: frames, starts: starts, total: t)
     }
 
     private static func gif(_ file: String) -> Gif? {
         lock.lock()
         defer { lock.unlock() }
-        if let g = loaded[file] { return g }
-        let url = StickerStore.dir.appendingPathComponent(file)
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let n = min(CGImageSourceGetCount(src), 300)
-        var frames: [CGImage] = []
-        var starts: [Double] = []
-        var t = 0.0
-        let opts = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 512,
-                    kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
-        for i in 0..<n {
-            guard let img = CGImageSourceCreateThumbnailAtIndex(src, i, opts) else { continue }
-            var delay = 0.1
-            if let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any],
-               let g = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
-                let d = (g[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (g[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
-                delay = d < 0.02 ? 0.1 : d
-            }
-            frames.append(img)
-            starts.append(t)
-            t += delay
+        if let g = loaded[file] {
+            order.removeAll { $0 == file }
+            order.append(file)
+            return g
         }
-        let g = Gif(frames: frames, starts: starts, total: t)
+        guard let g = decode(StickerStore.dir.appendingPathComponent(file)) else { return nil }
         loaded[file] = g
         order.append(file)
-        // Keep at most 4 decoded GIFs in memory.
-        while order.count > 4 { loaded.removeValue(forKey: order.removeFirst()) }
+        // Keep the newest GIFs within the budget, and never more than two.
+        while order.count > 1, order.count > 2 || order.compactMap({ loaded[$0]?.bytes }).reduce(0, +) > budgetBytes {
+            loaded.removeValue(forKey: order.removeFirst())
+        }
         return g
+    }
+
+    /// Frees every decoded GIF (e.g. when the app is short of memory).
+    static func purge() {
+        lock.lock()
+        loaded.removeAll()
+        order.removeAll()
+        lock.unlock()
     }
 }
 

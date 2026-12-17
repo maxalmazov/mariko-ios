@@ -69,3 +69,20 @@ struct CueTests {
         #expect(starts[1] < 2)
     }
 }
+
+@Suite("Moving a subtitle line")
+struct CueMoveTests {
+    @Test func movesWithinItsNeighbors() {
+        let cue = Cue(start: 2, end: 3, text: "a b", wordStarts: [2, 2.5])
+        let moved = cue.moved(by: 0.5, within: 1...5)
+        #expect(moved.start == 2.5 && moved.end == 3.5)
+        #expect(moved.wordStarts == [2.5, 3])
+        #expect(moved.id == cue.id)
+    }
+
+    @Test func stopsAtTheBounds() {
+        let cue = Cue(start: 2, end: 3, text: "a")
+        #expect(cue.moved(by: 10, within: 1...4).end == 4)
+        #expect(cue.moved(by: -10, within: 1...4).start == 1)
+    }
+}
