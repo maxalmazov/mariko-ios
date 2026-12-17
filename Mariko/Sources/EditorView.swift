@@ -179,7 +179,6 @@ struct EditorView: View {
         .frame(height: 46)
     }
 
-    @ViewBuilder
     /// "Gallery" or "Files": rare formats (AVI, MKV, WMV…) usually live in Files.
     private func chooseSource(overlay: Bool) {
         ed.sheet = ActionSheetContent(title: overlay ? L("Video over the main one") : L("Add video"), actions: [
@@ -197,6 +196,7 @@ struct EditorView: View {
         ])
     }
 
+    @ViewBuilder
     private func bottomArea(maxPanelHeight: CGFloat) -> some View {
         Group {
             if let panel = ed.panel {

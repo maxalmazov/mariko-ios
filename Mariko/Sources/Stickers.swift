@@ -328,7 +328,7 @@ enum StickerArt {
         let n = 32
         for i in 0...n {
             let a = (start + sweep * Double(i) / Double(n)) * .pi / 180
-            let pt = CGPoint(x: r.midX + r.width / 2 * cos(a), y: r.midY + r.height / 2 * sin(a))
+            let pt = CGPoint(x: r.midX + r.width / 2 * CGFloat(Foundation.cos(a)), y: r.midY + r.height / 2 * CGFloat(Foundation.sin(a)))
             if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
         }
         return p
@@ -365,7 +365,10 @@ enum StickerArt {
 
     /// Drawing `name` in an S×S square (without the white border).
     private static func art(_ name: String, _ S: Int) -> CGImage? {
-        render(CGSize(width: S, height: S)) { c in
+        render(CGSize(width: S, height: S)) { c in drawArt(c, name, S) }
+    }
+
+    private static func drawArt(_ c: CGContext, _ name: String, _ S: Int) {
             let u = CGFloat(S) / 100, lw = 3.2 * u
             func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * u, y: y * u) }
             func R(_ l: CGFloat, _ t: CGFloat, _ r: CGFloat, _ b: CGFloat) -> CGRect { CGRect(x: l * u, y: t * u, width: (r - l) * u, height: (b - t) * u) }
@@ -543,7 +546,6 @@ enum StickerArt {
             default:
                 fill(c, circle(50 * u, 50 * u, 30 * u), 0xFFFFD43B)
             }
-        }
     }
 
     /// White die-cut border around the opaque part, like real stickers.
@@ -627,7 +629,10 @@ enum StickerArt {
         let S = max(64, px)
         let base = CGFloat(max(48, S * 3 / 4))
         let Sf = CGFloat(S)
-        return render(CGSize(width: S, height: S)) { c in
+        return render(CGSize(width: S, height: S)) { c in drawAnimated(c, name, Sf: Sf, base: base, t: t) }
+    }
+
+    private static func drawAnimated(_ c: CGContext, _ name: String, Sf: CGFloat, base: CGFloat, t: Double) {
             let u = Sf / 100
             func img(_ key: String, _ size: CGFloat) -> CGImage? { StickerStore.image(key, px: size) }
             switch name {
@@ -764,7 +769,6 @@ enum StickerArt {
                 }
                 drawImage(c, img("e:🚀", max(48, Sf / 2)), x, y, 1, cos(ph * .pi) * -35, 1)
             }
-        }
     }
 }
 
