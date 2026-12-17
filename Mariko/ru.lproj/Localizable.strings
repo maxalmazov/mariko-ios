@@ -611,3 +611,46 @@
 "The file could not be opened: %@" = "Файл не открылся: %@";
 "The picture could not be added: %@" = "Картинку не удалось добавить: %@";
 "Redo" = "Повторить";
+
+/* Ducking */
+"%@ s" = "%@ с";
+"Fade back" = "Возврат громкости";
+"Fade down" = "Приглушение";
+"Lowers the music while someone speaks" = "Музыка тише, пока кто-то говорит";
+"Music during speech" = "Музыка во время речи";
+"No speech yet: create subtitles first. Without subtitles the music is not changed." = "Речи пока нет: сначала создайте субтитры. Без субтитров музыка не меняется.";
+"Quieter under speech" = "Тише под речь";
+"Speech is taken from the video subtitles and voice recordings; edit the subtitles and the music follows." = "Речь берётся из субтитров видео и записей голоса; правите субтитры — музыка подстраивается.";
+
+/* Export codecs and subtitle tracks */
+"A separate subtitle track could not be written on this system. Choose burned-in subtitles." = "Отдельную дорожку субтитров не удалось записать на этой системе. Выберите впечатанные субтитры.";
+"A separate track can be turned on and off in the player (Photos, QuickTime, VLC). Language of the track:" = "Отдельную дорожку можно включать и выключать в плеере (Фото, QuickTime, VLC). Язык дорожки:";
+"Codec" = "Кодек";
+"HEVC: usually a smaller file at the same quality; some older players and sites do not open it." = "HEVC: обычно файл меньше при том же качестве; некоторые старые плееры и сайты его не открывают.";
+"There are no subtitles for a subtitle track. Create subtitles or choose another subtitle option." = "Для дорожки субтитров нет субтитров. Создайте субтитры или выберите другой вариант.";
+"This iPhone cannot encode HEVC." = "Этот iPhone не умеет кодировать HEVC.";
+"This iPhone cannot encode HEVC. Choose H.264." = "Этот iPhone не умеет кодировать HEVC. Выберите H.264.";
+"Burned into the picture" = "Впечатать в видео";
+"Separate track" = "Отдельной дорожкой";
+"Both" = "Оба варианта";
+
+/* Photos */
+"No motion" = "Без движения";
+"Zoom out" = "Отдаление";
+"Pan" = "Панорама";
+"This file is not a photo that can be opened." = "Этот файл не похож на фото, которое можно открыть.";
+"Adding photos" = "Добавляем фото";
+"Photo %d of %d" = "Фото %d из %d";
+"Photo %d" = "Фото %d";
+"Add photo" = "Добавить фото";
+"Add photos from the gallery" = "Добавить фото из галереи";
+"Photo from Files" = "Фото из Файлов";
+"Add photos from Files" = "Добавить фото из Файлов";
+"Photo, part %d of %d" = "Фото, часть %d из %d";
+"Duration" = "Длительность";
+"Photo duration" = "Длительность фото";
+"Fit" = "Размещение";
+"Fill the frame" = "Заполнить кадр";
+"Whole photo" = "Фото целиком";
+"Motion length" = "Длительность движения";
+"Transition: %@" = "Переход: %@";

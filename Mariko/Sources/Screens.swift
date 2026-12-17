@@ -129,6 +129,12 @@ struct ExportSheet: View {
     @State private var f = 1
     @State private var a = 0
     @State private var c = 1
+    @State private var codec = ExportOptions.Codec.h264
+    @State private var subtitles = ExportOptions.Subtitles.burned
+    @State private var language = "ru-RU"
+
+    private let languages = [("ru-RU", "Russian"), ("uk-UA", "Ukrainian"), ("en-US", "English"), ("de-DE", "German")]
+    private let subtitleNames = ["No subtitles", "Burned into the picture", "Separate track", "Both"]
 
     private let qualities = [720, 1080, 1440, 2160]
     private let qualityNames = ["720p", "1080p", "2K", "4K"]
@@ -164,10 +170,40 @@ struct ExportSheet: View {
                 }
             }
             .padding(.top, 6)
-            .padding(.bottom, 10)
+            .padding(.bottom, 12)
+            MText(localized("Codec"), size: 13, color: Theme.text2)
+            FlowLayout(spacing: 8) {
+                Chip(label: "H.264", selected: codec == .h264) { codec = .h264 }
+                Chip(label: "HEVC (H.265)", selected: codec == .hevc) { codec = .hevc }
+                    .disabled(!Exporter.isHEVCSupported)
+                    .opacity(Exporter.isHEVCSupported ? 1 : 0.4)
+            }
+            .padding(.top, 6)
+            MText(Exporter.isHEVCSupported
+                  ? localized("HEVC: usually a smaller file at the same quality; some older players and sites do not open it.")
+                  : localized("This iPhone cannot encode HEVC."), size: 11, color: Theme.text2)
+                .padding(.bottom, 12)
+            MText(localized("Subtitles"), size: 13, color: Theme.text2)
+            FlowLayout(spacing: 8) {
+                ForEach(ExportOptions.Subtitles.allCases, id: \.self) { m in
+                    Chip(label: localized(subtitleNames[m.rawValue]), selected: subtitles == m) { subtitles = m }
+                }
+            }
+            .padding(.top, 6)
+            if subtitles.addsTrack {
+                MText(localized("A separate track can be turned on and off in the player (Photos, QuickTime, VLC). Language of the track:"),
+                      size: 11, color: Theme.text2)
+                FlowLayout(spacing: 6) {
+                    ForEach(languages, id: \.0) { l in
+                        Chip(label: localized(l.1), selected: language == l.0, size: 13, height: 34) { language = l.0 }
+                    }
+                }
+                .padding(.top, 4)
+            }
+            Spacer().frame(height: 10)
             if let first = ed.project.clips.first {
                 let s = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: a, quality: qualities[q])
-                let bytes = Exporter.estimatedBytes(size: s, fps: fpsValues[f], compression: c, duration: ed.total)
+                let bytes = Exporter.estimatedBytes(size: s, fps: fpsValues[f], compression: c, duration: ed.total) * (codec == .hevc ? 65 : 100) / 100
                 MText(localized("Result: %d×%d, %d fps, %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total))
                       + "\n" + localized("File: about %@", VideoImporter.byteString(bytes))
                       + (q >= 2 ? "\n" + localized("This is heavy for a phone: slower and a bigger file.") : ""),
@@ -178,14 +214,15 @@ struct ExportSheet: View {
                 Chip(label: localized("Cancel")) { dismiss() }
                 PrimaryButton(label: localized("Save"), fullWidth: true) {
                     dismiss()
-                    ed.export(quality: qualities[q], fps: fpsValues[f], aspect: a, compression: c)
+                    ed.export(options: ExportOptions(quality: qualities[q], fps: fpsValues[f], compression: c, codec: codec,
+                                                     subtitles: subtitles, subtitleLanguage: language), aspect: a)
                 }
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationBackground(Theme.surface)
         .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
@@ -194,6 +231,9 @@ struct ExportSheet: View {
             f = fpsValues.firstIndex(of: ed.project.fps) ?? 1
             a = ed.project.aspectIdx
             c = ed.prefs.compression
+            codec = Exporter.isHEVCSupported ? ed.prefs.codec : .h264
+            subtitles = ed.project.subtitleExport
+            language = languages.contains { $0.0 == ed.prefs.speechLocale } ? ed.prefs.speechLocale : "ru-RU"
         }
     }
 }

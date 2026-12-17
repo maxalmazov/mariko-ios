@@ -220,20 +220,31 @@ struct ActionChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                MIcon(name: icon, size: 20, tint: danger ? Theme.danger : Theme.text)
-                Text(verbatim: label)
-                    .font(AppFont.regular(15))
-                    .foregroundStyle(danger ? Theme.danger : Theme.text)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 16)
-            .padding(.trailing, 18)
-            .frame(minHeight: 46)
-            .background(Capsule().fill(Theme.surface2))
+            ChipLabel(icon: icon, label: label, danger: danger)
         }
         .buttonStyle(PressStyle())
+    }
+}
+
+/// The look of `ActionChip`, for controls that bring their own action (pickers, links).
+struct ChipLabel: View {
+    let icon: String
+    let label: String
+    var danger = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            MIcon(name: icon, size: 20, tint: danger ? Theme.danger : Theme.text)
+            Text(verbatim: label)
+                .font(AppFont.regular(15))
+                .foregroundStyle(danger ? Theme.danger : Theme.text)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 18)
+        .frame(minHeight: 46)
+        .background(Capsule().fill(Theme.surface2))
     }
 }
 

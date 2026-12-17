@@ -70,8 +70,17 @@ struct MainLayer: Sendable {
     let inLength: Double
     let outMode: Int
     let outLength: Double
+    /// Set for a photo part: drawn from the image instead of a video frame.
+    var photo: PhotoSource? = nil
 
     var hasCrop: Bool { crop[0] > 0.001 || crop[1] > 0.001 || crop[2] < 0.999 || crop[3] < 0.999 }
+}
+
+/// A photo part for the compositor.
+struct PhotoSource: Sendable {
+    let url: URL
+    let fill: Bool
+    let keys: [MotionKey]
 }
 
 /// A video window drawn over the main clip.
@@ -112,7 +121,8 @@ final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         self.overlays = overlays
         self.subtitles = subtitles
         self.stickers = stickers
-        self.requiredSourceTrackIDs = ([main.trackID] + overlays.map(\.trackID)).map { NSNumber(value: $0) }
+        // A photo part has no video frames to wait for.
+        self.requiredSourceTrackIDs = ((main.photo == nil ? [main.trackID] : []) + overlays.map(\.trackID)).map { NSNumber(value: $0) }
     }
 }
 
@@ -245,21 +255,30 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                                                                                             kCIInputBackgroundImageKey: img])
     }
 
-    private func drawMain(_ m: MainLayer, _ buf: CVPixelBuffer, size: CGSize, time: Double) -> CIImage {
-        var v = Self.oriented(buf, m.orientation)
+    /// The main picture: a video frame or a photo, cropped, zoomed (photos), scaled and filtered, with transitions.
+    private func drawMain(_ m: MainLayer, _ source: CIImage, size: CGSize, time: Double) -> CIImage {
+        var v = source
         if m.hasCrop {
             // Crop fractions are measured from the top-left; Core Image counts from the bottom.
             let w = v.extent.width, h = v.extent.height
             let r = CGRect(x: m.crop[0] * w, y: (1 - m.crop[3]) * h, width: (m.crop[2] - m.crop[0]) * w, height: (m.crop[3] - m.crop[1]) * h)
             v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
         }
+        if let photo = m.photo {
+            // Slow zoom / pan: the part of the photo shown at this moment.
+            let st = PhotoMotion.state(of: photo.keys, at: time - m.clipStart)
+            let r = PhotoMotion.visibleRect(imageSize: v.extent.size, zoom: st.scale, cx: st.cx, cy: st.cy)
+            v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+        }
         // Scale to the output first: filters then work on at most the output size, not on a 4K source frame.
-        let s = min(size.width / v.extent.width, size.height / v.extent.height)
+        let s = PhotoMotion.scale(source: v.extent.size, canvas: size, fill: m.photo?.fill ?? false)
         v = v.transformed(by: CGAffineTransform(scaleX: s, y: s))
         v = v.transformed(by: CGAffineTransform(translationX: -v.extent.minX, y: -v.extent.minY))
         v = FilterRenderer.apply(m.filter, pct: m.filterPct, to: v)
         v = v.transformed(by: CGAffineTransform(translationX: (size.width - v.extent.width) / 2, y: (size.height - v.extent.height) / 2))
         let frame = CGRect(origin: .zero, size: size)
+        // Filling may leave the picture larger than the frame.
+        v = v.cropped(to: frame)
         let black = CIImage(color: .black).cropped(to: frame)
 
         // Transition: half at the end of the previous part, half at the start of this one.
@@ -360,8 +379,11 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                 let frame = CGRect(origin: .zero, size: size)
                 let t = request.compositionTime.seconds
                 var image: CIImage
-                if let src = request.sourceFrame(byTrackID: inst.main.trackID) {
-                    image = drawMain(inst.main, src, size: size, time: t)
+                if let photo = inst.main.photo,
+                   let cg = PhotoCache.image(photo.url, maxSide: Int(max(size.width, size.height) * 1.5)) {
+                    image = drawMain(inst.main, CIImage(cgImage: cg), size: size, time: t)
+                } else if let src = request.sourceFrame(byTrackID: inst.main.trackID) {
+                    image = drawMain(inst.main, Self.oriented(src, inst.main.orientation), size: size, time: t)
                 } else {
                     image = CIImage(color: .black).cropped(to: frame)
                 }
@@ -446,6 +468,16 @@ enum CompositionBuilder {
         var layout = TrackLayout()
         var cursor = CMTime.zero
         for (i, clip) in clips.enumerated() {
+            if clip.isPhoto {
+                // A photo has no media in the composition: empty time that the compositor fills with the image.
+                let length = cm(max(0.1, clip.duration))
+                vTrack.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                aTrack?.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                layout.mains.append(.init(range: CMTimeRange(start: cursor, duration: length), trackID: vTrack.trackID,
+                                          orientation: .up, clipIndex: i))
+                cursor = cursor + length
+                continue
+            }
             let asset = AVURLAsset(url: clip.url)
             guard let src = try await asset.loadTracks(withMediaType: .video).first else { throw EditorError.noVideoTrack }
             let transform = try await src.load(.preferredTransform)
@@ -517,6 +549,7 @@ enum CompositionBuilder {
             p.audioTapProcessor = AudioTap.make(kind: project.videoFx, gain: max(1, vol))
             params.append(p)
         }
+        let speech = Ducking.speechIntervals(in: project)
         for a in project.audios {
             let asset = AVURLAsset(url: a.url)
             guard let src = try await asset.loadTracks(withMediaType: .audio).first,
@@ -536,6 +569,14 @@ enum CompositionBuilder {
             let p = AVMutableAudioMixInputParameters(track: t)
             let vol = a.volPct / 100
             p.setVolume(Float(min(1, vol)), at: .zero)
+            if a.duck && !a.voice {
+                // The same ramps go into the preview and the export: both use this audio mix.
+                for r in Ducking.ramps(speech: speech, base: min(1, vol), levelPct: a.duckLevelPct,
+                                       attack: a.duckAttack, release: a.duckRelease, total: total.seconds) {
+                    p.setVolumeRamp(fromStartVolume: Float(r.from), toEndVolume: Float(r.to),
+                                    timeRange: CMTimeRange(start: cm(r.start), end: cm(r.end)))
+                }
+            }
             p.audioTapProcessor = AudioTap.make(kind: a.fx, gain: max(1, vol))
             params.append(p)
         }
@@ -577,7 +618,8 @@ enum CompositionBuilder {
                                   filter: clip.filter, filterPct: clip.filterPct,
                                   clipStart: slot.range.start.seconds, clipDuration: slot.range.duration.seconds,
                                   inMode: clip.trans, inLength: clip.transDur,
-                                  outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0)
+                                  outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
+                                  photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil)
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
             if n == layout.mains.count - 1 { b = max(b, endTicks) }
@@ -636,19 +678,28 @@ enum Exporter {
         case readerFailed(String)
         /// No frame arrived for too long.
         case stalled
+        /// The device cannot encode the chosen codec.
+        case codecUnsupported
+        /// A subtitle track was asked for but the project has no subtitles.
+        case noSubtitles
+        /// Neither MP4 nor MOV accepted the subtitle track on this system.
+        case subtitleTrackUnsupported
 
         var errorDescription: String? {
             switch self {
             case .emptyProject: return localized("Add a video first")
             case .writerFailed, .readerFailed: return localized("Could not create the video.")
             case .stalled: return localized("Creating the video stopped responding. Try again, or choose a lower quality.")
+            case .codecUnsupported: return localized("This iPhone cannot encode HEVC. Choose H.264.")
+            case .noSubtitles: return localized("There are no subtitles for a subtitle track. Create subtitles or choose another subtitle option.")
+            case .subtitleTrackUnsupported: return localized("A separate subtitle track could not be written on this system. Choose burned-in subtitles.")
             }
         }
     }
 
     /// Writes `reader`'s outputs into `writer`'s inputs and finalizes the file.
     /// Throws `CancellationError` when the task is cancelled; never reports success if a stream failed.
-    static func transfer(reader: AVAssetReader, writer: AVAssetWriter, pairs: [(AVAssetReaderOutput, AVAssetWriterInput)],
+    static func transfer(reader: AVAssetReader, writer: AVAssetWriter, streams: [(SampleFeed, WriterSink)],
                          total: Double, stallTimeout: Double = 120, progress: @escaping @Sendable (Double) -> Void) async throws {
         guard reader.startReading() else { throw ExportError.readerFailed(reader.error?.localizedDescription ?? "start") }
         guard writer.startWriting() else {
@@ -657,7 +708,6 @@ enum Exporter {
         }
         writer.startSession(atSourceTime: .zero)
         let cancel = CancelFlag()
-        let streams: [(ReaderSource, WriterSink)] = pairs.map { (ReaderSource(output: $0.0), WriterSink(input: $0.1, writer: writer)) }
         let outcomes: [DrainOutcome] = await withTaskCancellationHandler(operation: {
             await runStreams(streams, total: total, stallTimeout: stallTimeout, cancel: cancel, progress: progress)
         }, onCancel: {
@@ -691,11 +741,11 @@ enum Exporter {
     }
 
     /// Drains every stream at once; the first stream that does not finish normally stops the others.
-    private static func runStreams(_ streams: [(ReaderSource, WriterSink)], total: Double, stallTimeout: Double,
+    private static func runStreams(_ streams: [(SampleFeed, WriterSink)], total: Double, stallTimeout: Double,
                                    cancel: CancelFlag, progress: @escaping @Sendable (Double) -> Void) async -> [DrainOutcome] {
         await withTaskGroup(of: DrainOutcome.self, returning: [DrainOutcome].self) { group in
             for (n, stream) in streams.enumerated() {
-                let source: ReaderSource = stream.0
+                let source: SampleFeed = stream.0
                 let sink: WriterSink = stream.1
                 let isFirst = n == 0
                 let label = "stream\(n)"
@@ -716,16 +766,77 @@ enum Exporter {
 
     static func export(project: Project, style: StyleSettings, quality: Int, fps: Int, compression: Int = 1,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        var options = ExportOptions(quality: quality, fps: fps, compression: compression)
+        options.subtitles = project.burn ? .burned : .none
+        return try await export(project: project, style: style, options: options, progress: progress)
+    }
+
+    /// Whether this device can encode HEVC.
+    static var isHEVCSupported: Bool { AVAssetExportSession.allExportPresets().contains(AVAssetExportPresetHEVCHighestQuality) }
+
+    /// H.264 settings, or HEVC at a lower bitrate for comparable quality (actual savings depend on the content).
+    static func videoSettings(size: CGSize, fps: Int, compression: Int, codec: ExportOptions.Codec) -> [String: Any] {
+        let h264Bitrate = bitrate(for: size, fps: fps, compression: compression)
+        var compressionProps: [String: Any] = [
+            AVVideoExpectedSourceFrameRateKey: fps,
+            AVVideoMaxKeyFrameIntervalKey: fps * 2,
+        ]
+        switch codec {
+        case .h264:
+            compressionProps[AVVideoAverageBitRateKey] = h264Bitrate
+            compressionProps[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+        case .hevc:
+            compressionProps[AVVideoAverageBitRateKey] = max(400_000, Int(Double(h264Bitrate) * 0.65))
+        }
+        return [
+            AVVideoCodecKey: codec == .hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: compressionProps,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
+        ]
+    }
+
+    /// Renders the project. Burned subtitles are drawn into the picture; a subtitle track is written as
+    /// selectable 3GPP timed text (tx3g). MP4 is used when AVFoundation accepts the subtitle track there,
+    /// otherwise the file is a QuickTime movie (.mov); a failure is reported, never replaced by burning.
+    static func export(project: Project, style: StyleSettings, options: ExportOptions,
+                       progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let first = project.clips.first, project.total > 0.01 else { throw ExportError.emptyProject }
         try Task.checkCancellation()
-        let size = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: project.aspectIdx, quality: quality)
-        try DiskSpace.require(estimatedBytes(size: size, fps: fps, compression: compression, duration: project.total))
-        let subs = project.burn ? SubtitleTrack(cues: project.globalCues(), style: style) : nil
+        if options.codec == .hevc && !isHEVCSupported { throw ExportError.codecUnsupported }
+        let fps = options.fps
+        let size = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: project.aspectIdx, quality: options.quality)
+        try DiskSpace.require(estimatedBytes(size: size, fps: fps, compression: options.compression, duration: project.total))
+        let cues = project.globalCues()
+        let subs = options.subtitles.burns ? SubtitleTrack(cues: cues, style: style) : nil
         let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs,
                                                        stickers: project.stickers.isEmpty ? nil : StickerTrack(project.stickers))
         try Task.checkCancellation()
-        // A unique name per export: two exports at once never share a file.
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(UUID().uuidString).mp4")
+        let total = built.asset.duration.seconds
+        let wantsTrack = options.subtitles.addsTrack
+        let subtitleSegments = wantsTrack ? TimedText.segments(of: cues, total: total) : []
+        if wantsTrack && !subtitleSegments.contains(where: { !$0.text.isEmpty }) { throw ExportError.noSubtitles }
+
+        // MP4 first; a QuickTime movie if this system does not take a subtitle track in MP4.
+        var fileType = AVFileType.mp4
+        var url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(UUID().uuidString).mp4")
+        var writer = try AVAssetWriter(outputURL: url, fileType: fileType)
+        var subtitleInput: AVAssetWriterInput?
+        if wantsTrack {
+            let input = try TimedText.writerInput(languageTag: options.subtitleLanguage)
+            if !writer.canAdd(input) {
+                fileType = .mov
+                url = url.deletingPathExtension().appendingPathExtension("mov")
+                writer = try AVAssetWriter(outputURL: url, fileType: fileType)
+                guard writer.canAdd(input) else { throw ExportError.subtitleTrackUnsupported }
+            }
+            subtitleInput = input
+        }
         do {
             let reader = try AVAssetReader(asset: built.asset)
             let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: built.asset.tracks(withMediaType: .video),
@@ -734,27 +845,13 @@ enum Exporter {
             videoOut.alwaysCopiesSampleData = false
             reader.add(videoOut)
 
-            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
             writer.shouldOptimizeForNetworkUse = true
-            let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.h264,
-                AVVideoWidthKey: Int(size.width),
-                AVVideoHeightKey: Int(size.height),
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: bitrate(for: size, fps: fps, compression: compression),
-                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                    AVVideoExpectedSourceFrameRateKey: fps,
-                    AVVideoMaxKeyFrameIntervalKey: fps * 2,
-                ],
-                AVVideoColorPropertiesKey: [
-                    AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                    AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-                ],
-            ])
+            let settings = videoSettings(size: size, fps: fps, compression: options.compression, codec: options.codec)
+            guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw ExportError.codecUnsupported }
+            let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
             videoIn.expectsMediaDataInRealTime = false
             writer.add(videoIn)
-            var pairs: [(AVAssetReaderOutput, AVAssetWriterInput)] = [(videoOut, videoIn)]
+            var streams: [(SampleFeed, WriterSink)] = [(SampleFeed(readerOutput: videoOut), WriterSink(input: videoIn, writer: writer))]
 
             let audioTracks = built.asset.tracks(withMediaType: .audio)
             if !audioTracks.isEmpty {
@@ -771,9 +868,17 @@ enum Exporter {
                 ])
                 audioIn.expectsMediaDataInRealTime = false
                 writer.add(audioIn)
-                pairs.append((audioOut, audioIn))
+                streams.append((SampleFeed(readerOutput: audioOut), WriterSink(input: audioIn, writer: writer)))
             }
-            try await transfer(reader: reader, writer: writer, pairs: pairs, total: built.asset.duration.seconds, progress: progress)
+            if let subtitleInput {
+                writer.add(subtitleInput)
+                // Selectable, off by default: players offer it in their subtitle menu.
+                let group = AVAssetWriterInputGroup(inputs: [subtitleInput], defaultInput: nil)
+                if writer.canAdd(group) { writer.add(group) }
+                let buffers = try subtitleSegments.map { try TimedText.sampleBuffer(for: $0) }
+                streams.append((SampleFeed(buffers: buffers), WriterSink(input: subtitleInput, writer: writer)))
+            }
+            try await transfer(reader: reader, writer: writer, streams: streams, total: total, progress: progress)
             return url
         } catch {
             // Failed or cancelled: never leave a half-written file behind.
@@ -917,11 +1022,21 @@ private final class UncheckedPair<Source, Sink>: @unchecked Sendable {
     }
 }
 
-/// `@unchecked Sendable`: an AVAssetReaderOutput is only touched from its drain's serial queue.
-final class ReaderSource: SampleSource, @unchecked Sendable {
-    let output: AVAssetReaderOutput
-    init(output: AVAssetReaderOutput) { self.output = output }
-    func nextSample() -> CMSampleBuffer? { output.copyNextSampleBuffer() }
+/// Samples for one writer input: from an AVAssetReaderOutput, or from a prepared list (subtitles).
+/// `@unchecked Sendable`: only touched from its drain's serial queue.
+final class SampleFeed: SampleSource, @unchecked Sendable {
+    private let next: () -> CMSampleBuffer?
+
+    init(readerOutput: AVAssetReaderOutput) {
+        next = { readerOutput.copyNextSampleBuffer() }
+    }
+
+    init(buffers: [CMSampleBuffer]) {
+        var iterator = buffers.makeIterator()
+        next = { iterator.next() }
+    }
+
+    func nextSample() -> CMSampleBuffer? { next() }
     func seconds(of sample: CMSampleBuffer) -> Double { CMSampleBufferGetPresentationTimeStamp(sample).seconds }
 }
 
@@ -939,5 +1054,146 @@ final class WriterSink: SampleSink, @unchecked Sendable {
     func markAsFinished() { input.markAsFinished() }
     func whenReady(on queue: DispatchQueue, _ block: @escaping @Sendable () -> Void) {
         input.requestMediaDataWhenReady(on: queue, using: block)
+    }
+}
+
+// MARK: - Export settings and subtitle tracks
+
+struct ExportOptions: Equatable, Sendable {
+    enum Codec: String, Codable, CaseIterable, Sendable {
+        case h264, hevc
+    }
+
+    /// How subtitles get into the file.
+    enum Subtitles: Int, Codable, CaseIterable, Sendable {
+        case none, burned, track, both
+
+        var burns: Bool { self == .burned || self == .both }
+        var addsTrack: Bool { self == .track || self == .both }
+    }
+
+    var quality: Int
+    var fps: Int
+    var compression = 1
+    var codec = Codec.h264
+    var subtitles = Subtitles.burned
+    /// BCP-47 tag of the subtitle track language, e.g. "ru-RU".
+    var subtitleLanguage = "ru-RU"
+}
+
+/// 3GPP timed text (tx3g) for a separate subtitle track.
+enum TimedText {
+    struct Segment: Equatable {
+        var start: Double
+        var end: Double
+        /// Empty in pauses: the track covers the whole video without gaps.
+        var text: String
+    }
+
+    /// Back-to-back samples from 0 to `total`: overlapping lines are shown together, one per row.
+    static func segments(of cues: [Cue], total: Double) -> [Segment] {
+        guard total > 0 else { return [] }
+        let visible = cues.filter { $0.end > $0.start && $0.start < total && !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        var bounds = Set([0.0, total])
+        for c in visible {
+            bounds.insert(max(0, c.start))
+            bounds.insert(min(total, c.end))
+        }
+        let times = bounds.sorted()
+        var out: [Segment] = []
+        for i in 0..<(times.count - 1) {
+            let a = times[i], b = times[i + 1]
+            guard b - a > 0.0005 else { continue }
+            let mid = (a + b) / 2
+            let text = visible.filter { mid >= $0.start && mid < $0.end }.sorted { $0.start < $1.start }.map(\.text).joined(separator: "\n")
+            if let last = out.last, last.text == text {
+                out[out.count - 1].end = b
+            } else {
+                out.append(Segment(start: a, end: b, text: text))
+            }
+        }
+        return out
+    }
+
+    /// Sample payload: 16-bit big-endian byte count, then the UTF-8 text.
+    static func payload(_ text: String) -> Data {
+        var utf8 = Array(text.utf8)
+        if utf8.count > Int(UInt16.max) { utf8 = Array(utf8.prefix(Int(UInt16.max))) }
+        var data = Data([UInt8(utf8.count >> 8), UInt8(utf8.count & 0xFF)])
+        data.append(contentsOf: utf8)
+        return data
+    }
+
+    /// The text of a sample payload (for reading tracks back).
+    static func text(ofPayload data: Data) -> String? {
+        guard data.count >= 2 else { return nil }
+        let length = Int(data[data.startIndex]) << 8 | Int(data[data.startIndex + 1])
+        guard data.count >= 2 + length else { return nil }
+        return String(data: data.subdata(in: (data.startIndex + 2)..<(data.startIndex + 2 + length)), encoding: .utf8)
+    }
+
+    static func formatDescription() throws -> CMFormatDescription {
+        let white: [String: Any] = [
+            kCMTextFormatDescriptionColor_Red as String: 255, kCMTextFormatDescriptionColor_Green as String: 255,
+            kCMTextFormatDescriptionColor_Blue as String: 255, kCMTextFormatDescriptionColor_Alpha as String: 255,
+        ]
+        let clear: [String: Any] = [
+            kCMTextFormatDescriptionColor_Red as String: 0, kCMTextFormatDescriptionColor_Green as String: 0,
+            kCMTextFormatDescriptionColor_Blue as String: 0, kCMTextFormatDescriptionColor_Alpha as String: 0,
+        ]
+        let extensions: [String: Any] = [
+            kCMTextFormatDescriptionExtension_DisplayFlags as String: 0,
+            kCMTextFormatDescriptionExtension_BackgroundColor as String: clear,
+            kCMTextFormatDescriptionExtension_DefaultTextBox as String: [
+                kCMTextFormatDescriptionRect_Top as String: 0, kCMTextFormatDescriptionRect_Left as String: 0,
+                kCMTextFormatDescriptionRect_Bottom as String: 0, kCMTextFormatDescriptionRect_Right as String: 0,
+            ],
+            kCMTextFormatDescriptionExtension_DefaultStyle as String: [
+                kCMTextFormatDescriptionStyle_StartChar as String: 0, kCMTextFormatDescriptionStyle_EndChar as String: 0,
+                kCMTextFormatDescriptionStyle_Font as String: 1, kCMTextFormatDescriptionStyle_FontFace as String: 0,
+                kCMTextFormatDescriptionStyle_ForegroundColor as String: white, kCMTextFormatDescriptionStyle_FontSize as String: 18,
+            ],
+            kCMTextFormatDescriptionExtension_HorizontalJustification as String: 1,
+            kCMTextFormatDescriptionExtension_VerticalJustification as String: -1,
+            kCMTextFormatDescriptionExtension_FontTable as String: ["1": "Sans-Serif"],
+        ]
+        var desc: CMFormatDescription?
+        let status = CMFormatDescriptionCreate(allocator: nil, mediaType: kCMMediaType_Subtitle,
+                                               mediaSubType: FourCharCode(kCMTextFormatType_3GText),
+                                               extensions: extensions as CFDictionary, formatDescriptionOut: &desc)
+        guard status == noErr, let desc else { throw Exporter.ExportError.subtitleTrackUnsupported }
+        return desc
+    }
+
+    static func sampleBuffer(for segment: Segment) throws -> CMSampleBuffer {
+        let data = payload(segment.text)
+        var block: CMBlockBuffer?
+        var status = CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: data.count, blockAllocator: nil,
+                                                        customBlockSource: nil, offsetToData: 0, dataLength: data.count, flags: 0,
+                                                        blockBufferOut: &block)
+        guard status == kCMBlockBufferNoErr, let block else { throw Exporter.ExportError.subtitleTrackUnsupported }
+        status = data.withUnsafeBytes { raw in
+            CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: data.count)
+        }
+        guard status == kCMBlockBufferNoErr else { throw Exporter.ExportError.subtitleTrackUnsupported }
+        var timing = CMSampleTimingInfo(duration: CMTime(seconds: segment.end - segment.start, preferredTimescale: 600),
+                                        presentationTimeStamp: CMTime(seconds: segment.start, preferredTimescale: 600),
+                                        decodeTimeStamp: .invalid)
+        var size = data.count
+        var sample: CMSampleBuffer?
+        status = CMSampleBufferCreate(allocator: nil, dataBuffer: block, dataReady: true, makeDataReadyCallback: nil, refcon: nil,
+                                      formatDescription: try formatDescription(), sampleCount: 1, sampleTimingEntryCount: 1,
+                                      sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
+        guard status == noErr, let sample else { throw Exporter.ExportError.subtitleTrackUnsupported }
+        return sample
+    }
+
+    /// A writer input for a subtitle track in `languageTag` (BCP-47).
+    static func writerInput(languageTag: String) throws -> AVAssetWriterInput {
+        let input = AVAssetWriterInput(mediaType: .subtitle, outputSettings: nil, sourceFormatHint: try formatDescription())
+        input.expectsMediaDataInRealTime = false
+        input.extendedLanguageTag = languageTag
+        if let code = Locale(identifier: languageTag).language.languageCode?.identifier(.alpha3) { input.languageCode = code }
+        return input
     }
 }

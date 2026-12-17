@@ -123,6 +123,15 @@ struct Clip: Codable, Identifiable, Equatable {
     var transDur: Double = 0.5
     /// Visible part of the frame, fractions of the rotated frame (left, top, right, bottom).
     var cropL: Double = 0, cropT: Double = 0, cropR: Double = 1, cropB: Double = 1
+    /// A photo part (`file` is an image; see `PhotoMotion`) instead of a video.
+    var isPhoto = false
+    /// Photo: cover the frame (true) or show the whole photo (false).
+    var photoFill = true
+    /// Photo: preset of the motion (`PhotoMotion.names`) and its length (nil: the whole part).
+    var photoMotion = 0
+    var photoMotionDuration: Double?
+    /// Photo: zoom and view keys, times from the part start.
+    var keys: [MotionKey] = []
 
     init(file: String, name: String, duration: Double, srcStart: Double, srcDuration: Double,
          dispW: Double, dispH: Double, hasAudio: Bool) {
@@ -157,6 +166,11 @@ struct Clip: Codable, Identifiable, Equatable {
         cropT = try c.decodeIfPresent(Double.self, forKey: .cropT) ?? 0
         cropR = try c.decodeIfPresent(Double.self, forKey: .cropR) ?? 1
         cropB = try c.decodeIfPresent(Double.self, forKey: .cropB) ?? 1
+        isPhoto = try c.decodeIfPresent(Bool.self, forKey: .isPhoto) ?? false
+        photoFill = try c.decodeIfPresent(Bool.self, forKey: .photoFill) ?? true
+        photoMotion = try c.decodeIfPresent(Int.self, forKey: .photoMotion) ?? 0
+        photoMotionDuration = try c.decodeIfPresent(Double.self, forKey: .photoMotionDuration)
+        keys = try c.decodeIfPresent([MotionKey].self, forKey: .keys) ?? []
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -193,6 +207,9 @@ struct Clip: Codable, Identifiable, Equatable {
         }
         cues = head
         n.cues = tail
+        // Motion keys follow their moment: the tail's start becomes its time zero.
+        n.keys = keys.filter { $0.t >= local - 0.001 }.map { var k = $0; k.t -= local; return k }
+        keys = keys.filter { $0.t <= local + 0.001 }
         // The transition stays before the first part only.
         n.trans = 0
         duration = local
@@ -201,6 +218,8 @@ struct Clip: Codable, Identifiable, Equatable {
 
     /// Changes the speed; the source range stays, so the length and cues are rescaled.
     mutating func setSpeed(_ newSpeed: Double) {
+        // A photo has no speed: its length is set directly.
+        if isPhoto { return }
         let ns = max(0.25, min(4, newSpeed))
         let k = speed / ns
         duration *= k
@@ -259,6 +278,13 @@ struct AudioTrack: Codable, Identifiable, Equatable {
     /// Track subtitles, time from the track start.
     var cues: [Cue] = []
     var fx = 0
+    /// Ducking: lower this track while someone speaks (see `Ducking`).
+    var duck = false
+    /// Volume during speech, in % of `volPct`.
+    var duckLevelPct: Double = 25
+    /// Seconds to fade down before speech and back up after it.
+    var duckAttack: Double = 0.25
+    var duckRelease: Double = 0.6
 
     init(file: String, name: String, duration: Double) {
         self.file = file
@@ -284,6 +310,10 @@ struct AudioTrack: Codable, Identifiable, Equatable {
         subs = try c.decodeIfPresent(Bool.self, forKey: .subs) ?? false
         cues = try c.decodeIfPresent([Cue].self, forKey: .cues) ?? []
         fx = try c.decodeIfPresent(Int.self, forKey: .fx) ?? 0
+        duck = try c.decodeIfPresent(Bool.self, forKey: .duck) ?? false
+        duckLevelPct = try c.decodeIfPresent(Double.self, forKey: .duckLevelPct) ?? 25
+        duckAttack = try c.decodeIfPresent(Double.self, forKey: .duckAttack) ?? 0.25
+        duckRelease = try c.decodeIfPresent(Double.self, forKey: .duckRelease) ?? 0.6
     }
 
     var url: URL { MediaStore.url(for: file) }
@@ -1024,6 +1054,8 @@ struct AppPrefs: Codable, Equatable {
     var skipModelOffer = false
     /// Export compression: 0 smaller file, 1 normal, 2 better picture.
     var compression = 1
+    /// Export codec; H.264 plays everywhere, so it stays the default.
+    var codec = ExportOptions.Codec.h264
 
     init() {}
 
@@ -1039,6 +1071,7 @@ struct AppPrefs: Codable, Equatable {
         engine = try c.decodeIfPresent(SpeechEngine.self, forKey: .engine) ?? d.engine
         skipModelOffer = try c.decodeIfPresent(Bool.self, forKey: .skipModelOffer) ?? d.skipModelOffer
         compression = try c.decodeIfPresent(Int.self, forKey: .compression) ?? d.compression
+        codec = try c.decodeIfPresent(ExportOptions.Codec.self, forKey: .codec) ?? d.codec
     }
 
     private static let key = "app.prefs"
@@ -1061,6 +1094,8 @@ struct Project: Codable, Identifiable {
     var clips: [Clip] = []
     /// Burn subtitles into the exported video.
     var burn = true
+    /// Also write the subtitles as a separate selectable track (see `ExportOptions.Subtitles`).
+    var subtitleTrack = false
     var aspectIdx = 0
     var quality = 1080
     var fps = 30
@@ -1076,6 +1111,22 @@ struct Project: Codable, Identifiable {
     var stickers: [Sticker] = []
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
+
+    /// The subtitle export mode stored in `burn` and `subtitleTrack`.
+    var subtitleExport: ExportOptions.Subtitles {
+        get {
+            switch (burn, subtitleTrack) {
+            case (true, true): return .both
+            case (true, false): return .burned
+            case (false, true): return .track
+            case (false, false): return .none
+            }
+        }
+        set {
+            burn = newValue.burns
+            subtitleTrack = newValue.addsTrack
+        }
+    }
 
     /// Every file of the media folder this project uses.
     var mediaFiles: Set<String> { Set(clips.map(\.file) + audios.map(\.file) + overlays.map(\.file)) }
@@ -1125,7 +1176,14 @@ struct Project: Codable, Identifiable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        return (try? encoder.encode(p)) ?? Data()
+        var data = (try? encoder.encode(p)) ?? Data()
+        // Subtitles are left out above, but ducked music follows the speech they mark: edited subtitles
+        // must rebuild the sound.
+        if audios.contains(where: { $0.duck && !$0.voice }) {
+            let speech = Ducking.speechIntervals(in: self).map { [($0.lowerBound * 100).rounded(), ($0.upperBound * 100).rounded()] }
+            data.append((try? encoder.encode(speech)) ?? Data())
+        }
+        return data
     }
 
     init(name: String, aspectIdx: Int = 0, quality: Int = 1080, fps: Int = 30) {
@@ -1141,6 +1199,7 @@ struct Project: Codable, Identifiable {
         name = try c.decode(String.self, forKey: .name)
         clips = try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []
         burn = try c.decodeIfPresent(Bool.self, forKey: .burn) ?? true
+        subtitleTrack = try c.decodeIfPresent(Bool.self, forKey: .subtitleTrack) ?? false
         aspectIdx = try c.decodeIfPresent(Int.self, forKey: .aspectIdx) ?? 0
         quality = try c.decodeIfPresent(Int.self, forKey: .quality) ?? 1080
         fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 30
@@ -1276,4 +1335,97 @@ enum Srt {
 extension Collection {
     /// The element at `index`, or nil when the index is out of bounds.
     subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+/// Automatic music ducking under speech.
+///
+/// Speech comes from recognized words: the subtitles of the video parts and of recorded voice tracks
+/// (each word lasts until the next one, or its estimated length if a pause follows). Pauses shorter than
+/// `gap(for:)` are bridged so the music does not pump between words. Tracks with ducking on that are not
+/// voice recordings are lowered to `duckLevelPct` of their volume, fading over `duckAttack` before speech
+/// and `duckRelease` after it. The same volume ramps go into the preview and the export audio mix.
+enum Ducking {
+    /// One linear volume change.
+    struct Ramp: Equatable {
+        var start: Double
+        var end: Double
+        var from: Double
+        var to: Double
+    }
+
+    /// Word-level speech on the timeline, from the video subtitles and voice track subtitles, sorted and merged.
+    static func speechIntervals(in project: Project, bridging gap: Double = 0.35) -> [ClosedRange<Double>] {
+        var raw: [ClosedRange<Double>] = []
+        var offset = 0.0
+        for clip in project.clips {
+            for cue in clip.cues { raw += words(of: cue, offset: offset, limit: offset + clip.duration) }
+            offset += clip.duration
+        }
+        for track in project.audios where track.voice {
+            for cue in track.cues { raw += words(of: cue, offset: track.start, limit: track.start + track.duration) }
+        }
+        return merged(raw, bridging: gap)
+    }
+
+    /// The time each word of `cue` is spoken, shifted by `offset` and cut at `limit`.
+    static func words(of cue: Cue, offset: Double, limit: Double) -> [ClosedRange<Double>] {
+        let words = Cue.words(in: cue.text)
+        guard !words.isEmpty, cue.end > cue.start else { return [] }
+        let starts = cue.resolvedWordStarts()
+        var out: [ClosedRange<Double>] = []
+        for (i, w) in words.enumerated() where i < starts.count {
+            let s = starts[i]
+            let next = i + 1 < starts.count ? starts[i + 1] : cue.end
+            let e = min(next, cue.end, s + max(0.15, SmartCut.estimatedDuration(ofWord: w)))
+            let a = offset + s, b = min(limit, offset + max(e, s + 0.05))
+            if b > a { out.append(a...b) }
+        }
+        return out
+    }
+
+    /// Sorted intervals with overlaps joined and pauses shorter than `gap` bridged.
+    static func merged(_ input: [ClosedRange<Double>], bridging gap: Double) -> [ClosedRange<Double>] {
+        var out: [ClosedRange<Double>] = []
+        for r in input.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = out.last, r.lowerBound - last.upperBound < gap {
+                out[out.count - 1] = last.lowerBound...max(last.upperBound, r.upperBound)
+            } else {
+                out.append(r)
+            }
+        }
+        return out
+    }
+
+    /// Volume ramps for a track at `base` volume over speech `intervals`, within 0...`total`.
+    /// Intervals closer than attack + release are joined first, so the ramps never overlap.
+    static func ramps(speech intervals: [ClosedRange<Double>], base: Double, levelPct: Double,
+                      attack: Double, release: Double, total: Double) -> [Ramp] {
+        let attack = max(0.01, attack), release = max(0.01, release)
+        let low = base * max(0, min(100, levelPct)) / 100
+        guard !intervals.isEmpty, total > 0, abs(base - low) > 0.0001 else { return [] }
+        let spans = merged(intervals, bridging: attack + release + 0.05)
+        var out: [Ramp] = []
+        for s in spans {
+            let downStart = max(0, s.lowerBound - attack)
+            let downEnd = max(downStart + 0.01, min(total, s.lowerBound))
+            let upStart = min(total, max(downEnd, s.upperBound))
+            let upEnd = min(total, upStart + release)
+            guard downStart < total else { break }
+            out.append(Ramp(start: downStart, end: downEnd, from: base, to: low))
+            if upEnd > upStart { out.append(Ramp(start: upStart, end: upEnd, from: low, to: base)) }
+        }
+        return out
+    }
+
+    /// Volume at time `t` for a track at `base` volume with `ramps` (for tests and checks).
+    static func volume(at t: Double, base: Double, ramps: [Ramp]) -> Double {
+        var v = base
+        for r in ramps {
+            if t < r.start { break }
+            if t >= r.end { v = r.to; continue }
+            let k = (t - r.start) / max(0.0001, r.end - r.start)
+            return r.from + (r.to - r.from) * k
+        }
+        return v
+    }
 }

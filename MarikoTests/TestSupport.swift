@@ -51,6 +51,21 @@ enum TestMedia {
         return url
     }
 
+    /// Writes a mono 44.1 kHz sine tone as a CAF file and returns its URL.
+    static func makeAudio(seconds: Double = 3, in dir: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        let url = dir.appendingPathComponent("tone-\(UUID().uuidString).caf")
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let frames = AVAudioFrameCount(seconds * 44100)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames), let data = buffer.floatChannelData else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        buffer.frameLength = frames
+        for i in 0..<Int(frames) { data[0][i] = 0.3 * sin(Float(i) * 2 * .pi * 440 / 44100) }
+        try file.write(from: buffer)
+        return url
+    }
+
     /// A GIF with `count` frames of `side` px, each shown for `delay` seconds.
     static func makeGif(count: Int, side: Int, delay: Double, at url: URL) throws {
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, count, nil),

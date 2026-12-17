@@ -53,7 +53,7 @@ struct StageView: View {
                             .accessibilityAddTraits(.startsMediaSession)
                         OverlayHandles(ed: ed, size: fit)
                         StickerOverlay(ed: ed, size: fit)
-                        if ed.project.burn {
+                        if ed.project.burn || ed.project.subtitleTrack {
                             SubtitleOverlay(ed: ed, size: fit)
                         }
                     }

@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import PhotosUI
 import SwiftUI
 
 // MARK: - Video
@@ -9,10 +10,17 @@ struct VideoPanel: View {
     let onPickVideo: () -> Void
     @State private var cropOpen = false
     @State private var fillers: FillerChoice?
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var photoFilesOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let i = ed.selectedClipIndex {
+            if let i = ed.selectedClipIndex, ed.project.clips[i].isPhoto {
+                let c = ed.project.clips[i]
+                let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
+                PhotoControls(ed: ed, clip: c, index: i, cropOpen: $cropOpen) { transitionSheet(c, title: transTitle) }
+                addPhotoRow
+            } else if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
                 MText(localized("Part %d of %d", i + 1, ed.project.clips.count) + " · " + TimeFmt.clock(c.duration)
                       + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + localized("(frame cropped)") : "")
@@ -32,13 +40,35 @@ struct VideoPanel: View {
                     .padding(.top, 2)
                 MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
                     .padding(.top, 4)
+                addPhotoRow
             } else {
                 MText(localized("No video yet."), size: 14, color: Theme.text2)
                 ActionChip(icon: "ic_add", label: localized("Choose from the gallery"), action: onPickVideo)
+                addPhotoRow
             }
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            ed.addPhotos(items)
+            photoItems = []
+        }
+        .fileImporter(isPresented: $photoFilesOpen, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { ed.addPhotoFiles(urls) }
         }
         .fullScreenCover(isPresented: $cropOpen) { CropScreen(ed: ed) }
         .sheet(item: $fillers) { FillerSheet(ed: ed, choice: $0) }
+    }
+
+    /// Photos from the gallery or from Files, added after the current part.
+    private var addPhotoRow: some View {
+        HStack(spacing: 8) {
+            PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images) {
+                ChipLabel(icon: "ic_add", label: localized("Add photo"))
+            }
+            .accessibilityLabel(localized("Add photos from the gallery"))
+            ActionChip(icon: "ic_list", label: localized("Photo from Files")) { photoFilesOpen = true }
+                .accessibilityLabel(localized("Add photos from Files"))
+        }
     }
 
     private func speedSheet(_ cur: Double) {
@@ -163,6 +193,7 @@ struct CropScreen: View {
         let crop: [Double]
         let time: Double
         let sharedFileParts: Int
+        var isPhoto = false
     }
 
     private var clip: Source? {
@@ -172,7 +203,7 @@ struct CropScreen: View {
             let c = ed.project.clips[i]
             return Source(url: c.url, dispW: c.dispW, dispH: c.dispH, crop: [c.cropL, c.cropT, c.cropR, c.cropB],
                           time: c.srcStart + max(0, min(c.duration, ed.pos - ed.offset(of: i))) * c.speed,
-                          sharedFileParts: ed.project.clips.filter { $0.file == c.file }.count)
+                          sharedFileParts: ed.project.clips.filter { $0.file == c.file }.count, isPhoto: c.isPhoto)
         case .overlay(let i):
             guard let o = ed.project.overlays[safe: i] else { return nil }
             return Source(url: o.url, dispW: o.dispW, dispH: o.dispH, crop: [o.cropL, o.cropT, o.cropR, o.cropB],
@@ -257,6 +288,13 @@ struct CropScreen: View {
         all = c.sharedFileParts > 1
         let t = c.time
         Task {
+            if c.isPhoto {
+                let url = c.url
+                if let img = await Task.detached(operation: { PhotoCache.decode(url, maxSide: 1280) }).value {
+                    frame = UIImage(cgImage: img)
+                }
+                return
+            }
             let gen = AVAssetImageGenerator(asset: AVURLAsset(url: c.url))
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: 1280, height: 1280)
@@ -593,6 +631,83 @@ struct OverlayPanel: View {
                 }
             }
             .padding(.vertical, 4)
+        }
+    }
+}
+
+// MARK: - Photo
+
+/// Settings of a photo part: length, fit or fill, motion and frame.
+struct PhotoControls: View {
+    @ObservedObject var ed: Editor
+    let clip: Clip
+    let index: Int
+    @Binding var cropOpen: Bool
+    let onTransition: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MText(localized("Photo, part %d of %d", index + 1, ed.project.clips.count) + " · " + TimeFmt.clock(clip.duration)
+                  + " · \(Int(clip.effW))×\(Int(clip.effH))", size: 13, color: Theme.text2)
+            HStack(spacing: 8) {
+                BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitClip() }
+                BigAction(icon: "ic_delete", label: localized("Delete part"), danger: true) { ed.deleteClip() }
+                BigAction(icon: "ic_crop", label: localized("Frame")) { cropOpen = true }
+            }
+            PhotoLengthSliders(ed: ed, clip: clip).id(clip.id)
+            MText(localized("Fit"), size: 13, color: Theme.text2)
+            HStack(spacing: 8) {
+                Chip(label: localized("Fill the frame"), selected: clip.photoFill) { ed.updatePhoto { $0.photoFill = true } }
+                Chip(label: localized("Whole photo"), selected: !clip.photoFill) { ed.updatePhoto { $0.photoFill = false } }
+            }
+            MText(localized("Motion"), size: 13, color: Theme.text2)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(PhotoMotion.names.indices, id: \.self) { k in
+                        Chip(label: localized(PhotoMotion.names[k]), selected: clip.photoMotion == k) {
+                            ed.setPhotoMotion(k, duration: clip.photoMotionDuration)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                ActionChip(icon: "ic_video", label: localized("Transition: %@", localized(Transitions.names[clip.trans])), action: onTransition)
+                IconButton(icon: "ic_back", label: localized("Move left")) { ed.moveClip(-1) }
+                IconButton(icon: "ic_forward", label: localized("Move right")) { ed.moveClip(1) }
+            }
+        }
+    }
+}
+
+/// Photo length and motion length; changes are applied when the finger is lifted.
+private struct PhotoLengthSliders: View {
+    @ObservedObject var ed: Editor
+    let clip: Clip
+    @State private var length: Double
+    @State private var motion: Double
+
+    init(ed: Editor, clip: Clip) {
+        self.ed = ed
+        self.clip = clip
+        _length = State(initialValue: clip.duration)
+        _motion = State(initialValue: min(clip.photoMotionDuration ?? clip.duration, clip.duration))
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            SliderRow(title: localized("Duration"), range: 0.5...30, step: 0.5, value: $length,
+                      format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                ed.setPhotoDuration(length)
+                motion = min(motion, length)
+            }
+            .accessibilityLabel(localized("Photo duration"))
+            if clip.photoMotion != 0 {
+                SliderRow(title: localized("Motion length"), range: 0.5...max(1, clip.duration), step: 0.5, value: $motion,
+                          format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                    ed.setPhotoMotion(clip.photoMotion, duration: motion)
+                }
+                .accessibilityLabel(localized("Motion length"))
+            }
         }
     }
 }

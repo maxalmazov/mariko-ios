@@ -150,6 +150,12 @@ enum ProjectStore {
         if !FileManager.default.fileExists(atPath: thumbURL(p.id).path), let c = p.clips.first {
             let url = thumbURL(p.id)
             Task.detached {
+                if c.isPhoto {
+                    if let img = PhotoCache.decode(c.url, maxSide: 320), let jpg = UIImage(cgImage: img).jpegData(compressionQuality: 0.8) {
+                        try? jpg.write(to: url)
+                    }
+                    return
+                }
                 let gen = AVAssetImageGenerator(asset: AVURLAsset(url: c.url))
                 gen.appliesPreferredTrackTransform = true
                 gen.maximumSize = CGSize(width: 320, height: 320)
@@ -311,7 +317,9 @@ final class FilmStrip: ObservableObject {
     private var publishPending = false
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(limits: Limits = Limits(), makeGenerator: @escaping (URL) -> FrameGenerating = { AssetFrameGenerator(url: $0) }) {
+    init(limits: Limits = Limits(), makeGenerator: @escaping (URL) -> FrameGenerating = { url in
+        PhotoCache.isPhoto(url.lastPathComponent) ? PhotoFrameGenerator(url: url) : AssetFrameGenerator(url: url)
+    }) {
         self.limits = limits
         self.makeGenerator = makeGenerator
     }

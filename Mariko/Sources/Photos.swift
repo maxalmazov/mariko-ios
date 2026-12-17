@@ -1,0 +1,249 @@
+import CoreImage
+import Foundation
+import ImageIO
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+import os
+
+/// Photo parts of the timeline: the original image stays in the media folder; it is drawn by the
+/// compositor from a reduced copy, with fit or fill and a slow zoom (Ken Burns) made of motion keys.
+enum PhotoMotion {
+    /// 0 none, 1 zoom in, 2 zoom out, 3 pan from left to right.
+    static let names = ["No motion", "Zoom in", "Zoom out", "Pan"]
+    static let maxZoom = 1.25
+
+    /// Keys for preset `kind` over the first `duration` seconds of the photo.
+    /// A key's `scale` is the zoom (1 = the whole frame), `cx`/`cy` the center of the view in the image.
+    static func keys(kind: Int, duration: Double) -> [MotionKey] {
+        let d = max(0.2, duration)
+        func key(_ t: Double, _ cx: Double, _ z: Double) -> MotionKey { MotionKey(t: t, cx: cx, cy: 0.5, scale: z, rot: 0, alpha: 1) }
+        switch kind {
+        case 1: return [key(0, 0.5, 1), key(d, 0.5, maxZoom)]
+        case 2: return [key(0, 0.5, maxZoom), key(d, 0.5, 1)]
+        case 3: return [key(0, 0.4, 1.15), key(d, 0.6, 1.15)]
+        default: return []
+        }
+    }
+
+    /// Zoom and view center at `t` seconds from the photo start.
+    static func state(of keys: [MotionKey], at t: Double) -> MotionState {
+        Motion.state(of: keys, at: t, fallback: MotionState(cx: 0.5, cy: 0.5, scale: 1, rot: 0, alpha: 1))
+    }
+
+    /// The part of an image of `size` shown at zoom `z` around (`cx`, `cy`), kept inside the image.
+    /// Rect in image coordinates with the origin at the bottom left (Core Image).
+    static func visibleRect(imageSize size: CGSize, zoom z: Double, cx: Double, cy: Double) -> CGRect {
+        let zoom = max(1, z)
+        let w = size.width / zoom, h = size.height / zoom
+        let x = min(max(0, cx * size.width - w / 2), size.width - w)
+        let yTop = min(max(0, cy * size.height - h / 2), size.height - h)
+        return CGRect(x: x, y: size.height - yTop - h, width: w, height: h)
+    }
+
+    /// How a `source` sized image is scaled into `canvas`: fill covers it (cropping), fit shows it all.
+    static func scale(source: CGSize, canvas: CGSize, fill: Bool) -> CGFloat {
+        let sx = canvas.width / max(1, source.width), sy = canvas.height / max(1, source.height)
+        return fill ? max(sx, sy) : min(sx, sy)
+    }
+}
+
+/// Reduced, upright copies of photos for drawing: decoded with EXIF orientation applied and at most
+/// `maxSide` px, so a 48 Mpx photo never sits in memory at full size. A few are kept, newest first.
+enum PhotoCache {
+    static let capacity = 6
+
+    private struct State {
+        var images: [String: CGImage] = [:]
+        var order: [String] = []
+    }
+
+    /// `uncheckedState`: CGImage is immutable; the dictionary is only touched under the lock.
+    private static let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    /// Pixel size of the photo as it is shown (orientation applied), without decoding it.
+    static func orientedSize(of url: URL) -> CGSize? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0 else { return nil }
+        let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+        // Orientations 5...8 turn the picture by 90 degrees.
+        return orientation >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+    }
+
+    /// An upright copy of the photo with its longer side at most `maxSide` px.
+    static func image(_ url: URL, maxSide: Int) -> CGImage? {
+        let key = "\(url.lastPathComponent)@\(maxSide)"
+        if let hit = state.withLockUnchecked({ s -> CGImage? in
+            guard let img = s.images[key] else { return nil }
+            s.order.removeAll { $0 == key }
+            s.order.append(key)
+            return img
+        }) { return hit }
+        // Decoded outside the lock; two callers may decode the same photo once each, which is harmless.
+        guard let img = decode(url, maxSide: maxSide) else { return nil }
+        state.withLockUnchecked { s in
+            s.images[key] = img
+            s.order.removeAll { $0 == key }
+            s.order.append(key)
+            while s.order.count > capacity { s.images.removeValue(forKey: s.order.removeFirst()) }
+        }
+        return img
+    }
+
+    static func decode(_ url: URL, maxSide: Int) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let opts = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: max(16, maxSide),
+                    kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return autoreleasepool { CGImageSourceCreateThumbnailAtIndex(src, 0, opts) }
+    }
+
+    static var count: Int { state.withLockUnchecked { $0.images.count } }
+
+    /// Memory warning: decoded photos are dropped and made again when needed.
+    static func purge() {
+        state.withLockUnchecked { s in
+            s.images.removeAll()
+            s.order.removeAll()
+        }
+    }
+
+    static func isPhoto(_ file: String) -> Bool {
+        guard let type = UTType(filenameExtension: (file as NSString).pathExtension) else { return false }
+        return type.conforms(to: .image)
+    }
+}
+
+/// Film strip frames of a photo: the same small picture for every second.
+final class PhotoFrameGenerator: FrameGenerating, Sendable {
+    let url: URL
+    init(url: URL) { self.url = url }
+
+    func image(atSeconds seconds: Double) async throws -> CGImage {
+        guard let img = PhotoCache.decode(url, maxSide: 180) else { throw CocoaError(.fileReadCorruptFile) }
+        return img
+    }
+
+    func cancelAll() {}
+}
+
+/// Turns a picked image into a photo part, as a transaction like the video import.
+enum PhotoImporter {
+    static let defaultDuration = 4.0
+    /// Photo parts can be trimmed both ways: the "source" is a long stretch of time around the start.
+    static let sourceLength = 24 * 3600.0
+    static let sourceStart = 12 * 3600.0
+
+    enum ImportError: LocalizedError {
+        case notAnImage
+
+        var errorDescription: String? { localized("This file is not a photo that can be opened.") }
+    }
+
+    /// Checks the staged image and moves it into the media folder; the staging folder is always removed.
+    static func prepare(staged: URL, name: String) throws -> Clip {
+        defer { ImportStaging.discard(staged) }
+        guard let size = PhotoCache.orientedSize(of: staged), PhotoCache.decode(staged, maxSide: 64) != nil else {
+            throw ImportError.notAnImage
+        }
+        let ext = staged.pathExtension.isEmpty ? "jpg" : staged.pathExtension.lowercased()
+        let file = UUID().uuidString + "." + ext
+        try FileManager.default.moveItem(at: staged, to: MediaStore.url(for: file))
+        return makeClip(file: file, name: name, size: size)
+    }
+
+    static func makeClip(file: String, name: String, size: CGSize) -> Clip {
+        var c = Clip(file: file, name: name, duration: defaultDuration, srcStart: sourceStart, srcDuration: sourceLength,
+                     dispW: Double(size.width), dispH: Double(size.height), hasAudio: false)
+        c.isPhoto = true
+        c.photoMotion = 1
+        c.keys = PhotoMotion.keys(kind: 1, duration: defaultDuration)
+        return c
+    }
+}
+
+extension Editor {
+    /// Adds photos after the part under the playhead (or at the end).
+    func addPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        pause()
+        runWork(WorkProgress(title: localized("Adding photos"))) { [weak self] report in
+            var clips: [Clip] = []
+            var firstError: Error?
+            for (n, item) in items.enumerated() {
+                try Task.checkCancellation()
+                report.message(localized("Photo %d of %d", n + 1, items.count))
+                report.fraction(Double(n) / Double(items.count))
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw PhotoImporter.ImportError.notAnImage }
+                    let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+                    let staged = try ImportStaging.newDirectory().appendingPathComponent("photo." + ext)
+                    try data.write(to: staged)
+                    clips.append(try PhotoImporter.prepare(staged: staged, name: localized("Photo %d", n + 1)))
+                } catch is CancellationError {
+                    MediaStore.discard(clips.map(\.file))
+                    throw CancellationError()
+                } catch {
+                    firstError = firstError ?? error
+                }
+            }
+            let added = clips
+            let failure = firstError
+            await MainActor.run {
+                guard let self else { return }
+                if let failure { self.showToast(failure.localizedDescription) }
+                self.insertParts(added)
+            }
+        }
+    }
+
+    /// Photos picked in Files: copied into staging, then added like gallery photos.
+    func addPhotoFiles(_ urls: [URL]) {
+        var clips: [Clip] = []
+        for url in urls {
+            let ok = url.startAccessingSecurityScopedResource()
+            defer { if ok { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let staged = try ImportStaging.stage(copyOf: url)
+                clips.append(try PhotoImporter.prepare(staged: staged, name: url.deletingPathExtension().lastPathComponent))
+            } catch {
+                showToast(error.localizedDescription)
+            }
+        }
+        insertParts(clips)
+    }
+
+    /// Inserts parts after the part under the playhead (or at the end), as one undo step.
+    func insertParts(_ parts: [Clip]) {
+        guard !parts.isEmpty else { return }
+        pushUndo()
+        let at = project.clips.isEmpty ? 0 : ((clipIndex(at: pos) ?? project.clips.count - 1) + 1)
+        project.clips.insert(contentsOf: parts, at: min(at, project.clips.count))
+        pos = offset(of: min(at, project.clips.count - 1)) + 0.001
+        clipsChanged()
+    }
+
+    /// Changes the photo part under the playhead.
+    func updatePhoto(_ change: (inout Clip) -> Void) {
+        guard let i = selectedClipIndex, project.clips[i].isPhoto else { return }
+        pushUndo()
+        change(&project.clips[i])
+        clipsChanged()
+    }
+
+    func setPhotoDuration(_ seconds: Double) {
+        updatePhoto { c in
+            c.duration = max(0.5, min(120, seconds))
+            c.keys = PhotoMotion.keys(kind: c.photoMotion, duration: min(c.photoMotionDuration ?? c.duration, c.duration))
+        }
+    }
+
+    func setPhotoMotion(_ kind: Int, duration: Double?) {
+        updatePhoto { c in
+            c.photoMotion = kind
+            c.photoMotionDuration = duration
+            c.keys = PhotoMotion.keys(kind: kind, duration: min(duration ?? c.duration, c.duration))
+        }
+    }
+}

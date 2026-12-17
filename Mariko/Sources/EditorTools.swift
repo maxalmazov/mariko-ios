@@ -80,7 +80,7 @@ extension Editor {
                 try Task.checkCancellation()
                 report.message(localized("Listening: part %d of %d", i + 1, clips.count))
                 report.fraction(Double(i) / Double(clips.count))
-                guard c.hasAudio else { continue }
+                guard c.hasAudio, !c.isPhoto else { continue }
                 let e = try await Task.detached { try Recognizer.energy20ms(SpeechSource(clip: c)) }.value
                 // Pauses in source time → timeline time of the clip.
                 found[c.id] = SmartCut.findPauses(db: e.db, samples: e.samples, minPause: minPause * c.speed, keep: 0.15 * c.speed)

@@ -129,6 +129,7 @@ struct SoundPanel: View {
         MText(a.loop ? localized("The track loops until the end of the video.")
               : (a.muteVideo ? localized("While the track plays, the video sound is off; when it ends, the video sound comes back.")
                  : localized("The track plays over the video sound, once.")), size: 11, color: Theme.text2)
+        if !a.voice { duckingControls(i, a) }
         HStack(spacing: 8) {
             BigAction(icon: "ic_back", label: localized("Start at the playhead")) {
                 ed.updateTrack(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
@@ -158,6 +159,56 @@ struct SoundPanel: View {
 }
 
 /// Sound processing button: shows the current mode, opens a sheet on tap.
+extension SoundPanel {
+    /// Ducking settings of a music track.
+    @ViewBuilder func duckingControls(_ i: Int, _ a: AudioTrack) -> some View {
+        SwitchRow(title: localized("Quieter under speech"), subtitle: localized("Lowers the music while someone speaks"),
+                  isOn: Binding(get: { a.duck }, set: { v in ed.updateTrack(i) { $0.duck = v } }))
+            .padding(.top, 4)
+        if a.duck {
+            DuckingSliders(ed: ed, index: i, track: a)
+            MText(Ducking.speechIntervals(in: ed.project).isEmpty
+                  ? localized("No speech yet: create subtitles first. Without subtitles the music is not changed.")
+                  : localized("Speech is taken from the video subtitles and voice recordings; edit the subtitles and the music follows."),
+                  size: 11, color: Theme.text2)
+        }
+    }
+}
+
+/// Level, attack and release of ducking; the change is applied when the slider is released.
+struct DuckingSliders: View {
+    @ObservedObject var ed: Editor
+    let index: Int
+    let track: AudioTrack
+    @State private var level: Double = 25
+    @State private var attack: Double = 0.25
+    @State private var release: Double = 0.6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SliderRow(title: localized("Music during speech"), range: 0...90, step: 5, value: $level, format: { "\(Int($0))%" }) {
+                ed.updateTrack(index) { $0.duckLevelPct = level }
+            }
+            SliderRow(title: localized("Fade down"), range: 0.05...1.5, step: 0.05, value: $attack,
+                      format: { localized("%@ s", String(format: "%.2f", $0)) }) {
+                ed.updateTrack(index) { $0.duckAttack = attack }
+            }
+            SliderRow(title: localized("Fade back"), range: 0.1...3, step: 0.05, value: $release,
+                      format: { localized("%@ s", String(format: "%.2f", $0)) }) {
+                ed.updateTrack(index) { $0.duckRelease = release }
+            }
+        }
+        .onAppear(perform: sync)
+        .onChange(of: track) { _, _ in sync() }
+    }
+
+    private func sync() {
+        level = track.duckLevelPct
+        attack = track.duckAttack
+        release = track.duckRelease
+    }
+}
+
 struct FxButton: View {
     let title: String
     let current: Int

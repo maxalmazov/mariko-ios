@@ -733,6 +733,10 @@ final class Editor: ObservableObject {
         guard project.clips.indices.contains(index) else { return }
         var c = original
         c.trim(srcStart: srcStart, duration: duration)
+        if c.isPhoto {
+            // The motion keeps its preset over the new length.
+            c.keys = PhotoMotion.keys(kind: c.photoMotion, duration: min(c.photoMotionDuration ?? c.duration, c.duration))
+        }
         project.clips[index] = c
     }
 
@@ -925,7 +929,8 @@ final class Editor: ObservableObject {
     }
 
     private func doRecognize(replaceAll: Bool) {
-        let todo = project.clips.indices.filter { replaceAll || project.clips[$0].cues.isEmpty }
+        // Photos have no sound to recognize.
+        let todo = project.clips.indices.filter { !project.clips[$0].isPhoto && (replaceAll || project.clips[$0].cues.isEmpty) }
         guard !todo.isEmpty else { return }
         pause()
         if cueCount > 0 { pushUndo() }
@@ -1188,10 +1193,13 @@ final class Editor: ObservableObject {
 
     // MARK: - Export
 
-    func export(quality: Int, fps: Int, aspect: Int, compression: Int) {
+    func export(options: ExportOptions, aspect: Int) {
+        let quality = options.quality, fps = options.fps, compression = options.compression
         pause()
         project.quality = quality
         project.fps = fps
+        project.subtitleExport = options.subtitles
+        prefs.codec = options.codec
         if project.aspectIdx != aspect {
             project.aspectIdx = aspect
             rebuild()
@@ -1201,7 +1209,7 @@ final class Editor: ObservableObject {
         let p = project
         let st = style
         runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true)) { [weak self] report in
-            let url = try await Exporter.export(project: p, style: st, quality: quality, fps: fps, compression: compression) { f in
+            let url = try await Exporter.export(project: p, style: st, options: options) { f in
                 report.fraction(f)
             }
             report.message(localized("Saving to Photos…"))
