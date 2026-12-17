@@ -57,12 +57,12 @@ enum EditorError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noVideoTrack: return L("Could not open the video.")
-        case .speechDenied: return L("Speech recognition access is denied. Allow it in Settings.")
-        case .speechUnavailable: return L("Speech recognition is not available for this language right now.")
-        case .exportFailed: return L("Could not create the video.")
-        case .photosDenied: return L("Photos access is denied. Allow it in Settings.")
-        case .cancelled: return L("Cancelled")
+        case .noVideoTrack: return localized("Could not open the video.")
+        case .speechDenied: return localized("Speech recognition access is denied. Allow it in Settings.")
+        case .speechUnavailable: return localized("Speech recognition is not available for this language right now.")
+        case .exportFailed: return localized("Could not create the video.")
+        case .photosDenied: return localized("Photos access is denied. Allow it in Settings.")
+        case .cancelled: return localized("Cancelled")
         }
     }
 }
@@ -156,46 +156,98 @@ enum ProjectStore {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ru_RU")
         f.dateFormat = "d MMMM, HH:mm"
-        return L("Project %@", f.string(from: Date()))
+        return localized("Project %@", f.string(from: Date()))
     }
 }
 
 /// Frames for the timeline film strip, generated on demand and cached.
 @MainActor
+@MainActor
 final class FilmStrip: ObservableObject {
     static let shared = FilmStrip()
+    /// Bumped (at most ~6 times a second) when new frames arrive.
     @Published private(set) var version = 0
-    private var cache: [String: CGImage] = [:]
-    private var pending = Set<String>()
+
+    private struct Request: Hashable {
+        let file: String
+        let second: Int
+    }
+
+    private var cache: [Request: CGImage] = [:]
+    /// Least recently used first.
+    private var recent: [Request] = []
+    private var queue: [Request] = []
+    private var urls: [String: URL] = [:]
+    private var failed = Set<Request>()
+    private var working = false
+    private var publishPending = false
+    private let limit = 500
     private var generators: [String: AVAssetImageGenerator] = [:]
 
-    private static func key(_ file: String, _ sec: Int) -> String { "\(file)@\(sec)" }
-
-    /// The frame nearest to `seconds` (whole seconds); queues generation when missing.
+    /// The frame nearest to `seconds` (whole seconds); queues generation when it is missing.
     func frame(file: String, url: URL, seconds: Double) -> CGImage? {
-        let sec = max(0, Int(seconds.rounded()))
-        let k = FilmStrip.key(file, sec)
-        if let img = cache[k] { return img }
-        if !pending.contains(k) {
-            pending.insert(k)
-            let gen = generator(file: file, url: url)
-            Task { [weak self] in
-                let img = try? await gen.image(at: CMTime(seconds: Double(sec), preferredTimescale: 600)).image
-                await MainActor.run {
-                    guard let self else { return }
-                    self.pending.remove(k)
-                    if let img {
-                        self.cache[k] = img
-                        self.version += 1
-                    }
-                }
+        let request = Request(file: file, second: max(0, Int(seconds.rounded())))
+        if let image = cache[request] {
+            touch(request)
+            return image
+        }
+        enqueue(request, url: url)
+        // Meanwhile show any cached frame nearby.
+        for d in 1...4 {
+            if let image = cache[Request(file: file, second: max(0, request.second - d))] ?? cache[Request(file: file, second: request.second + d)] {
+                return image
             }
         }
-        // Fall back to any nearby cached frame.
-        for d in 1...3 {
-            if let img = cache[FilmStrip.key(file, max(0, sec - d))] ?? cache[FilmStrip.key(file, sec + d)] { return img }
-        }
         return nil
+    }
+
+    private func touch(_ r: Request) {
+        if let i = recent.lastIndex(of: r), i != recent.count - 1 {
+            recent.remove(at: i)
+            recent.append(r)
+        }
+    }
+
+    private func enqueue(_ r: Request, url: URL) {
+        guard !failed.contains(r), !queue.contains(r) else { return }
+        urls[r.file] = url
+        // Newest requests first: what is on screen now matters most.
+        queue.append(r)
+        if queue.count > 60 { queue.removeFirst(queue.count - 60) }
+        if !working { work() }
+    }
+
+    /// One frame at a time, so scrolling the timeline never floods the decoder.
+    private func work() {
+        guard let r = queue.popLast(), let url = urls[r.file] else {
+            working = false
+            return
+        }
+        working = true
+        let gen = generator(file: r.file, url: url)
+        Task {
+            let image = try? await gen.image(at: CMTime(seconds: Double(r.second), preferredTimescale: 600)).image
+            if let image {
+                cache[r] = image
+                recent.append(r)
+                if recent.count > limit { cache[recent.removeFirst()] = nil }
+                publish()
+            } else {
+                // Not retried: a frame past the end or an unreadable file would loop forever.
+                failed.insert(r)
+            }
+            work()
+        }
+    }
+
+    private func publish() {
+        if publishPending { return }
+        publishPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+            guard let self else { return }
+            self.publishPending = false
+            self.version += 1
+        }
     }
 
     private func generator(file: String, url: URL) -> AVAssetImageGenerator {

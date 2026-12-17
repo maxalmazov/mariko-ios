@@ -2,12 +2,12 @@ import SwiftUI
 import UIKit
 
 /// Localized UI string. Keys are English; the Russian texts live in ru.lproj/Localizable.strings.
-func L(_ key: String) -> String {
+func localized(_ key: String) -> String {
     NSLocalizedString(key, comment: "")
 }
 
-/// Localized format string, e.g. L("Part %d of %d", 1, 3).
-func L(_ key: String, _ args: CVarArg...) -> String {
+/// Localized format string, e.g. localized("Part %d of %d", 1, 3).
+func localized(_ key: String, _ args: CVarArg...) -> String {
     String(format: NSLocalizedString(key, comment: ""), locale: Locale(identifier: "ru_RU"), arguments: args)
 }
 
@@ -54,7 +54,27 @@ enum Theme {
                                     "Dark green, mint accent", "Warm dark, orange accent", "Soft brown, cream accent"]
     static let themeKey = "app.theme"
 
-    static var index: Int { max(0, min(themes.count - 1, UserDefaults.standard.integer(forKey: themeKey))) }
+    /// The selected theme, cached: colors are read thousands of times per frame.
+    static var index: Int {
+        _ = defaultsObserver
+        indexLock.lock()
+        defer { indexLock.unlock() }
+        if let cachedIndex { return cachedIndex }
+        let i = max(0, min(themes.count - 1, UserDefaults.standard.integer(forKey: themeKey)))
+        cachedIndex = i
+        return i
+    }
+
+    private static let indexLock = NSLock()
+    nonisolated(unsafe) private static var cachedIndex: Int?
+    /// A new theme written through @AppStorage drops the cached index.
+    private static let defaultsObserver: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+    ) { _ in
+        indexLock.lock()
+        cachedIndex = nil
+        indexLock.unlock()
+    }
     private static func c(_ k: Int) -> Color { Color(argb: themes[index][k]) }
 
     static var bg: Color { c(0) }

@@ -7,7 +7,7 @@ extension Editor {
 
     func addSticker(_ key: String) {
         guard !project.clips.isEmpty else {
-            showToast(L("Add a video first"))
+            showToast(localized("Add a video first"))
             return
         }
         pause()
@@ -98,7 +98,7 @@ struct StickersPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let i = ed.stickerIndex {
-                Segmented(names: [L("Settings"), L("Library")], selected: ed.stickerTab) { ed.stickerTab = $0 }
+                Segmented(names: [localized("Settings"), localized("Library")], selected: ed.stickerTab) { ed.stickerTab = $0 }
                 if ed.stickerTab == 1 { library } else { settings(i) }
             } else {
                 library
@@ -138,7 +138,7 @@ struct StickersPanel: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(0...packs, id: \.self) { k in
-                        Chip(label: k < packs ? StickerStore.packNames[k] : L("Mine / GIF"), selected: k == ed.stickerPack, size: 14, height: 38) {
+                        Chip(label: k < packs ? StickerStore.packNames[k] : localized("Mine / GIF"), selected: k == ed.stickerPack, size: 14, height: 38) {
                             ed.stickerPack = k
                         }
                     }
@@ -150,8 +150,8 @@ struct StickersPanel: View {
                         ForEach(StickerStore.pack(ed.stickerPack), id: \.self) { key in cell(key) }
                     } else {
                         Menu {
-                            Button(L("From the gallery")) { picking = true }
-                            Button(L("From files")) { fileImport = true }
+                            Button(localized("From the gallery")) { picking = true }
+                            Button(localized("From files")) { fileImport = true }
                         } label: {
                             Text(verbatim: "+")
                                 .font(AppFont.semibold(28))
@@ -165,10 +165,10 @@ struct StickersPanel: View {
                 .padding(.vertical, 4)
             }
             if ed.stickerPack == packs {
-                MText(L("Tap \"+\": add your own picture (PNG, WebP, JPG) or an animated GIF from the gallery or files. They are kept in the app and work offline."),
+                MText(localized("Tap \"+\": add your own picture (PNG, WebP, JPG) or an animated GIF from the gallery or files. They are kept in the app and work offline."),
                       size: 12, color: Theme.text2)
             }
-            MText(L("Tap a sticker to put it in the frame. Then \"Settings\" opens."), size: 12, color: Theme.text2)
+            MText(localized("Tap a sticker to put it in the frame. Then \"Settings\" opens."), size: 12, color: Theme.text2)
         }
     }
 
@@ -190,14 +190,14 @@ struct StickersPanel: View {
             StickerThumb(key: st.key, size: 64).frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 2) {
                 MText(StickerStore.kind(st.key), size: 16, bold: true)
-                MText(L("On the video from %@ to %@", TimeFmt.precise(st.start), TimeFmt.precise(st.end)), size: 12, color: Theme.text2)
+                MText(localized("On the video from %@ to %@", TimeFmt.precise(st.start), TimeFmt.precise(st.end)), size: 12, color: Theme.text2)
             }
             Spacer(minLength: 0)
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
         HStack(spacing: 8) {
-            BigAction(icon: "ic_back", label: L("Start here")) {
+            BigAction(icon: "ic_back", label: localized("Start here")) {
                 ed.updateSticker { s in
                     let len = s.end - s.start
                     s.start = ed.pos
@@ -205,25 +205,25 @@ struct StickersPanel: View {
                     if s.end - s.start < 0.3 { s.end = s.start + len }
                 }
             }
-            BigAction(icon: "ic_forward", label: L("End here")) {
+            BigAction(icon: "ic_forward", label: localized("End here")) {
                 if ed.pos <= st.start + 0.2 {
-                    ed.showToast(L("Put the playhead to the right of the sticker start"))
+                    ed.showToast(localized("Put the playhead to the right of the sticker start"))
                 } else {
                     ed.updateSticker { $0.end = ed.pos }
                 }
             }
-            BigAction(icon: "ic_delete", label: L("Delete"), danger: true) { ed.deleteSticker() }
+            BigAction(icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteSticker() }
         }
         if !StickerStore.isAnimated(st.key) {
             Button {
-                ed.sheet = ActionSheetContent(title: L("Sticker animation"), actions: StickerStore.animNames.indices.map { k in
+                ed.sheet = ActionSheetContent(title: localized("Sticker animation"), actions: StickerStore.animNames.indices.map { k in
                     SheetAction(icon: "ic_sticker", title: StickerStore.animNames[k], selected: k == st.anim) { ed.updateSticker { $0.anim = k } }
                 })
             } label: {
                 HStack(spacing: 14) {
                     MIcon(name: "ic_sticker", size: 24, tint: Theme.accent)
                     VStack(alignment: .leading, spacing: 2) {
-                        MText(L("Animation"), size: 15, bold: true)
+                        MText(localized("Animation"), size: 15, bold: true)
                         MText(StickerStore.animNames.indices.contains(st.anim) ? StickerStore.animNames[st.anim] : "", size: 12, color: Theme.text2)
                     }
                     Spacer(minLength: 0)
@@ -235,16 +235,16 @@ struct StickersPanel: View {
             }
             .buttonStyle(PressStyle())
         } else {
-            MText(st.key.hasPrefix("a:") ? L("The animation is built in and loops while the sticker is visible.")
-                  : L("The GIF loops while the sticker is visible."), size: 12, color: Theme.text2)
+            MText(st.key.hasPrefix("a:") ? localized("The animation is built in and loops while the sticker is visible.")
+                  : localized("The GIF loops while the sticker is visible."), size: 12, color: Theme.text2)
         }
-        SliderRow(title: L("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
+        SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
             ed.updateSticker { s in
                 s.scale = size / 100
                 if !s.keys.isEmpty { s.setKey(ed.pos - s.start) }
             }
         }
-        SliderRow(title: L("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
+        SliderRow(title: localized("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
             ed.updateSticker { s in
                 s.alpha = alpha / 100
                 if !s.keys.isEmpty { s.setKey(ed.pos - s.start) }
@@ -256,11 +256,11 @@ struct StickersPanel: View {
     @ViewBuilder private func motion(_ st: Sticker) -> some View {
         let tl = ed.pos - st.start
         let inside = ed.pos >= st.start && ed.pos < st.end
-        SectionLabel(text: L("Motion"))
+        SectionLabel(text: localized("Motion"))
         HStack(spacing: 8) {
-            BigAction(icon: "ic_add", label: st.hasKey(near: tl) ? L("Update key") : L("Key here")) {
+            BigAction(icon: "ic_add", label: st.hasKey(near: tl) ? localized("Update key") : localized("Key here")) {
                 if !inside {
-                    ed.showToast(L("Put the playhead where the sticker is visible"))
+                    ed.showToast(localized("Put the playhead where the sticker is visible"))
                 } else {
                     ed.updateSticker { s in
                         s.applyEval(tl)
@@ -269,19 +269,19 @@ struct StickersPanel: View {
                 }
             }
             if st.hasKey(near: tl) {
-                BigAction(icon: "ic_close", label: L("Remove key"), danger: true) { ed.updateSticker { $0.removeKey(near: tl) } }
+                BigAction(icon: "ic_close", label: localized("Remove key"), danger: true) { ed.updateSticker { $0.removeKey(near: tl) } }
             }
             if !st.keys.isEmpty {
-                BigAction(icon: "ic_delete", label: L("Remove motion"), danger: true) { ed.updateSticker { $0.keys.removeAll() } }
+                BigAction(icon: "ic_delete", label: localized("Remove motion"), danger: true) { ed.updateSticker { $0.keys.removeAll() } }
             }
         }
         MText(st.keys.isEmpty
-              ? L("Set a key in one place, move further in time, move the sticker: a second key appears, and the sticker travels between them by itself.")
-              : L("Keys: %d. Move, resize or change opacity at any moment: a key is created by itself.", st.keys.count),
+              ? localized("Set a key in one place, move further in time, move the sticker: a second key appears, and the sticker travels between them by itself.")
+              : localized("Keys: %d. Move, resize or change opacity at any moment: a key is created by itself.", st.keys.count),
               size: 11, color: Theme.text2)
-        MText(L("Ready-made motions"), size: 12, color: Theme.text2).padding(.top, 4)
+        MText(localized("Ready-made motions"), size: 12, color: Theme.text2).padding(.top, 4)
         TileGrid(columns: 3) {
-            let names = [L("Fly in from the left"), L("Fly in from the right"), L("Float up"), L("Zoom in"), L("Blink")]
+            let names = [localized("Fly in from the left"), localized("Fly in from the right"), localized("Float up"), localized("Zoom in"), localized("Blink")]
             let icons = ["ic_forward", "ic_back", "ic_up", "ic_add", "ic_sticker"]
             ForEach(names.indices, id: \.self) { k in
                 Tile(icon: icons[k], label: names[k]) { ed.motionPreset(k) }
@@ -293,7 +293,14 @@ struct StickersPanel: View {
 /// Stickers on the preview, drawn with the export pictures: drag to move, pinch and rotate with two fingers.
 struct StickerOverlay: View {
     @ObservedObject var ed: Editor
+    @ObservedObject private var clock: Clock
     let size: CGSize
+
+    init(ed: Editor, size: CGSize) {
+        _ed = ObservedObject(wrappedValue: ed)
+        _clock = ObservedObject(wrappedValue: ed.clock)
+        self.size = size
+    }
     @State private var start: Sticker.State?
     @State private var pinch: Double?
     @State private var turn: Double?

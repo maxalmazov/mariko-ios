@@ -21,20 +21,20 @@ struct ProjectsView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 IconButton(icon: "ic_close") { dismiss() }
-                MText(L("Projects"), size: 20, bold: true)
+                MText(localized("Projects"), size: 20, bold: true)
                 Spacer()
             }
             .padding(.leading, 4)
             .padding(.trailing, 14)
             .frame(height: 56)
             HStack(spacing: 8) {
-                PrimaryButton(label: L("New project"), fullWidth: true) {
+                PrimaryButton(label: localized("New project"), fullWidth: true) {
                     ed.newProject()
                     dismiss()
                 }
-                ActionChip(icon: "ic_save", label: L("Save")) {
+                ActionChip(icon: "ic_save", label: localized("Save")) {
                     ed.saveNow()
-                    ed.showToast(ed.project.clips.isEmpty ? L("Nothing to save: the project is empty") : L("Project saved"))
+                    ed.showToast(ed.project.clips.isEmpty ? localized("Nothing to save: the project is empty") : localized("Project saved"))
                     reload()
                 }
                 .fixedSize()
@@ -44,7 +44,7 @@ struct ProjectsView: View {
             ScrollView {
                 VStack(spacing: 8) {
                     if items.isEmpty {
-                        MText(L("No saved projects yet. A project saves itself as soon as you add a video."), size: 13, color: Theme.text2)
+                        MText(localized("No saved projects yet. A project saves itself as soon as you add a video."), size: 13, color: Theme.text2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 12)
                     }
@@ -57,24 +57,24 @@ struct ProjectsView: View {
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear(perform: reload)
-        .alert(L("Project name"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField(L("Name"), text: $newName)
-            Button(L("Save")) {
+        .alert(localized("Project name"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField(localized("Name"), text: $newName)
+            Button(localized("Save")) {
                 if let r = renaming { ed.renameProject(r.id, to: newName) }
                 renaming = nil
                 reload()
             }
-            Button(L("Cancel"), role: .cancel) { renaming = nil }
+            Button(localized("Cancel"), role: .cancel) { renaming = nil }
         }
-        .alert(L("Delete this project?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button(L("Delete"), role: .destructive) {
+        .alert(localized("Delete this project?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button(localized("Delete"), role: .destructive) {
                 if let d = deleting { ed.deleteProject(d.id) }
                 deleting = nil
                 reload()
             }
-            Button(L("Cancel"), role: .cancel) { deleting = nil }
+            Button(localized("Cancel"), role: .cancel) { deleting = nil }
         } message: {
-            Text(verbatim: L("The video files on the phone are not deleted, only the editing is lost."))
+            Text(verbatim: localized("The video files on the phone are not deleted, only the editing is lost."))
         }
     }
 
@@ -84,8 +84,8 @@ struct ProjectsView: View {
 
     private func row(_ i: ProjectStore.Info) -> some View {
         let isCur = i.id == ed.project.id
-        let parts = i.clips == 1 ? L("1 part") : L("%d parts", i.clips)
-        let sub = (isCur ? L("Open") + " · " : "") + parts + " · " + TimeFmt.clock(i.total) + " · " + Self.dateFmt.string(from: i.savedAt)
+        let parts = i.clips == 1 ? localized("1 part") : localized("%d parts", i.clips)
+        let sub = (isCur ? localized("Open") + " · " : "") + parts + " · " + TimeFmt.clock(i.total) + " · " + Self.dateFmt.string(from: i.savedAt)
         return HStack(spacing: 0) {
             Group {
                 if let img = UIImage(contentsOfFile: i.thumb.path) {
@@ -135,37 +135,37 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MText(L("Save video"), size: 20, bold: true).padding(.bottom, 14)
-            MText(L("Quality"), size: 13, color: Theme.text2)
+            MText(localized("Save video"), size: 20, bold: true).padding(.bottom, 14)
+            MText(localized("Quality"), size: 13, color: Theme.text2)
             FlowLayout(spacing: 8) {
                 ForEach(qualityNames.indices, id: \.self) { i in Chip(label: qualityNames[i], selected: q == i) { q = i } }
             }
             .padding(.top, 6)
             .padding(.bottom, 12)
-            MText(L("Frames per second"), size: 13, color: Theme.text2)
+            MText(localized("Frames per second"), size: 13, color: Theme.text2)
             FlowLayout(spacing: 8) {
-                ForEach(fpsValues.indices, id: \.self) { i in Chip(label: L("%d fps", fpsValues[i]), selected: f == i) { f = i } }
+                ForEach(fpsValues.indices, id: \.self) { i in Chip(label: localized("%d fps", fpsValues[i]), selected: f == i) { f = i } }
             }
             .padding(.top, 6)
             .padding(.bottom, 12)
-            MText(L("Frame format"), size: 13, color: Theme.text2)
+            MText(localized("Frame format"), size: 13, color: Theme.text2)
             FlowLayout(spacing: 6) {
                 ForEach(OutputSpec.aspectLabels.indices, id: \.self) { i in
-                    Chip(label: L(OutputSpec.aspectLabels[i]), selected: a == i) { a = i }
+                    Chip(label: localized(OutputSpec.aspectLabels[i]), selected: a == i) { a = i }
                 }
             }
             .padding(.top, 6)
             .padding(.bottom, 10)
             if let first = ed.project.clips.first {
                 let s = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: a, quality: qualities[q])
-                MText(L("Result: %d×%d, %d fps, %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total))
-                      + (q >= 2 ? "\n" + L("This is heavy for a phone: slower and a bigger file.") : ""),
+                MText(localized("Result: %d×%d, %d fps, %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total))
+                      + (q >= 2 ? "\n" + localized("This is heavy for a phone: slower and a bigger file.") : ""),
                       size: 12, color: Theme.text2)
             }
             Spacer(minLength: 16)
             HStack(spacing: 10) {
-                Chip(label: L("Cancel")) { dismiss() }
-                PrimaryButton(label: L("Save"), fullWidth: true) {
+                Chip(label: localized("Cancel")) { dismiss() }
+                PrimaryButton(label: localized("Save"), fullWidth: true) {
                     dismiss()
                     ed.export(quality: qualities[q], fps: fpsValues[f], aspect: a)
                 }

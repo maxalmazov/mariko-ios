@@ -85,10 +85,10 @@ enum VideoImporter {
 
         if size == 0 {
             log.add("empty file")
-            throw fail(L("The file is empty or could not be copied."), Probe())
+            throw fail(localized("The file is empty or could not be copied."), Probe())
         }
 
-        stage(L("Checking the video"), nil)
+        stage(localized("Checking the video"), nil)
         var p = await probe(url, log: log)
         if p.ok {
             do {
@@ -98,7 +98,7 @@ enum VideoImporter {
             } catch {
                 log.add("makeClip failed: \(error.localizedDescription)")
                 p.ok = false
-                p.reason = L("iOS could not read the video.")
+                p.reason = localized("iOS could not read the video.")
             }
         }
 
@@ -117,21 +117,21 @@ enum VideoImporter {
             log.add("ffmpeg attempt \(k + 1): \(codec[1]) / \(codec[codec.count - 3])")
             let args = ["-y", "-hide_banner", "-i", url.path, "-map", "0:v:0", "-map", "0:a:0?",
                         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"] + codec + ["-movflags", "+faststart", outURL.path]
-            if try await FFmpegRunner.run(args, duration: p.duration, log: log, progress: { f in stage(L("Converting the video"), f) }) {
+            if try await FFmpegRunner.run(args, duration: p.duration, log: log, progress: { f in stage(localized("Converting the video"), f) }) {
                 converted = true
                 break
             }
             try? FileManager.default.removeItem(at: outURL)
         }
         guard converted else {
-            throw fail(p.reason.isEmpty ? L("The format is not supported and could not be converted.") : p.reason + " " + L("Conversion did not help."), p)
+            throw fail(p.reason.isEmpty ? localized("The format is not supported and could not be converted.") : p.reason + " " + localized("Conversion did not help."), p)
         }
 
-        stage(L("Checking the video"), nil)
+        stage(localized("Checking the video"), nil)
         let p2 = await probe(outURL, log: log)
         guard p2.ok else {
             try? FileManager.default.removeItem(at: outURL)
-            throw fail(L("The converted video could not be opened."), p2)
+            throw fail(localized("The converted video could not be opened."), p2)
         }
         do {
             let clip = try await withTimeout(30) { try await MediaStore.makeClip(file: out, name: name) }
@@ -139,7 +139,7 @@ enum VideoImporter {
             log.add("added after conversion")
             return clip
         } catch {
-            throw fail(L("The converted video could not be opened."), p2)
+            throw fail(localized("The converted video could not be opened."), p2)
         }
     }
 
@@ -165,14 +165,14 @@ enum VideoImporter {
                     let fmts = try await a.load(.formatDescriptions)
                     desc.append("audio " + (fmts.first.map { fourCC(CMFormatDescriptionGetMediaSubType($0)) } ?? "?"))
                 }
-                p.tracks = desc.isEmpty ? L("none") : desc.joined(separator: ", ")
+                p.tracks = desc.isEmpty ? localized("none") : desc.joined(separator: ", ")
                 log.add("probe: playable \(playable), \(String(format: "%.1f", p.duration)) s, \(p.tracks)")
                 if videos.isEmpty {
-                    p.reason = L("No video track was found in the file.")
+                    p.reason = localized("No video track was found in the file.")
                 } else if !decodable || !playable {
-                    p.reason = L("iOS does not support this video codec.")
+                    p.reason = localized("iOS does not support this video codec.")
                 } else if p.duration < 0.05 {
-                    p.reason = L("The video is too short or damaged.")
+                    p.reason = localized("The video is too short or damaged.")
                 } else {
                     p.ok = true
                 }
@@ -181,7 +181,7 @@ enum VideoImporter {
         } catch {
             log.add("probe failed: \(error.localizedDescription)")
             var p = Probe()
-            p.reason = error is TimeoutError ? L("The video took too long to open.") : L("iOS could not read the video.")
+            p.reason = error is TimeoutError ? localized("The video took too long to open.") : localized("iOS could not read the video.")
             return p
         }
     }
@@ -194,7 +194,7 @@ enum VideoImporter {
 }
 
 struct TimeoutError: LocalizedError {
-    var errorDescription: String? { L("The video took too long to open.") }
+    var errorDescription: String? { localized("The video took too long to open.") }
 }
 
 /// Runs `job`, giving up after `seconds`.
@@ -270,7 +270,7 @@ struct ImportErrorView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 IconButton(icon: "ic_close") { dismiss() }
-                MText(L("Could not add the video"), size: 20, bold: true)
+                MText(localized("Could not add the video"), size: 20, bold: true)
                 Spacer()
             }
             .padding(.leading, 4)
@@ -280,18 +280,18 @@ struct ImportErrorView: View {
                     MText(failure.reason, size: 16, bold: true)
                         .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 6) {
-                        line(L("File"), failure.fileName)
-                        line(L("Size"), failure.size)
-                        line(L("Type"), failure.type)
-                        line(L("Tracks"), failure.tracks)
+                        line(localized("File"), failure.fileName)
+                        line(localized("Size"), failure.size)
+                        line(localized("Type"), failure.type)
+                        line(localized("Tracks"), failure.tracks)
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
-                    MText(L("What you can do: try \"From files\" instead of the gallery, or convert the video to MP4 on a computer."),
+                    MText(localized("What you can do: try \"From files\" instead of the gallery, or convert the video to MP4 on a computer."),
                           size: 13, color: Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
-                    SectionLabel(text: L("Step log"))
+                    SectionLabel(text: localized("Step log"))
                     Text(verbatim: failure.log.isEmpty ? "-" : failure.log)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.text2)
@@ -303,7 +303,7 @@ struct ImportErrorView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
-            PrimaryButton(label: copied ? L("Copied") : L("Copy the details")) {
+            PrimaryButton(label: copied ? localized("Copied") : localized("Copy the details")) {
                 UIPasteboard.general.string = failure.report
                 copied = true
             }

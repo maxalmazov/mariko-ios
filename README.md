@@ -47,6 +47,17 @@ Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same 
 - `Editor.swift`, `EditorView.swift`, `TimelineView.swift`, `Panels.swift`, `SoundPanel.swift`, `Screens.swift`: state and UI.
 - `ru.lproj/`: the Russian UI texts and permission prompts. `tools/check_strings.py` fails the build if a UI key has no translation.
 
+## Tests
+`MarikoTests` (Swift Testing) covers the model and editing logic: cues and word timing, clip split/speed/trim/crop, window trimming, sticker keyframes, animations and drawing, smart cuts (fillers, pauses), SRT and subtitle line building, output sizes and time formats, filters, the composition signature (which edits need a new composition), compatibility with older saved projects, recognized-word assembly, the importer (timeouts, reports, empty files) and the Russian localization. GitHub Actions runs them on the newest iPhone simulator before building the .ipa; a failing test stops the build.
+
+```sh
+xcodegen generate
+xcodebuild test -project Mariko.xcodeproj -scheme Mariko -destination 'platform=iOS Simulator,name=iPhone 16'
+```
+
+## Code style
+Code follows the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/): clarity at the point of use, argument labels that read as phrases (`cue.split(afterWord:at:)`, `cue.shifted(by:)`, `SmartCut.removeWords(from:at:count:)`), mutating/non-mutating pairs (`shift(by:)` / `shifted(by:)`), lowerCamelCase functions (`localized(_:)`) and documentation comments on non-obvious APIs.
+
 ## License
 "Do what I want" license, see [LICENSE](LICENSE). Third-party components keep their own licenses (listed there and in the app under Settings → About → License).
 

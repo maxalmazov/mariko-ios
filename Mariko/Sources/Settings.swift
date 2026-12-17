@@ -13,7 +13,7 @@ extension Editor {
         resetSelection()
         pos = 0
         clipsChanged()
-        showToast(L("The project is cleared"))
+        showToast(localized("The project is cleared"))
     }
 
     func resetSelection() {
@@ -57,7 +57,7 @@ enum AppInfo {
         return total
     }
 
-    static func mb(_ b: Int64) -> String { L("%@ MB", String(format: "%.1f", Double(b) / 1_000_000)) }
+    static func mb(_ b: Int64) -> String { localized("%@ MB", String(format: "%.1f", Double(b) / 1_000_000)) }
 
     static func clearTemp() {
         let tmp = FileManager.default.temporaryDirectory
@@ -79,18 +79,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                header(L("Settings"), back: false)
+                header(localized("Settings"), back: false)
                 ScrollView {
                     VStack(spacing: 8) {
-                        row(.guide, L("How to use"), L("A detailed guide for every tab"))
-                        row(.speech, L("Speech recognition"), ed.prefs.engine == .giga
-                            ? (ed.modelInstalled ? L("GigaAM, accurate model") : L("GigaAM is not downloaded, Apple recognition works"))
-                            : L("Apple (built-in)"))
-                        row(.export, L("Video export"), "\(qualityName(ed.prefs.quality)) · " + L("%d fps", ed.prefs.fps))
-                        row(.look, L("App appearance"), L(Theme.themeNames[Theme.index]))
-                        row(.style, L("Subtitle style"), L("Reset the style to the standard one"))
-                        row(.storage, L("Memory and project"), L("Temporary files: %@", AppInfo.mb(AppInfo.size(of: FileManager.default.temporaryDirectory))))
-                        row(.about, L("About"), L("Version, license"))
+                        row(.guide, localized("How to use"), localized("A detailed guide for every tab"))
+                        row(.speech, localized("Speech recognition"), ed.prefs.engine == .giga
+                            ? (ed.modelInstalled ? localized("GigaAM, accurate model") : localized("GigaAM is not downloaded, Apple recognition works"))
+                            : localized("Apple (built-in)"))
+                        row(.export, localized("Video export"), "\(qualityName(ed.prefs.quality)) · " + localized("%d fps", ed.prefs.fps))
+                        row(.look, localized("App appearance"), localized(Theme.themeNames[Theme.index]))
+                        row(.style, localized("Subtitle style"), localized("Reset the style to the standard one"))
+                        row(.storage, localized("Memory and project"), localized("Temporary files: %@", AppInfo.mb(AppInfo.size(of: FileManager.default.temporaryDirectory))))
+                        row(.about, localized("About"), localized("Version, license"))
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
@@ -154,14 +154,14 @@ struct SettingsPage: View {
 
     private var title: String {
         switch section {
-        case .guide: return L("How to use")
-        case .speech: return L("Speech recognition")
-        case .export: return L("Video export")
-        case .look: return L("App appearance")
-        case .style: return L("Subtitle style")
-        case .storage: return L("Memory and project")
-        case .about: return L("About")
-        case .license: return L("License")
+        case .guide: return localized("How to use")
+        case .speech: return localized("Speech recognition")
+        case .export: return localized("Video export")
+        case .look: return localized("App appearance")
+        case .style: return localized("Subtitle style")
+        case .storage: return localized("Memory and project")
+        case .about: return localized("About")
+        case .license: return localized("License")
         }
     }
 
@@ -221,7 +221,7 @@ struct SettingsPage: View {
 
     private var guide: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MText(L("Tap a section to open it."), size: 12, color: Theme.text2)
+            MText(localized("Tap a section to open it."), size: 12, color: Theme.text2)
             ForEach(AppInfo.guide) { g in
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) { openGuide = openGuide == g.title ? nil : g.title }
@@ -249,34 +249,34 @@ struct SettingsPage: View {
 
     private var speech: some View {
         VStack(alignment: .leading, spacing: 10) {
-            card(L("Main")) {
+            card(localized("Main")) {
                 MText(ed.prefs.engine == .giga
-                      ? (ed.modelInstalled ? L("Accurate recognition is on") : L("The accurate model is selected but not downloaded"))
-                      : L("Built-in Apple recognition is on"), size: 17, bold: true)
+                      ? (ed.modelInstalled ? localized("Accurate recognition is on") : localized("The accurate model is selected but not downloaded"))
+                      : localized("Built-in Apple recognition is on"), size: 17, bold: true)
                 MText(ed.prefs.engine == .giga
-                      ? (ed.modelInstalled ? L("GigaAM recognizes Russian with punctuation, right on the phone, without internet.")
-                         : L("Until it is downloaded, Apple recognizes speech. It is downloaded once (about 225 MB), then internet is not needed."))
-                      : L("The built-in recognizer needs no download but makes more mistakes."), size: 13, color: Theme.text2)
+                      ? (ed.modelInstalled ? localized("GigaAM recognizes Russian with punctuation, right on the phone, without internet.")
+                         : localized("Until it is downloaded, Apple recognizes speech. It is downloaded once (about 225 MB), then internet is not needed."))
+                      : localized("The built-in recognizer needs no download but makes more mistakes."), size: 13, color: Theme.text2)
             }
-            card(L("Recognition engine")) {
+            card(localized("Recognition engine")) {
                 FlowLayout(spacing: 8) {
-                    Chip(label: L("GigaAM (accurate)"), selected: ed.prefs.engine == .giga) { ed.prefs.engine = .giga }
-                    Chip(label: L("Apple (built-in)"), selected: ed.prefs.engine == .apple) { ed.prefs.engine = .apple }
+                    Chip(label: localized("GigaAM (accurate)"), selected: ed.prefs.engine == .giga) { ed.prefs.engine = .giga }
+                    Chip(label: localized("Apple (built-in)"), selected: ed.prefs.engine == .apple) { ed.prefs.engine = .apple }
                 }
                 modelCard
-                SwitchRow(title: L("Recognize right after adding"),
-                          subtitle: L("Subtitles are created as soon as you choose a video"),
+                SwitchRow(title: localized("Recognize right after adding"),
+                          subtitle: localized("Subtitles are created as soon as you choose a video"),
                           isOn: $ed.prefs.autoRecognize)
-                MText(L("Speech language"), size: 13, color: Theme.text2)
+                MText(localized("Speech language"), size: 13, color: Theme.text2)
                 FlowLayout(spacing: 8) {
                     ForEach(locales, id: \.0) { l in
-                        Chip(label: L(l.1), selected: ed.prefs.speechLocale == l.0) { ed.prefs.speechLocale = l.0 }
+                        Chip(label: localized(l.1), selected: ed.prefs.speechLocale == l.0) { ed.prefs.speechLocale = l.0 }
                     }
                 }
-                MText(L("GigaAM recognizes Russian. For other languages the built-in recognizer is used."), size: 12, color: Theme.text2)
-                SliderRow(title: L("Subtitle line length"), range: 16...70,
+                MText(localized("GigaAM recognizes Russian. For other languages the built-in recognizer is used."), size: 12, color: Theme.text2)
+                SliderRow(title: localized("Subtitle line length"), range: 16...70,
                           value: Binding(get: { Double(ed.prefs.maxChars) }, set: { ed.prefs.maxChars = Int($0) }),
-                          format: { L("%d chars", Int($0)) })
+                          format: { localized("%d chars", Int($0)) })
             }
         }
     }
@@ -286,18 +286,18 @@ struct SettingsPage: View {
             HStack(spacing: 12) {
                 MIcon(name: "ic_download", size: 24, tint: ed.modelInstalled ? Theme.accent : Theme.text2)
                 VStack(alignment: .leading, spacing: 2) {
-                    MText(L("GigaAM model"), size: 15, bold: true)
+                    MText(localized("GigaAM model"), size: 15, bold: true)
                     MText(ed.modelInstalled
-                          ? L("Downloaded · %d MB", Int(ModelStore.installedBytes / 1_000_000))
-                          : L("Not downloaded · about 225 MB, once"), size: 12, color: Theme.text2)
+                          ? localized("Downloaded · %d MB", Int(ModelStore.installedBytes / 1_000_000))
+                          : localized("Not downloaded · about 225 MB, once"), size: 12, color: Theme.text2)
                 }
                 Spacer(minLength: 0)
             }
             if ed.modelInstalled {
-                ActionChip(icon: "ic_delete", label: L("Delete the model"), danger: true) { confirmDelete = true }
+                ActionChip(icon: "ic_delete", label: localized("Delete the model"), danger: true) { confirmDelete = true }
                     .fixedSize()
             } else {
-                PrimaryButton(label: L("Download the model"), height: 46) {
+                PrimaryButton(label: localized("Download the model"), height: 46) {
                     dismissSheet()
                     ed.downloadModel()
                 }
@@ -305,41 +305,41 @@ struct SettingsPage: View {
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
-        .alert(L("Delete the GigaAM model?"), isPresented: $confirmDelete) {
-            Button(L("Delete"), role: .destructive) { ed.deleteModel() }
-            Button(L("Cancel"), role: .cancel) {}
+        .alert(localized("Delete the GigaAM model?"), isPresented: $confirmDelete) {
+            Button(localized("Delete"), role: .destructive) { ed.deleteModel() }
+            Button(localized("Cancel"), role: .cancel) {}
         } message: {
-            Text(verbatim: L("It can be downloaded again at any time."))
+            Text(verbatim: localized("It can be downloaded again at any time."))
         }
     }
 
     private var export: some View {
-        card(L("For new projects")) {
-            MText(L("Quality"), size: 13, color: Theme.text2)
+        card(localized("For new projects")) {
+            MText(localized("Quality"), size: 13, color: Theme.text2)
             FlowLayout(spacing: 8) {
                 ForEach([(720, "720p"), (1080, "1080p"), (1440, "2K"), (2160, "4K")], id: \.0) { v in
                     Chip(label: v.1, selected: ed.prefs.quality == v.0) { ed.prefs.quality = v.0 }
                 }
             }
-            MText(L("Frames per second"), size: 13, color: Theme.text2)
+            MText(localized("Frames per second"), size: 13, color: Theme.text2)
             FlowLayout(spacing: 8) {
                 ForEach([24, 30, 60], id: \.self) { f in
                     Chip(label: "\(f)", selected: ed.prefs.fps == f) { ed.prefs.fps = f }
                 }
             }
-            MText(L("Frame format"), size: 13, color: Theme.text2)
+            MText(localized("Frame format"), size: 13, color: Theme.text2)
             FlowLayout(spacing: 6) {
                 ForEach(OutputSpec.aspectLabels.indices, id: \.self) { i in
-                    Chip(label: L(OutputSpec.aspectLabels[i]), selected: ed.prefs.aspectIdx == i) { ed.prefs.aspectIdx = i }
+                    Chip(label: localized(OutputSpec.aspectLabels[i]), selected: ed.prefs.aspectIdx == i) { ed.prefs.aspectIdx = i }
                 }
             }
-            MText(L("The current project keeps its own settings: they are chosen in the export window."), size: 12, color: Theme.text2)
+            MText(localized("The current project keeps its own settings: they are chosen in the export window."), size: 12, color: Theme.text2)
         }
     }
 
     private var look: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MText(L("Choose the look. It applies right away."), size: 12, color: Theme.text2)
+            MText(localized("Choose the look. It applies right away."), size: 12, color: Theme.text2)
             ForEach(Theme.themes.indices, id: \.self) { i in
                 Button {
                     themeIndex = i
@@ -353,8 +353,8 @@ struct SettingsPage: View {
                         .frame(width: 54, height: 36)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         VStack(alignment: .leading, spacing: 2) {
-                            MText(L(Theme.themeNames[i]), size: 15, bold: true)
-                            MText(L(Theme.themeDescriptions[i]), size: 12, color: Theme.text2)
+                            MText(localized(Theme.themeNames[i]), size: 15, bold: true)
+                            MText(localized(Theme.themeDescriptions[i]), size: 12, color: Theme.text2)
                         }
                         Spacer(minLength: 0)
                         if i == themeIndex { MIcon(name: "ic_check", size: 22, tint: Theme.accent) }
@@ -368,12 +368,12 @@ struct SettingsPage: View {
     }
 
     private var style: some View {
-        card(L("Subtitle style")) {
-            MText(L("The look, position and rotation are set in the editor: the \"Subtitles\" tab → \"Style\", or with gestures right on the video."),
+        card(localized("Subtitle style")) {
+            MText(localized("The look, position and rotation are set in the editor: the \"Subtitles\" tab → \"Style\", or with gestures right on the video."),
                   size: 13, color: Theme.text2)
-            ActionChip(icon: "ic_style", label: L("Reset the style to the standard one")) {
+            ActionChip(icon: "ic_style", label: localized("Reset the style to the standard one")) {
                 ed.style = StyleSettings()
-                ed.showToast(L("The style is reset"))
+                ed.showToast(localized("The style is reset"))
             }
             .fixedSize()
         }
@@ -381,30 +381,30 @@ struct SettingsPage: View {
 
     private var storage: some View {
         VStack(alignment: .leading, spacing: 10) {
-            card(L("Memory and data")) {
-                MText(L("Temporary files: %@", AppInfo.mb(tempSize)), size: 14)
-                MText(L("Videos and sounds of projects: %@", AppInfo.mb(mediaSize)), size: 14)
-                ActionChip(icon: "ic_delete", label: L("Clear temporary files")) {
+            card(localized("Memory and data")) {
+                MText(localized("Temporary files: %@", AppInfo.mb(tempSize)), size: 14)
+                MText(localized("Videos and sounds of projects: %@", AppInfo.mb(mediaSize)), size: 14)
+                ActionChip(icon: "ic_delete", label: localized("Clear temporary files")) {
                     AppInfo.clearTemp()
                     MediaStore.cleanUnused(keeping: ProjectStore.usedMedia(extra: ed.project))
                     measure()
-                    ed.showToast(L("Cleared"))
+                    ed.showToast(localized("Cleared"))
                 }
                 .fixedSize()
-                MText(L("Files that no project uses are removed too."), size: 12, color: Theme.text2)
+                MText(localized("Files that no project uses are removed too."), size: 12, color: Theme.text2)
             }
-            card(L("Project")) {
-                ActionChip(icon: "ic_delete", label: L("Start over (remove everything)"), danger: true) { confirmClear = true }
+            card(localized("Project")) {
+                ActionChip(icon: "ic_delete", label: localized("Start over (remove everything)"), danger: true) { confirmClear = true }
                     .fixedSize()
             }
         }
         .onAppear(perform: measure)
-        .alert(L("Remove videos and music from the project?"), isPresented: $confirmClear) {
-            Button(L("Remove"), role: .destructive) {
+        .alert(localized("Remove videos and music from the project?"), isPresented: $confirmClear) {
+            Button(localized("Remove"), role: .destructive) {
                 ed.clearProjectContent()
                 dismissSheet()
             }
-            Button(L("Cancel"), role: .cancel) {}
+            Button(localized("Cancel"), role: .cancel) {}
         }
     }
 
@@ -414,19 +414,19 @@ struct SettingsPage: View {
     }
 
     private var about: some View {
-        card(L("About")) {
+        card(localized("About")) {
             HStack(spacing: 12) {
                 Image("Logo").resizable().scaledToFit().frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "Mariko").font(AppFont.brand(20)).foregroundStyle(Theme.text)
-                    MText(L("Version %@ (build %@)", AppInfo.version, AppInfo.build), size: 13, color: Theme.text2)
-                    MText(L("Converting rare formats: FFmpeg (ffmpeg.org) via FFmpegKit, LGPL 3.0 license."), size: 11, color: Theme.text2)
+                    MText(localized("Version %@ (build %@)", AppInfo.version, AppInfo.build), size: 13, color: Theme.text2)
+                    MText(localized("Converting rare formats: FFmpeg (ffmpeg.org) via FFmpegKit, LGPL 3.0 license."), size: 11, color: Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            MText(L("Voice subtitles, editing and music. Everything works on the phone, without internet."), size: 13, color: Theme.text2)
-            MText(L("© 1917–%d Mariko. Property of the author.", Calendar.current.component(.year, from: Date())) + "\n" + L("Do what I want."), size: 14)
-            ActionChip(icon: "ic_list", label: L("License")) { path.append(.license) }
+            MText(localized("Voice subtitles, editing and music. Everything works on the phone, without internet."), size: 13, color: Theme.text2)
+            MText(localized("© 1917–%d Mariko. Property of the author.", Calendar.current.component(.year, from: Date())) + "\n" + localized("Do what I want."), size: 14)
+            ActionChip(icon: "ic_list", label: localized("License")) { path.append(.license) }
                 .fixedSize()
         }
     }

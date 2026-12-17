@@ -65,7 +65,14 @@ struct StageView: View {
 /// Invisible handle over the active video window: drag to move it, pinch to resize.
 struct OverlayHandles: View {
     @ObservedObject var ed: Editor
+    @ObservedObject private var clock: Clock
     let size: CGSize
+
+    init(ed: Editor, size: CGSize) {
+        _ed = ObservedObject(wrappedValue: ed)
+        _clock = ObservedObject(wrappedValue: ed.clock)
+        self.size = size
+    }
     @State private var start: (Double, Double)?
     @State private var scaleStart: Double?
 
@@ -130,11 +137,11 @@ struct EmptyStateView: View {
                 .font(AppFont.brand(28))
                 .foregroundStyle(Theme.text)
                 .padding(.top, 10)
-            MText(L("Voice subtitles, editing and music.\nSpeech is recognized right on the phone."), size: 14, color: Theme.text2)
+            MText(localized("Voice subtitles, editing and music.\nSpeech is recognized right on the phone."), size: 14, color: Theme.text2)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
-            PrimaryButton(label: L("Choose a video from the gallery"), height: 50, action: onPick)
+            PrimaryButton(label: localized("Choose a video from the gallery"), height: 50, action: onPick)
                 .padding(.top, 22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,7 +152,14 @@ struct EmptyStateView: View {
 /// The subtitle drawn with the export renderer at the stage size, with direct manipulation.
 struct SubtitleOverlay: View {
     @ObservedObject var ed: Editor
+    @ObservedObject private var clock: Clock
     let size: CGSize
+
+    init(ed: Editor, size: CGSize) {
+        _ed = ObservedObject(wrappedValue: ed)
+        _clock = ObservedObject(wrappedValue: ed.clock)
+        self.size = size
+    }
     @Environment(\.displayScale) private var scale
     @State private var dragStart: (x: Double, y: Double)?
     @State private var pinchStart: Double?
@@ -154,9 +168,9 @@ struct SubtitleOverlay: View {
     var body: some View {
         let current = currentText()
         if let current,
-           let r = SubtitleRenderer.render(current.text, style: ed.style,
-                                           canvas: CGSize(width: size.width * scale, height: size.height * scale),
-                                           active: current.active) {
+           let r = SubtitleImageCache.shared.render(current.text, style: ed.style,
+                                                    canvas: CGSize(width: size.width * scale, height: size.height * scale),
+                                                    active: current.active) {
             Image(decorative: r.image, scale: scale)
                 .rotationEffect(.degrees(r.rotation))
                 .contentShape(Rectangle())
@@ -174,7 +188,7 @@ struct SubtitleOverlay: View {
         guard let r = ed.activeCue else { return nil }
         let off = ed.ownerOffset(r.owner)
         let q = ed.cue(r)
-        let active = ed.style.hlMode > 0 ? q.activeWord(at: ed.pos - off) : -1
+        let active = ed.style.hlMode > 0 ? q.activeWordIndex(at: ed.pos - off) : -1
         return (q.text, active)
     }
 
@@ -215,5 +229,27 @@ struct SubtitleOverlay: View {
                 ed.style.rotDeg = r.rounded()
             }
             .onEnded { _ in rotateStart = nil }
+    }
+}
+
+/// The last subtitle image of the preview: redrawn only when the text, the word, the style or the size changes.
+@MainActor
+final class SubtitleImageCache {
+    static let shared = SubtitleImageCache()
+    private var text = ""
+    private var active = -2
+    private var style: StyleSettings?
+    private var canvas: CGSize = .zero
+    private var result: SubtitleRenderer.Result?
+
+    func render(_ text: String, style: StyleSettings, canvas: CGSize, active: Int) -> SubtitleRenderer.Result? {
+        if text == self.text, active == self.active, canvas == self.canvas, style == self.style, let result { return result }
+        let r = SubtitleRenderer.render(text, style: style, canvas: canvas, active: active)
+        self.text = text
+        self.active = active
+        self.style = style
+        self.canvas = canvas
+        result = r
+        return r
     }
 }

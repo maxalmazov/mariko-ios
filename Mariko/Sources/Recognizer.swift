@@ -46,7 +46,7 @@ enum Recognizer {
         var cues = CueBuilder.build(words.sorted { $0.s < $1.s }, maxChars: maxChars)
         for i in cues.indices {
             cues[i].end = min(cues[i].end, src.length)
-            cues[i].clampWords()
+            cues[i].clampWordStarts()
         }
         return cues.filter { $0.end > $0.start }
     }
@@ -214,7 +214,7 @@ enum GigaEngine {
     private static let lookAhead = 20.0
 
     static func recognize(_ src: SpeechSource, progress: @escaping @Sendable (String, Double) -> Void) throws -> [CueBuilder.Word] {
-        progress(L("Loading the GigaAM model…"), 0)
+        progress(localized("Loading the GigaAM model…"), 0)
         let rec = recognizer()
         let end = src.srcStart + src.srcSpan
         var cursor = src.srcStart
@@ -225,16 +225,16 @@ enum GigaEngine {
             let isLast = cursor + span >= end - 0.01
             let base = (cursor - src.srcStart) / max(0.1, src.srcSpan)
             let share = span / max(0.1, src.srcSpan)
-            progress(L("Extracting sound…"), base)
+            progress(localized("Extracting sound…"), base)
             let x = try Recognizer.decode16k(src, from: cursor, span: span)
             if x.isEmpty { break }
-            progress(L("Finding where speech is…"), base)
+            progress(localized("Finding where speech is…"), base)
             let parts = speechParts(x)
             let limit = isLast ? x.count : Int(blockLen) * sr
             let chosen = parts.filter { $0.0 < limit }
             let offset = cursor - src.srcStart
             words += try recognizeParts(x, chosen, rec: rec, offset: offset) { f in
-                progress(L("Recognizing speech…"), min(1, base + share * f))
+                progress(localized("Recognizing speech…"), min(1, base + share * f))
             }
             if isLast { break }
             // The next block starts where the last recognized piece ended: no word is cut or repeated.
@@ -299,8 +299,8 @@ enum GigaEngine {
             }
             let samples = chunk.map { max(-1, min(1, $0 * gain)) }
             let result = rec.decode(samples: samples, sampleRate: sr)
-            words += wordsFrom(tokens: result.tokenList, ts: result.timestamps, segDur: Double(len) / Double(sr),
-                               offset: offset + Double(ps) / Double(sr), vs: vs, ve: ve)
+            words += Self.words(fromTokens: result.tokenList, timestamps: result.timestamps, segmentDuration: Double(len) / Double(sr),
+                               offset: offset + Double(ps) / Double(sr), voiceStart: vs, voiceEnd: ve)
             done += len
             progress(Double(done) / Double(speechTotal))
         }
@@ -309,7 +309,8 @@ enum GigaEngine {
 
     /// Words from subword tokens: "▁hel" "lo" "," → "hello,", times in seconds from the piece start.
     /// Without timestamps (or with odd ones) the timing is estimated from word lengths.
-    static func wordsFrom(tokens: [String], ts tsIn: [Float], segDur: Double, offset: Double, vs: Double, ve: Double) -> [CueBuilder.Word] {
+    static func words(fromTokens tokens: [String], timestamps tsIn: [Float], segmentDuration segDur: Double, offset: Double,
+                      voiceStart vs: Double, voiceEnd ve: Double) -> [CueBuilder.Word] {
         if tokens.isEmpty { return [] }
         var ts = tsIn.map(Double.init)
         var haveTs = ts.count == tokens.count
@@ -410,7 +411,7 @@ enum AppleSpeech {
                 words.append(CueBuilder.Word(w: w.w, s: (s - from) / src.speed, e: (w.e + a - from) / src.speed))
             }
             coreStart = coreEnd
-            progress(L("listening…"), min(1, (coreStart - from) / max(0.001, to - from)))
+            progress(localized("listening…"), min(1, (coreStart - from) / max(0.001, to - from)))
         }
         return words
     }

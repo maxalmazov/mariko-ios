@@ -52,7 +52,7 @@ enum ModelStore {
                 continue
             }
             let before = done
-            let title = L(titles[i])
+            let title = localized(titles[i])
             var lastError: Error?
             for attempt in 0..<4 {
                 do {
@@ -60,7 +60,7 @@ enum ModelStore {
                         let fileTotal = expected > 0 ? expected : estimatedSize[i]
                         let scaled = total - estimatedSize[i] + fileTotal
                         let f = Double(before + got) / Double(max(1, scaled))
-                        progress(L("Downloading \"%@\": %d of %d MB", title, Int((before + got) / 1_000_000), Int(scaled / 1_000_000)), min(1, f))
+                        progress(localized("Downloading \"%@\": %d of %d MB", title, Int((before + got) / 1_000_000), Int(scaled / 1_000_000)), min(1, f))
                     }
                     try? FileManager.default.removeItem(at: file(i))
                     try FileManager.default.moveItem(at: tmp, to: file(i))
@@ -70,7 +70,7 @@ enum ModelStore {
                     throw CancellationError()
                 } catch {
                     lastError = error
-                    progress(L("Connection lost, trying to continue…"), Double(before) / Double(total))
+                    progress(localized("Connection lost, trying to continue…"), Double(before) / Double(total))
                     try await Task.sleep(for: .seconds(1.5 * Double(attempt + 1)))
                 }
             }
@@ -81,14 +81,14 @@ enum ModelStore {
             }
             done += size(file(i))
         }
-        progress(L("Done"), 1)
+        progress(localized("Done"), 1)
     }
 
     enum ModelError: LocalizedError {
         case incomplete(String)
         var errorDescription: String? {
             switch self {
-            case .incomplete(let t): return L("%@: the file is incomplete or wrong.", t)
+            case .incomplete(let t): return localized("%@: the file is incomplete or wrong.", t)
             }
         }
     }

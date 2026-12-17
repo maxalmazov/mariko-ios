@@ -26,6 +26,9 @@ targets:
         product: SherpaOnnxKit
       - package: FFmpegKit
         product: FFmpegKit
+    scheme:
+      testTargets:
+        - MarikoTests
     settings:
       base:
         PRODUCT_NAME: Mariko
@@ -71,3 +74,14 @@ targets:
         NSSpeechRecognitionUsageDescription: Mariko recognizes speech in your video to create subtitles.
         NSPhotoLibraryAddUsageDescription: Mariko saves the subtitled video to your Photos.
         NSMicrophoneUsageDescription: Mariko records your voice over the video.
+  MarikoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MarikoTests
+    dependencies:
+      - target: Mariko
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mtarasyuk.mariko.tests
+        GENERATE_INFOPLIST_FILE: YES

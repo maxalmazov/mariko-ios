@@ -14,27 +14,27 @@ struct VideoPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
-                MText(L("Part %d of %d", i + 1, ed.project.clips.count) + " · " + TimeFmt.clock(c.duration)
-                      + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + L("(frame cropped)") : "")
-                      + (c.hasAudio ? "" : " · " + L("no sound")),
+                MText(localized("Part %d of %d", i + 1, ed.project.clips.count) + " · " + TimeFmt.clock(c.duration)
+                      + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + localized("(frame cropped)") : "")
+                      + (c.hasAudio ? "" : " · " + localized("no sound")),
                       size: 13, color: Theme.text2)
                 HStack(spacing: 8) {
-                    BigAction(icon: "ic_cut", label: L("Split")) { ed.splitClip() }
-                    BigAction(icon: "ic_delete", label: L("Delete part"), danger: true) { ed.deleteClip() }
-                    BigAction(icon: "ic_add", label: L("Add video"), action: onPickVideo)
+                    BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitClip() }
+                    BigAction(icon: "ic_delete", label: localized("Delete part"), danger: true) { ed.deleteClip() }
+                    BigAction(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
                 }
                 .padding(.top, 2)
                 HStack(spacing: 8) {
-                    BigAction(icon: "ic_speed", label: L("Speed %@", SpeedFmt.label(c.speed))) { speedSheet(c.speed) }
-                    BigAction(icon: "ic_text", label: L("Remove filler words")) { fillers = ed.fillerChoice() }
+                    BigAction(icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(c.speed))) { speedSheet(c.speed) }
+                    BigAction(icon: "ic_text", label: localized("Remove filler words")) { fillers = ed.fillerChoice() }
                 }
-                ActionChip(icon: "ic_list", label: L("More: frame, transitions, cut pauses…")) { moreSheet(c, i) }
+                ActionChip(icon: "ic_list", label: localized("More: frame, transitions, cut pauses…")) { moreSheet(c, i) }
                     .padding(.top, 2)
-                MText(L("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
+                MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
                     .padding(.top, 4)
             } else {
-                MText(L("No video yet."), size: 14, color: Theme.text2)
-                ActionChip(icon: "ic_add", label: L("Choose from the gallery"), action: onPickVideo)
+                MText(localized("No video yet."), size: 14, color: Theme.text2)
+                ActionChip(icon: "ic_add", label: localized("Choose from the gallery"), action: onPickVideo)
             }
         }
         .fullScreenCover(isPresented: $cropOpen) { CropScreen(ed: ed) }
@@ -42,36 +42,36 @@ struct VideoPanel: View {
     }
 
     private func speedSheet(_ cur: Double) {
-        ed.sheet = ActionSheetContent(title: L("Speed"), actions: SpeedFmt.values.map { v in
+        ed.sheet = ActionSheetContent(title: localized("Speed"), actions: SpeedFmt.values.map { v in
             SheetAction(icon: "ic_speed", title: SpeedFmt.label(v),
-                        subtitle: v < 1 ? L("Slow motion") : v > 1 ? L("Fast forward") : L("Normal"),
+                        subtitle: v < 1 ? localized("Slow motion") : v > 1 ? localized("Fast forward") : localized("Normal"),
                         selected: abs(v - cur) < 0.01) { ed.setSpeed(v) }
         })
     }
 
     private func moreSheet(_ c: Clip, _ i: Int) {
-        let transTitle = i == 0 ? L("Appearance") : L("Transition before the part")
-        ed.sheet = ActionSheetContent(title: L("Video"), actions: [
-            SheetAction(icon: "ic_crop", title: L("Crop the frame"),
-                        subtitle: c.hasCrop ? L("The frame is changed") : L("Show only part of the frame")) { cropOpen = true },
-            SheetAction(icon: "ic_video", title: transTitle, subtitle: L("Now: %@", L(Transitions.names[c.trans]))) {
+        let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
+        ed.sheet = ActionSheetContent(title: localized("Video"), actions: [
+            SheetAction(icon: "ic_crop", title: localized("Crop the frame"),
+                        subtitle: c.hasCrop ? localized("The frame is changed") : localized("Show only part of the frame")) { cropOpen = true },
+            SheetAction(icon: "ic_video", title: transTitle, subtitle: localized("Now: %@", localized(Transitions.names[c.trans]))) {
                 transitionSheet(c, title: transTitle)
             },
-            SheetAction(icon: "ic_cut", title: L("Cut pauses"), subtitle: L("Found by sound, shows how much goes away")) { pausesSheet() },
-            SheetAction(icon: "ic_back", title: L("Move left")) { ed.moveClip(-1) },
-            SheetAction(icon: "ic_forward", title: L("Move right")) { ed.moveClip(1) },
+            SheetAction(icon: "ic_cut", title: localized("Cut pauses"), subtitle: localized("Found by sound, shows how much goes away")) { pausesSheet() },
+            SheetAction(icon: "ic_back", title: localized("Move left")) { ed.moveClip(-1) },
+            SheetAction(icon: "ic_forward", title: localized("Move right")) { ed.moveClip(1) },
         ])
     }
 
     private func transitionSheet(_ c: Clip, title: String) {
         ed.sheet = ActionSheetContent(title: title, actions: Transitions.names.indices.map { k in
-            SheetAction(icon: "ic_video", title: L(Transitions.names[k]), selected: k == c.trans) {
+            SheetAction(icon: "ic_video", title: localized(Transitions.names[k]), selected: k == c.trans) {
                 if k == 0 {
                     ed.setTransition(0)
                     return
                 }
-                ed.sheet = ActionSheetContent(title: L("Length"), actions: Transitions.lengths.indices.map { q in
-                    SheetAction(icon: "ic_speed", title: L(Transitions.lengthNames[q]),
+                ed.sheet = ActionSheetContent(title: localized("Length"), actions: Transitions.lengths.indices.map { q in
+                    SheetAction(icon: "ic_speed", title: localized(Transitions.lengthNames[q]),
                                 selected: abs(Transitions.lengths[q] - c.transDur) < 0.01 && c.trans == k) {
                         ed.setTransition(k, length: Transitions.lengths[q])
                     }
@@ -81,10 +81,10 @@ struct VideoPanel: View {
     }
 
     private func pausesSheet() {
-        let names = [L("Short pauses"), L("Normal pauses"), L("Only long ones")]
-        let subs = [L("from 0.4 seconds"), L("from 0.7 seconds"), L("from 1.2 seconds")]
+        let names = [localized("Short pauses"), localized("Normal pauses"), localized("Only long ones")]
+        let subs = [localized("from 0.4 seconds"), localized("from 0.7 seconds"), localized("from 1.2 seconds")]
         let mins = [0.4, 0.7, 1.2]
-        ed.sheet = ActionSheetContent(title: L("Which pauses to cut?"), actions: names.indices.map { k in
+        ed.sheet = ActionSheetContent(title: localized("Which pauses to cut?"), actions: names.indices.map { k in
             SheetAction(icon: "ic_cut", title: names[k], subtitle: subs[k]) { ed.findPauses(minPause: mins[k]) }
         })
     }
@@ -104,8 +104,8 @@ struct FillerSheet: View {
                     let weak = SmartCut.isWeak(w)
                     Toggle(isOn: Binding(get: { on.contains(w) }, set: { v in if v { on.insert(w) } else { on.remove(w) } })) {
                         VStack(alignment: .leading, spacing: 2) {
-                            MText(w == SmartCut.hesitation ? L(w) : "«\(w)»", size: 15, bold: true)
-                            MText(L("%d times", choice.counts[w] ?? 0) + (weak ? " · " + L("often needed by meaning") : ""),
+                            MText(w == SmartCut.hesitation ? localized(w) : "«\(w)»", size: 15, bold: true)
+                            MText(localized("%d times", choice.counts[w] ?? 0) + (weak ? " · " + localized("often needed by meaning") : ""),
                                   size: 12, color: Theme.text2)
                         }
                     }
@@ -115,12 +115,12 @@ struct FillerSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
-            .navigationTitle(L("Which words to remove?"))
+            .navigationTitle(localized("Which words to remove?"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(localized("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L("Next")) {
+                    Button(localized("Next")) {
                         dismiss()
                         if !on.isEmpty { ed.prepareFillerCuts(on) }
                     }
@@ -128,7 +128,7 @@ struct FillerSheet: View {
             }
             .safeAreaInset(edge: .top) {
                 if choice.words.contains(where: SmartCut.isWeak) {
-                    MText(L("Check the words marked \"by meaning\" yourself."), size: 12, color: Theme.text2).padding(.horizontal, 16)
+                    MText(localized("Check the words marked \"by meaning\" yourself."), size: 12, color: Theme.text2).padding(.horizontal, 16)
                 }
             }
         }
@@ -154,7 +154,7 @@ struct CropScreen: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 IconButton(icon: "ic_close") { dismiss() }
-                MText(L("Frame"), size: 18, bold: true)
+                MText(localized("Frame"), size: 18, bold: true)
                 Spacer()
             }
             .padding(.leading, 4)
@@ -179,10 +179,10 @@ struct CropScreen: View {
             }
             .padding(16)
             VStack(alignment: .leading, spacing: 8) {
-                MText(L("Drag the corners and sides of the frame, or move it whole. Proportions can be locked:"), size: 12, color: Theme.text2)
+                MText(localized("Drag the corners and sides of the frame, or move it whole. Proportions can be locked:"), size: 12, color: Theme.text2)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        let names = [L("Free"), L("As is"), "9:16", "1:1", "4:5", "16:9", L("Reset")]
+                        let names = [localized("Free"), localized("As is"), "9:16", "1:1", "4:5", "16:9", localized("Reset")]
                         let vals: [Double] = [0, (clip?.dispW ?? 1) / max(1, clip?.dispH ?? 1), 9.0 / 16, 1, 0.8, 16.0 / 9, -1]
                         ForEach(names.indices, id: \.self) { k in
                             Chip(label: names[k], selected: vals[k] >= 0 && abs(lock - vals[k]) < 0.001 && k > 0) {
@@ -198,9 +198,9 @@ struct CropScreen: View {
                     }
                 }
                 if let c = clip, ed.project.clips.filter({ $0.file == c.file }).count > 1 {
-                    Chip(label: L("For all parts of this video"), selected: all) { all.toggle() }
+                    Chip(label: localized("For all parts of this video"), selected: all) { all.toggle() }
                 }
-                PrimaryButton(label: L("Done"), height: 46, fullWidth: true) {
+                PrimaryButton(label: localized("Done"), height: 46, fullWidth: true) {
                     ed.setCrop(rect, all: all)
                     dismiss()
                 }
@@ -311,8 +311,7 @@ struct FilterCell: View {
     let id: Int
     let selected: Bool
     let action: () -> Void
-    private static let context = CIContext()
-    private static let cache = NSCache<NSString, CGImage>()
+    @State private var preview: CGImage?
 
     var body: some View {
         Button(action: action) {
@@ -321,7 +320,7 @@ struct FilterCell: View {
                     RoundedRectangle(cornerRadius: 14).fill(selected ? Theme.accent : Theme.surface2)
                     if Filters.isStyle(id) {
                         Text(verbatim: Filters.styleIcons[id - Filters.styleBase]).font(.system(size: 26))
-                    } else if let img = preview() {
+                    } else if let img = id == 0 ? image : preview {
                         Image(decorative: img, scale: 1)
                             .resizable()
                             .scaledToFill()
@@ -330,22 +329,32 @@ struct FilterCell: View {
                     }
                 }
                 .frame(width: 58, height: 58)
-                MText(L(Filters.name(id)), size: 11, color: selected ? Theme.text : Theme.text2, bold: selected)
+                MText(localized(Filters.name(id)), size: 11, color: selected ? Theme.text : Theme.text2, bold: selected)
                     .lineLimit(1)
                     .frame(width: 66)
             }
         }
         .buttonStyle(PressStyle())
+        .task(id: image.map { ObjectIdentifier($0) }) {
+            guard let image, id != 0, !Filters.isStyle(id) else { return }
+            preview = await FilterPreviews.shared.preview(of: image, filter: id)
+        }
     }
+}
 
-    private func preview() -> CGImage? {
-        guard let image else { return nil }
-        if id == 0 { return image }
-        let key = "\(id)-\(ObjectIdentifier(image).hashValue)" as NSString
-        if let hit = Self.cache.object(forKey: key) { return hit }
+/// Small filtered thumbnails for the filter tiles, drawn off the main thread and cached.
+actor FilterPreviews {
+    static let shared = FilterPreviews()
+    private let context = CIContext()
+    private var cache: [String: CGImage] = [:]
+
+    func preview(of image: CGImage, filter id: Int) -> CGImage? {
+        let key = "\(id)-\(ObjectIdentifier(image).hashValue)"
+        if let hit = cache[key] { return hit }
         let out = FilterRenderer.apply(id, pct: 100, to: CIImage(cgImage: image))
-        guard let cg = Self.context.createCGImage(out, from: out.extent) else { return nil }
-        Self.cache.setObject(cg, forKey: key)
+        guard let cg = context.createCGImage(out, from: out.extent) else { return nil }
+        if cache.count > 300 { cache.removeAll() }
+        cache[key] = cg
         return cg
     }
 }
@@ -360,9 +369,9 @@ struct FiltersPanel: View {
             if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
                 let thumb = film.frame(file: c.file, url: c.url, seconds: c.srcStart + min(1, c.srcSpan / 2))
-                Segmented(names: [L("Color"), L("Stylization")], selected: ed.filterTab) { ed.filterTab = $0 }
+                Segmented(names: [localized("Color"), localized("Stylization")], selected: ed.filterTab) { ed.filterTab = $0 }
                 if ed.project.clips.count > 1 {
-                    SwitchRow(title: L("For all parts"), subtitle: L("The filter applies to the whole video"), isOn: $ed.filterAll)
+                    SwitchRow(title: localized("For all parts"), subtitle: localized("The filter applies to the whole video"), isOn: $ed.filterAll)
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 6) {
@@ -374,16 +383,16 @@ struct FiltersPanel: View {
                     .padding(.vertical, 4)
                 }
                 if c.filter != 0 {
-                    SliderRow(title: L("Filter strength"), range: 0...100, value: $pct, format: { "\(Int($0))%" }) {
+                    SliderRow(title: localized("Filter strength"), range: 0...100, value: $pct, format: { "\(Int($0))%" }) {
                         ed.setFilterPct(pct)
                     }
                 }
                 if ed.filterTab == 1 {
-                    MText(L("Styles are drawn by the phone itself (not a neural network): no internet needed, but export is slower on weak phones."),
+                    MText(localized("Styles are drawn by the phone itself (not a neural network): no internet needed, but export is slower on weak phones."),
                           size: 11, color: Theme.text2)
                 }
             } else {
-                MText(L("Add a video first."), size: 14, color: Theme.text2)
+                MText(localized("Add a video first."), size: 14, color: Theme.text2)
             }
         }
         .onAppear(perform: syncPct)
@@ -410,9 +419,9 @@ struct OverlayPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if ed.project.overlays.isEmpty {
-                MText(L("Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters."),
+                MText(localized("Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters."),
                       size: 13, color: Theme.text2)
-                PrimaryButton(label: L("Add a video from the gallery"), height: 46, fullWidth: true, action: onPick)
+                PrimaryButton(label: localized("Add a video from the gallery"), height: 46, fullWidth: true, action: onPick)
                     .padding(.top, 6)
             } else if let i = current {
                 content(i)
@@ -440,54 +449,54 @@ struct OverlayPanel: View {
         outT = o.srcStart + o.duration
     }
 
-    private func fmt(_ v: Double) -> String { String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",") + " " + L("s") }
+    private func fmt(_ v: Double) -> String { String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",") + " " + localized("s") }
 
     @ViewBuilder private func content(_ i: Int) -> some View {
         let o = ed.project.overlays[i]
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(ed.project.overlays.indices, id: \.self) { k in
-                    Chip(label: L("Window %d", k + 1), selected: k == i) { ed.selectedOverlay = k }
+                    Chip(label: localized("Window %d", k + 1), selected: k == i) { ed.selectedOverlay = k }
                 }
-                Chip(label: L("+ Add")) { onPick() }
+                Chip(label: localized("+ Add")) { onPick() }
             }
         }
-        MText(L("On the video from %@ to %@ (length %@).", TimeFmt.precise(o.start), TimeFmt.precise(o.end), TimeFmt.precise(o.duration)),
+        MText(localized("On the video from %@ to %@ (length %@).", TimeFmt.precise(o.start), TimeFmt.precise(o.end), TimeFmt.precise(o.duration)),
               size: 12, color: Theme.text2)
         HStack(spacing: 8) {
-            BigAction(icon: "ic_cut", label: L("Split")) { ed.splitOverlay(i) }
-            BigAction(icon: "ic_back", label: L("Start here")) { ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) } }
-            BigAction(icon: "ic_delete", label: L("Delete"), danger: true) { ed.deleteOverlay(i) }
+            BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitOverlay(i) }
+            BigAction(icon: "ic_back", label: localized("Start here")) { ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) } }
+            BigAction(icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteOverlay(i) }
         }
-        SectionLabel(text: L("Window"))
-        Segmented(names: [L("Rect."), L("Rounded"), L("Circle")], selected: o.shape) { k in ed.updateOverlay(i) { $0.shape = k } }
-        SliderRow(title: L("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
+        SectionLabel(text: localized("Window"))
+        Segmented(names: [localized("Rect."), localized("Rounded"), localized("Circle")], selected: o.shape) { k in ed.updateOverlay(i) { $0.shape = k } }
+        SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
             ed.updateOverlay(i) { $0.scale = size / 100 }
         }
-        SliderRow(title: L("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
+        SliderRow(title: localized("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
             ed.updateOverlay(i) { $0.alpha = alpha / 100 }
         }
-        MText(L("Drag the window on the video with a finger; pinch to resize."), size: 11, color: Theme.text2)
+        MText(localized("Drag the window on the video with a finger; pinch to resize."), size: 11, color: Theme.text2)
         if o.hasAudio {
-            SectionLabel(text: L("Window sound"))
-            SliderRow(title: L("Volume"), range: 0...200, value: $vol, format: { "\(Int($0))%" }) {
+            SectionLabel(text: localized("Window sound"))
+            SliderRow(title: localized("Volume"), range: 0...200, value: $vol, format: { "\(Int($0))%" }) {
                 ed.updateOverlay(i) { $0.volPct = vol }
             }
-            SwitchRow(title: L("Mute the main video"), subtitle: L("While the window plays"),
+            SwitchRow(title: localized("Mute the main video"), subtitle: localized("While the window plays"),
                       isOn: Binding(get: { o.muteVideo }, set: { v in ed.updateOverlay(i) { $0.muteVideo = v } }))
         }
-        SectionLabel(text: L("Trim the video in the window"))
-        SliderRow(title: L("Start"), range: 0...max(0.1, o.srcDuration - 0.3), step: 0.01, value: $inT, format: fmt) {
+        SectionLabel(text: localized("Trim the video in the window"))
+        SliderRow(title: localized("Start"), range: 0...max(0.1, o.srcDuration - 0.3), step: 0.01, value: $inT, format: fmt) {
             if outT - inT < 0.3 { inT = max(0, outT - 0.3) }
             ed.pushUndo()
             ed.trimOverlay(i, srcStart: inT, srcEnd: outT)
         }
-        SliderRow(title: L("End"), range: 0.3...max(0.4, o.srcDuration), step: 0.01, value: $outT, format: fmt) {
+        SliderRow(title: localized("End"), range: 0.3...max(0.4, o.srcDuration), step: 0.01, value: $outT, format: fmt) {
             if outT - inT < 0.3 { outT = min(o.srcDuration, inT + 0.3) }
             ed.pushUndo()
             ed.trimOverlay(i, srcStart: inT, srcEnd: outT)
         }
-        SectionLabel(text: L("Window filter"))
+        SectionLabel(text: localized("Window filter"))
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 6) {
                 let thumb = FilmStrip.shared.frame(file: o.file, url: o.url, seconds: o.srcStart + 0.5)

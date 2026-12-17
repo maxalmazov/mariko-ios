@@ -7,6 +7,13 @@ enum Panel: Equatable {
     case video, captions, style, sound, overlay, filters, stickers
 }
 
+/// The playhead time. Only the views that must follow it live (timeline, time label, preview layers)
+/// observe it, so playback does not redraw the whole editor 30 times a second.
+@MainActor
+final class Clock: ObservableObject {
+    @Published var t: Double = 0
+}
+
 struct WorkProgress: Equatable {
     var title: String
     var message: String = ""
@@ -19,7 +26,28 @@ final class Editor: ObservableObject {
     @Published var project: Project
     @Published var style: StyleSettings { didSet { if style != oldValue { style.save() } } }
     @Published var prefs: AppPrefs { didSet { if prefs != oldValue { prefs.save() } } }
-    @Published var pos: Double = 0
+    let clock = Clock()
+    /// Playhead time. Views that read it outside the clock are refreshed at most a few times a second.
+    var pos: Double {
+        get { clock.t }
+        set {
+            guard newValue != clock.t else { return }
+            clock.t = newValue
+            coalescedRefresh()
+        }
+    }
+    private var refreshPending = false
+
+    private func coalescedRefresh() {
+        if refreshPending { return }
+        refreshPending = true
+        let delay: Double = playing ? 0.35 : 0.12
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.refreshPending = false
+            self.objectWillChange.send()
+        }
+    }
     @Published var playing = false
     @Published var panel: Panel? { didSet { if panel != .sound && recorder != nil { stopRecording() } } }
     @Published var styleTab = 0
@@ -83,6 +111,7 @@ final class Editor: ObservableObject {
         }
         pos = project.position
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
         player.actionAtItemEnd = .pause
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
@@ -201,8 +230,11 @@ final class Editor: ObservableObject {
     }
 
     /// Moves the playhead and the player (smooth seeking while scrubbing).
-    func seek(to t: Double) {
-        pos = max(0, min(total, t))
+    /// - Parameter force: Seeks even to the current time, to redraw the frame after the look changed.
+    func seek(to t: Double, force: Bool = false) {
+        let clamped = max(0, min(total, t))
+        if !force && clamped == pos && seekTarget == nil && !seeking { return }
+        pos = clamped
         let target = CMTime(seconds: pos, preferredTimescale: 600)
         seekTarget = target
         if !seeking { performSeek() }
@@ -227,17 +259,27 @@ final class Editor: ObservableObject {
         rebuildTask?.cancel()
         let p = project
         let aspect = canvasAspect
-        let wasPlaying = playing
-        pause()
         if p.clips.isEmpty {
+            pause()
             player.replaceCurrentItem(with: nil)
+            preview = nil
             compositionVersion += 1
             return
         }
-        // Preview resolution: the output frame scaled to at most 1280 on the long side.
-        let long: Double = 1280
+        // Preview resolution: the output frame scaled to at most 960 on the long side.
+        let long: Double = 960
         let size = aspect >= 1 ? CGSize(width: long, height: (long / aspect / 2).rounded() * 2)
                                : CGSize(width: (long * aspect / 2).rounded() * 2, height: long)
+        let signature = p.compositionSignature()
+        // Only looks changed (filter, crop, transition, window position): new instructions, same composition.
+        if let preview, preview.signature == signature, preview.size == size, let item = player.currentItem {
+            item.videoComposition = CompositionBuilder.videoComposition(project: p, layout: preview.layout, renderSize: size,
+                                                                        fps: p.fps, subtitles: nil, stickers: nil)
+            if !playing { seek(to: pos, force: true) }
+            return
+        }
+        let wasPlaying = playing
+        pause()
         rebuildTask = Task {
             do {
                 let built = try await CompositionBuilder.build(project: p, renderSize: size, fps: p.fps, subtitles: nil)
@@ -246,14 +288,39 @@ final class Editor: ObservableObject {
                 item.videoComposition = built.video
                 item.audioMix = built.audioMix
                 item.audioTimePitchAlgorithm = .spectral
+                watch(item)
                 player.replaceCurrentItem(with: item)
+                preview = PreviewState(signature: signature, size: size, layout: built.layout)
                 compositionVersion += 1
-                seek(to: pos)
+                seek(to: pos, force: true)
                 if wasPlaying { togglePlay() }
             } catch {
                 if !Task.isCancelled { showToast(error.localizedDescription) }
             }
         }
+    }
+
+    private struct PreviewState {
+        let signature: Data
+        let size: CGSize
+        let layout: CompositionBuilder.TrackLayout
+    }
+
+    private var preview: PreviewState?
+    private var itemStatus: AnyCancellable?
+
+    /// Reports a player item that failed instead of silently showing nothing.
+    private func watch(_ item: AVPlayerItem) {
+        itemStatus = item.publisher(for: \.status)
+            .receive(on: RunLoop.main)
+            .sink { [weak self, weak item] status in
+                MainActor.assumeIsolated {
+                    guard let self, status == .failed else { return }
+                    let reason = item?.error?.localizedDescription ?? localized("Unknown error")
+                    self.preview = nil
+                    self.showToast(localized("The preview could not start: %@", reason))
+                }
+            }
     }
 
     // MARK: - Undo and saving
@@ -330,7 +397,7 @@ final class Editor: ObservableObject {
         resetState()
         pos = 0
         rebuild()
-        showToast(L("New project. The previous one is saved in the list"))
+        showToast(localized("New project. The previous one is saved in the list"))
     }
 
     func openProject(_ id: String) {
@@ -389,7 +456,7 @@ final class Editor: ObservableObject {
                 try FileManager.default.copyItem(at: url, to: MediaStore.url(for: name))
                 sources.append(.file(name, url.deletingPathExtension().lastPathComponent))
             } catch {
-                importFailure = ImportFailure(reason: L("The file could not be copied."), fileName: url.lastPathComponent, size: "-",
+                importFailure = ImportFailure(reason: localized("The file could not be copied."), fileName: url.lastPathComponent, size: "-",
                                               type: ext.uppercased(), tracks: "-", log: error.localizedDescription)
             }
         }
@@ -402,18 +469,18 @@ final class Editor: ObservableObject {
         var title = name
         switch src {
         case .photos(let item):
-            stage(L("Copying from the gallery"), nil)
+            stage(localized("Copying from the gallery"), nil)
             let movie: PickedMovie?
             do {
                 movie = try await item.loadTransferable(type: PickedMovie.self)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                throw ImportFailure(reason: L("The video could not be taken from the gallery."), fileName: name, size: "-", type: "-", tracks: "-",
+                throw ImportFailure(reason: localized("The video could not be taken from the gallery."), fileName: name, size: "-", type: "-", tracks: "-",
                                     log: error.localizedDescription)
             }
             guard let movie else {
-                throw ImportFailure(reason: L("The video could not be taken from the gallery."), fileName: name, size: "-", type: "-", tracks: "-", log: "")
+                throw ImportFailure(reason: localized("The video could not be taken from the gallery."), fileName: name, size: "-", type: "-", tracks: "-", log: "")
             }
             file = movie.file
         case .file(let f, let n):
@@ -427,13 +494,13 @@ final class Editor: ObservableObject {
         guard !items.isEmpty else { return }
         pause()
         let wasEmpty = project.clips.isEmpty
-        runWork(WorkProgress(title: L("Adding video"))) { [weak self] in
+        runWork(WorkProgress(title: localized("Adding video"))) { [weak self] in
             var added: [Clip] = []
             var failure: ImportFailure?
             for (i, item) in items.enumerated() {
-                let head = items.count > 1 ? L("Video %d of %d", i + 1, items.count) + " · " : ""
+                let head = items.count > 1 ? localized("Video %d of %d", i + 1, items.count) + " · " : ""
                 do {
-                    let clip = try await Editor.loadClip(item, name: L("Video %d", i + 1)) { msg, f in
+                    let clip = try await Editor.loadClip(item, name: localized("Video %d", i + 1)) { msg, f in
                         Task { @MainActor in
                             self?.work?.message = head + msg
                             self?.work?.fraction = f
@@ -496,7 +563,7 @@ final class Editor: ObservableObject {
         guard let i = clipIndex(at: pos) else { return }
         let local = pos - offset(of: i)
         guard local > 0.2, local < project.clips[i].duration - 0.2 else {
-            showToast(L("Put the playhead inside the part, away from its edges"))
+            showToast(localized("Put the playhead inside the part, away from its edges"))
             return
         }
         pushUndo()
@@ -524,7 +591,7 @@ final class Editor: ObservableObject {
         project.clips.insert(c, at: j)
         pos = offset(of: j) + 0.001
         clipsChanged()
-        showToast(L("Part moved"))
+        showToast(localized("Part moved"))
     }
 
     func setSpeed(_ v: Double) {
@@ -533,7 +600,7 @@ final class Editor: ObservableObject {
         let off = offset(of: i)
         let local = pos - off
         let k = project.clips[i].speed / v
-        project.clips[i].changeSpeed(v)
+        project.clips[i].setSpeed(v)
         pos = off + local * k
         clipsChanged()
     }
@@ -563,7 +630,7 @@ final class Editor: ObservableObject {
 
     func addCue() {
         guard let o = cueOwner(at: pos) else {
-            showToast(L("Add a video first"))
+            showToast(localized("Add a video first"))
             return
         }
         let off = ownerOffset(o)
@@ -574,7 +641,7 @@ final class Editor: ObservableObject {
         pushUndo()
         var list = cues(o)
         list.removeAll { $0.start < end && $0.end > start && $0.text.trimmingCharacters(in: .whitespaces).isEmpty }
-        list.append(Cue(start: start, end: end, text: L("New subtitle")))
+        list.append(Cue(start: start, end: end, text: localized("New subtitle")))
         list.sort { $0.start < $1.start }
         setCues(o, list)
         seek(to: off + start + 0.001)
@@ -583,14 +650,14 @@ final class Editor: ObservableObject {
 
     func splitCue() {
         guard let r = activeCue else {
-            showToast(L("Put the playhead inside a subtitle"))
+            showToast(localized("Put the playhead inside a subtitle"))
             return
         }
         let local = pos - ownerOffset(r.owner)
         var q = cue(r)
-        let w = Cue.words(q.text)
+        let w = Cue.words(in: q.text)
         guard local > q.start + 0.2, local < q.end - 0.2, w.count >= 2 else {
-            showToast(L("The playhead must be inside the subtitle, and it needs at least two words"))
+            showToast(localized("The playhead must be inside the subtitle, and it needs at least two words"))
             return
         }
         let ws = q.resolvedWordStarts()
@@ -598,7 +665,7 @@ final class Editor: ObservableObject {
         for (i, s) in ws.enumerated() where s < local { k = i + 1 }
         k = max(1, min(w.count - 1, k))
         pushUndo()
-        let tail = q.splitAfterWord(k, at: local)
+        let tail = q.split(afterWord: k, at: local)
         var list = cues(r.owner)
         list[r.index] = q
         list.insert(tail, at: r.index + 1)
@@ -632,7 +699,7 @@ final class Editor: ObservableObject {
         } else {
             q.end = min(len, max(q.end + delta, q.start + 0.2))
         }
-        q.clampWords()
+        q.clampWordStarts()
         setCue(r, q)
         let off = ownerOffset(r.owner)
         seek(to: max(off + q.start + 0.001, min(pos, off + q.end - 0.001)))
@@ -646,7 +713,7 @@ final class Editor: ObservableObject {
         var q = cue(r)
         q.start = start
         q.end = end
-        q.clampWords()
+        q.clampWordStarts()
         setCue(r, q)
         let off = ownerOffset(owner)
         seek(to: max(off + q.start + 0.001, min(pos, off + q.end - 0.001)))
@@ -674,7 +741,7 @@ final class Editor: ObservableObject {
         for ci in project.clips.indices { project.clips[ci].cues = shifted(project.clips[ci].cues) }
         for ai in project.audios.indices { project.audios[ai].cues = shifted(project.audios[ai].cues) }
         scheduleAutosave()
-        showToast(L("Highlight shifted by %d ms", ms))
+        showToast(localized("Highlight shifted by %d ms", ms))
     }
 
     /// All subtitle texts in editing order: clips first, then audio tracks.
@@ -707,7 +774,7 @@ final class Editor: ObservableObject {
     func importSrt(_ text: String) {
         let cues = Srt.parse(text)
         guard !cues.isEmpty else {
-            showToast(L("No subtitles found in the file"))
+            showToast(localized("No subtitles found in the file"))
             return
         }
         pushUndo()
@@ -715,12 +782,12 @@ final class Editor: ObservableObject {
         for q in cues {
             guard let ci = clipIndex(at: q.start) else { continue }
             let off = offset(of: ci)
-            var l = q.shifted(-off)
+            var l = q.shifted(by: -off)
             l.end = min(l.end, project.clips[ci].duration)
             if l.end > l.start { project.clips[ci].cues.append(l) }
         }
         scheduleAutosave()
-        showToast(L("Loaded lines: %d", cues.count))
+        showToast(localized("Loaded lines: %d", cues.count))
     }
 
     // MARK: - Recognition
@@ -746,11 +813,11 @@ final class Editor: ObservableObject {
         if cueCount > 0 { pushUndo() }
         let clips = project.clips
         let prefs = self.prefs
-        runWork(WorkProgress(title: L("Speech recognition"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Speech recognition"), fraction: 0)) { [weak self] in
             var results: [UUID: [Cue]] = [:]
             for (n, i) in todo.enumerated() {
                 let clip = clips[i]
-                let tag = todo.count > 1 ? L("Part %d/%d: ", n + 1, todo.count) : ""
+                let tag = todo.count > 1 ? localized("Part %d/%d: ", n + 1, todo.count) : ""
                 let cues = try await Recognizer.transcribe(SpeechSource(clip: clip), engine: prefs.engine, localeID: prefs.speechLocale,
                                                            maxChars: prefs.maxChars) { msg, f in
                     Task { @MainActor in
@@ -771,14 +838,14 @@ final class Editor: ObservableObject {
                     self.seek(to: first.start + 0.001)
                 }
                 self.scheduleAutosave()
-                self.showToast(n == 0 ? L("No speech found") : L("Done: %d lines. Check and fix them.", n))
+                self.showToast(n == 0 ? localized("No speech found") : localized("Done: %d lines. Check and fix them.", n))
             }
         }
     }
 
     func downloadModel(then proceed: (() -> Void)? = nil) {
         let next = proceed
-        runWork(WorkProgress(title: L("Downloading the GigaAM model"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Downloading the GigaAM model"), fraction: 0)) { [weak self] in
             try await ModelStore.download { msg, f in
                 Task { @MainActor in
                     self?.work?.message = msg
@@ -788,7 +855,7 @@ final class Editor: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.modelInstalled = ModelStore.installed
-                self.showToast(L("The model is downloaded. Internet is no longer needed for recognition."))
+                self.showToast(localized("The model is downloaded. Internet is no longer needed for recognition."))
                 if let next {
                     // Run after the progress card closes.
                     Task { @MainActor in
@@ -826,7 +893,7 @@ final class Editor: ObservableObject {
         do {
             try FileManager.default.copyItem(at: url, to: MediaStore.url(for: file))
         } catch {
-            showToast(L("Could not read the sound"))
+            showToast(localized("Could not read the sound"))
             return
         }
         addTrack(file: file, name: url.deletingPathExtension().lastPathComponent, voice: false, start: nil)
@@ -838,7 +905,7 @@ final class Editor: ObservableObject {
             let dur = (try? await asset.load(.duration).seconds) ?? 0
             let hasAudio = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
             guard dur.isFinite, dur > 0.2, hasAudio else {
-                showToast(L("Could not read the sound"))
+                showToast(localized("Could not read the sound"))
                 try? FileManager.default.removeItem(at: MediaStore.url(for: file))
                 return
             }
@@ -852,7 +919,7 @@ final class Editor: ObservableObject {
             project.audios.append(a)
             selectedAudio = project.audios.count - 1
             clipsChanged()
-            if voice { showToast(L("You can create subtitles for the recording: \"Track subtitles\" → \"Create from speech\".")) }
+            if voice { showToast(localized("You can create subtitles for the recording: \"Track subtitles\" → \"Create from speech\".")) }
         }
     }
 
@@ -881,7 +948,7 @@ final class Editor: ObservableObject {
         pause()
         let track = project.audios[i]
         let prefs = self.prefs
-        runWork(WorkProgress(title: L("Subtitles for the track"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Subtitles for the track"), fraction: 0)) { [weak self] in
             let cues = try await Recognizer.transcribe(SpeechSource(track: track), engine: prefs.engine, localeID: prefs.speechLocale,
                                                        maxChars: prefs.maxChars) { msg, f in
                 Task { @MainActor in
@@ -896,8 +963,8 @@ final class Editor: ObservableObject {
                 self.project.audios[idx].subs = !cues.isEmpty
                 if let f = cues.first { self.seek(to: self.project.audios[idx].start + f.start + 0.001) }
                 self.scheduleAutosave()
-                self.showToast(cues.isEmpty ? L("No speech found")
-                               : L("Done: %d lines. They are shown instead of the video subtitles where the track plays.", cues.count))
+                self.showToast(cues.isEmpty ? localized("No speech found")
+                               : localized("Done: %d lines. They are shown instead of the video subtitles where the track plays.", cues.count))
             }
         }
     }
@@ -914,12 +981,12 @@ final class Editor: ObservableObject {
 
     func startRecording() {
         guard !project.clips.isEmpty else {
-            showToast(L("Add a video first"))
+            showToast(localized("Add a video first"))
             return
         }
         AVAudioApplication.requestRecordPermission { granted in
             Task { @MainActor in
-                if granted { self.beginRecording() } else { self.showToast(L("Without microphone access the voice cannot be recorded")) }
+                if granted { self.beginRecording() } else { self.showToast(localized("Without microphone access the voice cannot be recorded")) }
             }
         }
     }
@@ -948,7 +1015,7 @@ final class Editor: ObservableObject {
         } catch {
             recorder = nil
             restorePlaybackSession()
-            showToast(L("Could not start recording"))
+            showToast(localized("Could not start recording"))
         }
     }
 
@@ -981,10 +1048,10 @@ final class Editor: ObservableObject {
         guard let url = recordURL else { return }
         if elapsed > 0.3 {
             let n = project.audios.filter(\.voice).count + 1
-            addTrack(file: url.lastPathComponent, name: L("Voice %d", n), voice: true, start: recordStart)
+            addTrack(file: url.lastPathComponent, name: localized("Voice %d", n), voice: true, start: recordStart)
         } else {
             try? FileManager.default.removeItem(at: url)
-            showToast(L("The recording is too short"))
+            showToast(localized("The recording is too short"))
         }
     }
 
@@ -1016,27 +1083,27 @@ final class Editor: ObservableObject {
         saveNow()
         let p = project
         let st = style
-        runWork(WorkProgress(title: L("Creating video"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Creating video"), fraction: 0)) { [weak self] in
             let url = try await Exporter.export(project: p, style: st, quality: quality, fps: fps) { f in
                 Task { @MainActor in self?.work?.fraction = f }
             }
-            await MainActor.run { self?.work?.message = L("Saving to Photos…") }
+            await MainActor.run { self?.work?.message = localized("Saving to Photos…") }
             try await Exporter.saveToPhotos(url)
             try? FileManager.default.removeItem(at: url)
-            await MainActor.run { self?.showToast(L("Video saved to Photos")) }
+            await MainActor.run { self?.showToast(localized("Video saved to Photos")) }
         }
     }
 
     /// Quick 480p draft render with the export code, then playback.
     func checkResult() {
         guard !project.clips.isEmpty else {
-            showToast(L("Add a video first"))
+            showToast(localized("Add a video first"))
             return
         }
         pause()
         let p = project
         let st = style
-        runWork(WorkProgress(title: L("Check: draft preview"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Check: draft preview"), fraction: 0)) { [weak self] in
             let url = try await Exporter.export(project: p, style: st, quality: 480, fps: 24) { f in
                 Task { @MainActor in self?.work?.fraction = f }
             }

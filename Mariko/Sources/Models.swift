@@ -20,13 +20,13 @@ struct Cue: Codable, Identifiable, Equatable {
         self.wordStarts = wordStarts
     }
 
-    static func words(_ text: String) -> [String] {
+    static func words(in text: String) -> [String] {
         text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
     }
 
     /// Real word starts if the word count still matches, otherwise spread by word length.
     func resolvedWordStarts() -> [Double] {
-        let w = Cue.words(text)
+        let w = Cue.words(in: text)
         if w.isEmpty { return [] }
         if let ws = wordStarts, ws.count == w.count { return ws }
         let total = w.reduce(0) { $0 + max(1, $1.count) }
@@ -41,7 +41,7 @@ struct Cue: Codable, Identifiable, Equatable {
     }
 
     /// Index of the word being spoken at `t` (before the first word: the first one); -1 if no words.
-    func activeWord(at t: Double) -> Int {
+    func activeWordIndex(at t: Double) -> Int {
         let ws = resolvedWordStarts()
         if ws.isEmpty { return -1 }
         var idx = 0
@@ -49,27 +49,27 @@ struct Cue: Codable, Identifiable, Equatable {
         return idx
     }
 
-    mutating func shift(_ d: Double) {
+    mutating func shift(by d: Double) {
         start += d
         end += d
         if let ws = wordStarts { wordStarts = ws.map { $0 + d } }
     }
 
-    func shifted(_ d: Double) -> Cue {
+    func shifted(by d: Double) -> Cue {
         var c = self
         c.id = UUID()
-        c.shift(d)
+        c.shift(by: d)
         return c
     }
 
-    mutating func clampWords() {
+    mutating func clampWordStarts() {
         guard let ws = wordStarts else { return }
         wordStarts = ws.map { max(start, min(end - 0.000001, $0)) }
     }
 
     /// Splits after word k: self keeps the first part (until `at`), the second part is returned.
-    mutating func splitAfterWord(_ k: Int, at: Double) -> Cue {
-        let w = Cue.words(text)
+    mutating func split(afterWord k: Int, at: Double) -> Cue {
+        let w = Cue.words(in: text)
         let ws = resolvedWordStarts()
         let a = w.prefix(k).joined(separator: " ")
         let b = w.dropFirst(k).joined(separator: " ")
@@ -170,10 +170,10 @@ struct Clip: Codable, Identifiable, Equatable {
             if q.end <= local {
                 head.append(q)
             } else if q.start >= local {
-                tail.append(q.shifted(-local))
+                tail.append(q.shifted(by: -local))
             } else {
                 // A cue on the boundary stays in both parts.
-                var t = q.shifted(-local)
+                var t = q.shifted(by: -local)
                 t.start = 0
                 var h = q
                 h.end = local
@@ -190,7 +190,7 @@ struct Clip: Codable, Identifiable, Equatable {
     }
 
     /// Changes the speed; the source range stays, so the length and cues are rescaled.
-    mutating func changeSpeed(_ newSpeed: Double) {
+    mutating func setSpeed(_ newSpeed: Double) {
         let ns = max(0.25, min(4, newSpeed))
         let k = speed / ns
         duration *= k
@@ -207,12 +207,12 @@ struct Clip: Codable, Identifiable, Equatable {
         let shift = (newStart - srcStart) / speed
         srcStart = newStart
         duration = newDuration
-        if shift != 0 { for i in cues.indices { cues[i].shift(-shift) } }
+        if shift != 0 { for i in cues.indices { cues[i].shift(by: -shift) } }
         cues.removeAll { $0.end <= 0 || $0.start >= duration }
         for i in cues.indices {
             cues[i].start = max(0, cues[i].start)
             cues[i].end = min(duration, cues[i].end)
-            cues[i].clampWords()
+            cues[i].clampWordStarts()
         }
     }
 }
@@ -281,6 +281,24 @@ struct OverlayItem: Codable, Identifiable, Equatable {
 
     var url: URL { MediaStore.url(for: file) }
     var end: Double { start + duration }
+
+    /// The shortest window that can be left after trimming, in seconds.
+    static let minimumDuration = 0.3
+
+    /// Moves the left edge by `delta` seconds, keeping the right edge in place: the window starts later
+    /// (or earlier) both on the timeline and in its source file.
+    mutating func trimStart(by delta: Double) {
+        let d = max(-min(srcStart, start), min(duration - Self.minimumDuration, delta))
+        start += d
+        srcStart += d
+        duration -= d
+    }
+
+    /// Moves the right edge by `delta` seconds, within the source file and the timeline.
+    mutating func trimEnd(by delta: Double, timelineLength: Double) {
+        let longest = max(Self.minimumDuration, min(srcDuration - srcStart, timelineLength - start))
+        duration = max(Self.minimumDuration, min(longest, duration + delta))
+    }
 }
 
 /// Video filters: color ones are 4x5 matrices (rows R, G, B, A; offsets 0...255), styles are drawn by Core Image.
@@ -415,7 +433,7 @@ enum SmartCut {
         let e: Double
     }
 
-    static func norm(_ w: String) -> String {
+    static func normalizedWord(_ w: String) -> String {
         var n = w.lowercased().replacingOccurrences(of: "\u{0451}", with: "\u{0435}")
         n = String(n.unicodeScalars.filter { CharacterSet.letters.contains($0) || $0 == "-" }.map(Character.init))
         while n.hasPrefix("-") { n.removeFirst() }
@@ -423,21 +441,21 @@ enum SmartCut {
         return n
     }
 
-    static func wordLen(_ w: String) -> Double { 0.12 + 0.075 * Double(max(1, w.count)) }
+    static func estimatedDuration(ofWord w: String) -> Double { 0.12 + 0.075 * Double(max(1, w.count)) }
 
     /// Filler words in a clip's subtitles; two- and three-word phrases too.
     static func findFillers(_ cues: [Cue], enabled: Set<String>) -> [Hit] {
         var hits: [Hit] = []
         for (ci, c) in cues.enumerated() {
-            let w = Cue.words(c.text)
+            let w = Cue.words(in: c.text)
             let st = c.resolvedWordStarts()
             guard st.count == w.count, c.wordStarts != nil else { continue }
             var i = 0
             while i < w.count {
-                let one = norm(w[i])
+                let one = normalizedWord(w[i])
                 if one.isEmpty { i += 1; continue }
-                let two = i + 1 < w.count ? one + " " + norm(w[i + 1]) : nil
-                let three = (two != nil && i + 2 < w.count) ? two! + " " + norm(w[i + 2]) : nil
+                let two = i + 1 < w.count ? one + " " + normalizedWord(w[i + 1]) : nil
+                let three = (two != nil && i + 2 < w.count) ? two! + " " + normalizedWord(w[i + 2]) : nil
                 var take = 0
                 var name = ""
                 if let three, enabled.contains(three) { take = 3; name = three }
@@ -447,7 +465,7 @@ enum SmartCut {
                 if take == 0 { i += 1; continue }
                 let s = st[i]
                 let next = i + take < w.count ? st[i + take] : c.end
-                let e = min(next, s + wordLen(w[i..<(i + take)].joined()))
+                let e = min(next, s + estimatedDuration(ofWord: w[i..<(i + take)].joined()))
                 hits.append(Hit(cueIndex: ci, wordIdx: i, take: take, word: name, s: s, e: e))
                 i += take
             }
@@ -456,8 +474,8 @@ enum SmartCut {
     }
 
     /// Removes words from a cue's text and timings.
-    static func removeWords(_ c: inout Cue, idx: Int, take: Int) {
-        let w = Cue.words(c.text)
+    static func removeWords(from c: inout Cue, at idx: Int, count take: Int) {
+        let w = Cue.words(in: c.text)
         let st = c.resolvedWordStarts()
         guard st.count == w.count else { return }
         var words: [String] = []
@@ -473,7 +491,7 @@ enum SmartCut {
     }
 
     /// Glues overlapping ranges and drops too short ones; sorted.
-    static func normalize(_ input: [Range], minLen: Double) -> [Range] {
+    static func merged(_ input: [Range], minimumLength minLen: Double) -> [Range] {
         var out: [Range] = []
         for x in input.sorted(by: { $0.a < $1.a }) {
             if let l = out.last, x.a <= l.b { out[out.count - 1].b = max(l.b, x.b) } else { out.append(x) }
@@ -529,21 +547,21 @@ enum SmartCut {
             while i < cues.count {
                 let q = cues[i]
                 if q.start < r.b && q.end > r.a {
-                    let w = Cue.words(q.text)
+                    let w = Cue.words(in: q.text)
                     let st = q.resolvedWordStarts()
                     if !w.isEmpty && st.count == w.count {
                         var k = 0
                         while k < w.count && st[k] < mid { k += 1 }
                         if k == 0 {
                             cues[i].start = max(q.start, r.b)
-                            cues[i].clampWords()
+                            cues[i].clampWordStarts()
                         } else if k >= w.count {
                             cues[i].end = min(q.end, r.a)
                         } else {
                             var head = q
-                            var tail = head.splitAfterWord(k, at: r.a)
+                            var tail = head.split(afterWord: k, at: r.a)
                             tail.start = r.b
-                            tail.clampWords()
+                            tail.clampWordStarts()
                             cues[i] = head
                             cues.insert(tail, at: i + 1)
                             i += 1
@@ -830,6 +848,48 @@ struct Project: Codable, Identifiable {
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
 
+    /// Everything that needs a new composition (files, timing, sound). Filters, crop, transitions,
+    /// window looks, subtitles and stickers are left out: changing them only redraws the frames.
+    func compositionSignature() -> Data {
+        var p = self
+        p.name = ""
+        p.position = 0
+        p.savedAt = Date(timeIntervalSince1970: 0)
+        p.burn = true
+        p.quality = 0
+        p.stickers = []
+        for i in p.clips.indices {
+            p.clips[i].name = ""
+            p.clips[i].cues = []
+            p.clips[i].filter = 0
+            p.clips[i].filterPct = 0
+            p.clips[i].trans = 0
+            p.clips[i].transDur = 0
+            p.clips[i].cropL = 0
+            p.clips[i].cropT = 0
+            p.clips[i].cropR = 1
+            p.clips[i].cropB = 1
+        }
+        for i in p.audios.indices {
+            p.audios[i].cues = []
+            p.audios[i].subs = false
+            p.audios[i].name = ""
+        }
+        for i in p.overlays.indices {
+            p.overlays[i].name = ""
+            p.overlays[i].cx = 0
+            p.overlays[i].cy = 0
+            p.overlays[i].scale = 0
+            p.overlays[i].alpha = 0
+            p.overlays[i].shape = 0
+            p.overlays[i].filter = 0
+            p.overlays[i].filterPct = 0
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(p)) ?? Data()
+    }
+
     init(name: String, aspectIdx: Int = 0, quality: Int = 1080, fps: Int = 30) {
         self.name = name
         self.aspectIdx = aspectIdx
@@ -870,14 +930,14 @@ struct Project: Codable, Identifiable {
         for c in clips {
             for q in c.cues where q.end > q.start {
                 if subtitleOverride(at: off + (q.start + q.end) / 2) != nil { continue }
-                var g = q.shifted(off)
+                var g = q.shifted(by: off)
                 g.end = min(g.end, off + c.duration)
                 out.append(g)
             }
             off += c.duration
         }
         for a in audios where a.subs {
-            for q in a.cues where q.end > q.start { out.append(q.shifted(a.start)) }
+            for q in a.cues where q.end > q.start { out.append(q.shifted(by: a.start)) }
         }
         return out.sorted { $0.start < $1.start }
     }
@@ -973,4 +1033,9 @@ enum Srt {
         guard p.count == 3, let h = Double(p[0]), let m = Double(p[1]), let sec = Double(p[2]) else { return nil }
         return h * 3600 + m * 60 + sec
     }
+}
+
+extension Collection {
+    /// The element at `index`, or nil when the index is out of bounds.
+    subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil }
 }

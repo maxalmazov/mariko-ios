@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import Metal
 import Photos
 import UIKit
 
@@ -21,7 +22,7 @@ final class SubtitleTrack: @unchecked Sendable {
     func image(at t: Double, canvas size: CGSize) -> CIImage? {
         guard let idx = cues.firstIndex(where: { t >= $0.start && t < $0.end }) else { return nil }
         let cue = cues[idx]
-        let active = style.hlMode > 0 ? cue.activeWord(at: t) : -1
+        let active = style.hlMode > 0 ? cue.activeWordIndex(at: t) : -1
         let key = idx * 1000 + max(0, active + 1)
         lock.lock()
         if cacheSize != size {
@@ -200,7 +201,21 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         kCVPixelBufferIOSurfacePropertiesKey as String: [String: String](),
     ]
     private let queue = DispatchQueue(label: "mariko.compositor")
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let context: CIContext = {
+        if let device = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: device, options: [.cacheIntermediates: false, .priorityRequestLow: false])
+        }
+        return CIContext(options: [.cacheIntermediates: false])
+    }()
+    /// Bumped by `cancelAllPendingVideoCompositionRequests`: queued frames of an older generation are dropped.
+    private let generationLock = NSLock()
+    private var generation = 0
+
+    private var currentGeneration: Int {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return generation
+    }
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
@@ -224,9 +239,11 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
             let r = CGRect(x: m.crop[0] * w, y: (1 - m.crop[3]) * h, width: (m.crop[2] - m.crop[0]) * w, height: (m.crop[3] - m.crop[1]) * h)
             v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
         }
-        v = FilterRenderer.apply(m.filter, pct: m.filterPct, to: v)
+        // Scale to the output first: filters then work on at most the output size, not on a 4K source frame.
         let s = min(size.width / v.extent.width, size.height / v.extent.height)
         v = v.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        v = v.transformed(by: CGAffineTransform(translationX: -v.extent.minX, y: -v.extent.minY))
+        v = FilterRenderer.apply(m.filter, pct: m.filterPct, to: v)
         v = v.transformed(by: CGAffineTransform(translationX: (size.width - v.extent.width) / 2, y: (size.height - v.extent.height) / 2))
         let frame = CGRect(origin: .zero, size: size)
         let black = CIImage(color: .black).cropped(to: frame)
@@ -277,10 +294,11 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
             let r = CGRect(x: (v.extent.width - s) / 2, y: (v.extent.height - s) / 2, width: s, height: s)
             v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
         }
-        v = FilterRenderer.apply(o.filter, pct: o.filterPct, to: v)
         let targetW = max(8, size.width * o.scale)
         let s = targetW / v.extent.width
         v = v.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        v = v.transformed(by: CGAffineTransform(translationX: -v.extent.minX, y: -v.extent.minY))
+        v = FilterRenderer.apply(o.filter, pct: o.filterPct, to: v)
         let ext = v.extent
         if o.shape > 0 {
             let radius = o.shape == 2 ? min(ext.width, ext.height) / 2 : min(ext.width, ext.height) * 0.12
@@ -301,7 +319,13 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
     }
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        let started = currentGeneration
         queue.async { [self] in
+            // After a seek the player cancels what it asked for before: skip those frames instead of drawing them.
+            if started != currentGeneration {
+                request.finishCancelledRequest()
+                return
+            }
             autoreleasepool {
                 guard let inst = request.videoCompositionInstruction as? FrameInstruction,
                       let out = request.renderContext.newPixelBuffer() else {
@@ -334,7 +358,11 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         }
     }
 
-    func cancelAllPendingVideoCompositionRequests() {}
+    func cancelAllPendingVideoCompositionRequests() {
+        generationLock.lock()
+        generation += 1
+        generationLock.unlock()
+    }
 }
 
 /// Builds the playable/exportable composition from the timeline.
@@ -343,6 +371,30 @@ enum CompositionBuilder {
         let asset: AVMutableComposition
         let video: AVMutableVideoComposition
         let audioMix: AVAudioMix?
+        let layout: TrackLayout
+    }
+
+    /// Where every clip and window sits in the composition. Visual settings (filters, crop, transitions,
+    /// window position) can change without rebuilding the composition: only the instructions are made again.
+    struct TrackLayout {
+        struct MainSlot {
+            let range: CMTimeRange
+            let trackID: CMPersistentTrackID
+            let orientation: CGImagePropertyOrientation
+            let clipIndex: Int
+        }
+
+        struct OverlaySlot {
+            let range: CMTimeRange
+            let trackID: CMPersistentTrackID
+            let orientation: CGImagePropertyOrientation
+            let overlayIndex: Int
+        }
+
+        var mains: [MainSlot] = []
+        var overlays: [OverlaySlot] = []
+        /// Length of the whole composition: the instructions must reach it, or the player refuses the item.
+        var end: CMTime = .zero
     }
 
     static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {
@@ -367,7 +419,7 @@ enum CompositionBuilder {
             throw EditorError.exportFailed
         }
         var aTrack: AVMutableCompositionTrack?
-        var mains: [(range: CMTimeRange, layer: MainLayer)] = []
+        var layout = TrackLayout()
         var cursor = CMTime.zero
         for (i, clip) in clips.enumerated() {
             let asset = AVURLAsset(url: clip.url)
@@ -389,21 +441,15 @@ enum CompositionBuilder {
             if target != srcRange.duration {
                 vTrack.scaleTimeRange(CMTimeRange(start: cursor, duration: srcRange.duration), toDuration: target)
             }
-            let next = i + 1 < clips.count ? clips[i + 1] : nil
-            let layer = MainLayer(trackID: vTrack.trackID, orientation: orientation(transform),
-                                  crop: [clip.cropL, clip.cropT, clip.cropR, clip.cropB],
-                                  filter: clip.filter, filterPct: clip.filterPct,
-                                  clipStart: cursor.seconds, clipDuration: target.seconds,
-                                  inMode: clip.trans, inLength: clip.transDur,
-                                  outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0)
-            mains.append((CMTimeRange(start: cursor, duration: target), layer))
+            layout.mains.append(.init(range: CMTimeRange(start: cursor, duration: target), trackID: vTrack.trackID,
+                                      orientation: orientation(transform), clipIndex: i))
             cursor = cursor + target
         }
         let total = cursor
 
         // Windows over the video: each on its own track, trimmed to the timeline.
-        var overlayLayers: [(range: CMTimeRange, layer: OverlayLayer, item: OverlayItem, audio: AVMutableCompositionTrack?)] = []
-        for o in project.overlays {
+        var overlayAudio: [(item: OverlayItem, audio: AVMutableCompositionTrack)] = []
+        for (index, o) in project.overlays.enumerated() {
             let start = max(0, o.start)
             let len = min(o.duration, total.seconds - start, o.srcDuration - o.srcStart)
             guard len > 0.05 else { continue }
@@ -413,43 +459,14 @@ enum CompositionBuilder {
             let transform = try await src.load(.preferredTransform)
             let range = CMTimeRange(start: cm(o.srcStart), duration: cm(len))
             try t.insertTimeRange(range, of: src, at: cm(start))
-            var at: AVMutableCompositionTrack?
             if let a = try await asset.loadTracks(withMediaType: .audio).first,
                let track = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                 try track.insertTimeRange(range, of: a, at: cm(start))
-                at = track
+                overlayAudio.append((o, track))
             }
-            let layer = OverlayLayer(trackID: t.trackID, orientation: orientation(transform), cx: o.cx, cy: o.cy,
-                                     scale: o.scale, alpha: o.alpha, shape: o.shape, filter: o.filter, filterPct: o.filterPct)
-            overlayLayers.append((CMTimeRange(start: cm(start), duration: cm(len)), layer, o, at))
+            layout.overlays.append(.init(range: CMTimeRange(start: cm(start), duration: cm(len)), trackID: t.trackID,
+                                         orientation: orientation(transform), overlayIndex: index))
         }
-
-        // Instructions: split the timeline at every clip and window border, tiling without gaps.
-        var instructions: [FrameInstruction] = []
-        for m in mains {
-            let a = ticks(m.range.start), b = ticks(m.range.end)
-            var cuts = Set([a, b])
-            for o in overlayLayers {
-                for x in [ticks(o.range.start), ticks(o.range.end)] where x > a && x < b { cuts.insert(x) }
-            }
-            let sorted = cuts.sorted()
-            for k in 0..<(sorted.count - 1) {
-                let r = CMTimeRange(start: CMTime(value: sorted[k], timescale: scale), end: CMTime(value: sorted[k + 1], timescale: scale))
-                if r.duration.value <= 0 { continue }
-                let mid = r.start.seconds + r.duration.seconds / 2
-                let active = overlayLayers.filter { mid >= $0.range.start.seconds && mid < $0.range.end.seconds }.map(\.layer)
-                instructions.append(FrameInstruction(timeRange: r, main: m.layer, overlays: active, subtitles: subtitles, stickers: stickers))
-            }
-        }
-        let video = AVMutableVideoComposition()
-        video.customVideoCompositorClass = MarikoCompositor.self
-        // HDR / Dolby Vision sources are tone-mapped to SDR BT.709: the compositor and the export work in SDR.
-        video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        video.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        video.renderSize = renderSize
-        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
-        video.instructions = instructions
 
         // Sound: the video's own track plus added tracks and windows, never longer than the video.
         var params: [AVMutableAudioMixInputParameters] = []
@@ -492,9 +509,8 @@ enum CompositionBuilder {
             p.audioTapProcessor = AudioTap.make(kind: a.fx, gain: max(1, vol))
             params.append(p)
         }
-        for o in overlayLayers {
-            guard let t = o.audio else { continue }
-            let p = AVMutableAudioMixInputParameters(track: t)
+        for o in overlayAudio {
+            let p = AVMutableAudioMixInputParameters(track: o.audio)
             let vol = o.item.volPct / 100
             p.setVolume(Float(min(1, vol)), at: .zero)
             p.audioTapProcessor = AudioTap.make(kind: 0, gain: max(1, vol))
@@ -502,7 +518,60 @@ enum CompositionBuilder {
         }
         let mix = AVMutableAudioMix()
         mix.inputParameters = params
-        return Built(asset: comp, video: video, audioMix: params.isEmpty ? nil : mix)
+        layout.end = comp.duration
+        let video = videoComposition(project: project, layout: layout, renderSize: renderSize, fps: fps,
+                                     subtitles: subtitles, stickers: stickers)
+        return Built(asset: comp, video: video, audioMix: params.isEmpty ? nil : mix, layout: layout)
+    }
+
+    /// Instructions for the current visual settings: the timeline is split at every clip and window border,
+    /// tiled without gaps up to the end of the composition.
+    static func videoComposition(project: Project, layout: TrackLayout, renderSize: CGSize, fps: Int,
+                                 subtitles: SubtitleTrack?, stickers: StickerTrack?) -> AVMutableVideoComposition {
+        let clips = project.clips
+        let overlays: [(range: CMTimeRange, layer: OverlayLayer)] = layout.overlays.compactMap { slot in
+            guard project.overlays.indices.contains(slot.overlayIndex) else { return nil }
+            let o = project.overlays[slot.overlayIndex]
+            return (slot.range, OverlayLayer(trackID: slot.trackID, orientation: slot.orientation, cx: o.cx, cy: o.cy,
+                                             scale: o.scale, alpha: o.alpha, shape: o.shape, filter: o.filter, filterPct: o.filterPct))
+        }
+        let endTicks = ticks(layout.end)
+        var instructions: [FrameInstruction] = []
+        for (n, slot) in layout.mains.enumerated() where clips.indices.contains(slot.clipIndex) {
+            let clip = clips[slot.clipIndex]
+            let next = slot.clipIndex + 1 < clips.count ? clips[slot.clipIndex + 1] : nil
+            let layer = MainLayer(trackID: slot.trackID, orientation: slot.orientation,
+                                  crop: [clip.cropL, clip.cropT, clip.cropR, clip.cropB],
+                                  filter: clip.filter, filterPct: clip.filterPct,
+                                  clipStart: slot.range.start.seconds, clipDuration: slot.range.duration.seconds,
+                                  inMode: clip.trans, inLength: clip.transDur,
+                                  outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0)
+            let a = ticks(slot.range.start)
+            var b = ticks(slot.range.end)
+            if n == layout.mains.count - 1 { b = max(b, endTicks) }
+            var cuts = Set([a, b])
+            for o in overlays {
+                for x in [ticks(o.range.start), ticks(o.range.end)] where x > a && x < b { cuts.insert(x) }
+            }
+            let sorted = cuts.sorted()
+            for k in 0..<(sorted.count - 1) {
+                let r = CMTimeRange(start: CMTime(value: sorted[k], timescale: scale), end: CMTime(value: sorted[k + 1], timescale: scale))
+                if r.duration.value <= 0 { continue }
+                let mid = r.start.seconds + r.duration.seconds / 2
+                let active = overlays.filter { mid >= $0.range.start.seconds && mid < $0.range.end.seconds }.map(\.layer)
+                instructions.append(FrameInstruction(timeRange: r, main: layer, overlays: active, subtitles: subtitles, stickers: stickers))
+            }
+        }
+        let video = AVMutableVideoComposition()
+        video.customVideoCompositorClass = MarikoCompositor.self
+        // HDR / Dolby Vision sources are tone-mapped to SDR BT.709: the compositor and the export work in SDR.
+        video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        video.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        video.renderSize = renderSize
+        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        video.instructions = instructions
+        return video
     }
 }
 

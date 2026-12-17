@@ -84,7 +84,7 @@ enum SubtitleRenderer {
         let stroke: CGFloat = s.outline ? ts * 0.14 : 0
         let pad = ts * 0.35
         let maxTextW = max(60, W * CGFloat(s.maxWidthPct) / 100 - 2 * pad - stroke)
-        let words = Cue.words(trimmed)
+        let words = Cue.words(in: trimmed)
         let mode = s.hlMode
         let hl = mode > 0 && active >= 0 && !words.isEmpty
         let act = min(max(active, 0), max(0, words.count - 1))

@@ -16,9 +16,9 @@ keys = set()
 cyrillic = []
 for f in sources:
     text = f.read_text(encoding="utf-8")
-    for m in re.finditer(r'\bL\("((?:[^"\\]|\\.)*)"', text):
+    for m in re.finditer(r'\blocalized\("((?:[^"\\]|\\.)*)"', text):
         keys.add(unescape(m.group(1)))
-    # Arrays whose items are passed through L() at runtime.
+    # Arrays whose items are passed through localized() at runtime.
     for m in re.finditer(r'static let (?:names|templateNames|highlightNames|aspectLabels|aspectDescriptions|descriptions|titles|colorNames|styleNames|lengthNames|themeNames|themeDescriptions)\s*=\s*\[(.*?)\]', text, re.S):
         keys.update(unescape(k) for k in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)))
     for m in re.finditer(r'static let fonts: \[\(String, String\)\] = \[(.*?)\n    \]', text, re.S):

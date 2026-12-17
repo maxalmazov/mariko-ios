@@ -48,13 +48,13 @@ struct EditorView: View {
             ed.addOverlays(items)
             overlayItems = []
         }
-        .alert(ed.pendingCuts.map { p in p.pauses ? L("Cut %d pauses?", p.count) : L("Cut %d pieces?", p.count) } ?? "",
+        .alert(ed.pendingCuts.map { p in p.pauses ? localized("Cut %d pauses?", p.count) : localized("Cut %d pieces?", p.count) } ?? "",
                isPresented: Binding(get: { ed.pendingCuts != nil }, set: { if !$0 { ed.pendingCuts = nil } })) {
-            Button(L("Cut"), role: .destructive) { if let p = ed.pendingCuts { ed.applyCuts(p) } }
-            Button(L("No need"), role: .cancel) { ed.pendingCuts = nil }
+            Button(localized("Cut"), role: .destructive) { if let p = ed.pendingCuts { ed.applyCuts(p) } }
+            Button(localized("No need"), role: .cancel) { ed.pendingCuts = nil }
         } message: {
             if let p = ed.pendingCuts {
-                Text(verbatim: L("%@ s of %@ will go away (%d%%). Sound and subtitles move by themselves; music, voice and windows are pulled together too.",
+                Text(verbatim: localized("%@ s of %@ will go away (%d%%). Sound and subtitles move by themselves; music, voice and windows are pulled together too.",
                                  String(format: "%.1f", p.seconds).replacingOccurrences(of: ".", with: ","), TimeFmt.clock(ed.total),
                                  Int((p.seconds * 100 / max(0.1, ed.total)).rounded())))
             }
@@ -89,26 +89,26 @@ struct EditorView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: ed.toast)
-        .alert(L("The accurate model is not downloaded"), isPresented: Binding(get: { ed.modelOffer != nil }, set: { if !$0 { ed.modelOffer = nil } })) {
-            Button(L("Download")) {
+        .alert(localized("The accurate model is not downloaded"), isPresented: Binding(get: { ed.modelOffer != nil }, set: { if !$0 { ed.modelOffer = nil } })) {
+            Button(localized("Download")) {
                 let next = ed.modelOffer
                 ed.modelOffer = nil
                 ed.downloadModel(then: next)
             }
-            Button(L("Use the built-in one for now")) {
+            Button(localized("Use the built-in one for now")) {
                 let next = ed.modelOffer
                 ed.modelOffer = nil
                 next?()
             }
-            Button(L("Don't ask again")) {
+            Button(localized("Don't ask again")) {
                 let next = ed.modelOffer
                 ed.modelOffer = nil
                 ed.prefs.skipModelOffer = true
                 next?()
             }
-            Button(L("Cancel"), role: .cancel) { ed.modelOffer = nil }
+            Button(localized("Cancel"), role: .cancel) { ed.modelOffer = nil }
         } message: {
-            Text(verbatim: L("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."))
+            Text(verbatim: localized("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."))
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
@@ -141,9 +141,9 @@ struct EditorView: View {
                 .disabled(!ed.canUndo)
             IconButton(icon: "ic_video", tint: Theme.accent) { ed.checkResult() }
             IconButton(icon: "ic_settings") { showSettings = true }
-            PrimaryButton(label: L("Export")) {
+            PrimaryButton(label: localized("Export")) {
                 guard !ed.project.clips.isEmpty else {
-                    ed.showToast(L("Add a video first"))
+                    ed.showToast(localized("Add a video first"))
                     return
                 }
                 ed.pause()
@@ -158,15 +158,15 @@ struct EditorView: View {
 
     private var controls: some View {
         HStack(spacing: 0) {
-            MText("\(TimeFmt.tenths(ed.pos)) / \(TimeFmt.clock(ed.total))", size: 13, color: Theme.text2)
+            TimeLabel(clock: ed.clock, total: ed.total)
                 .monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
             IconButton(icon: ed.playing ? "ic_pause" : "ic_play") { ed.togglePlay() }
             HStack {
                 Spacer(minLength: 0)
-                Chip(label: L("Format: %@", L(OutputSpec.aspectLabels[ed.project.aspectIdx])), size: 13, height: 32) {
-                    ed.sheet = ActionSheetContent(title: L("Frame format"), actions: OutputSpec.aspectDescriptions.indices.map { i in
-                        SheetAction(icon: "ic_crop", title: L(OutputSpec.aspectDescriptions[i]), selected: i == ed.project.aspectIdx) {
+                Chip(label: localized("Format: %@", localized(OutputSpec.aspectLabels[ed.project.aspectIdx])), size: 13, height: 32) {
+                    ed.sheet = ActionSheetContent(title: localized("Frame format"), actions: OutputSpec.aspectDescriptions.indices.map { i in
+                        SheetAction(icon: "ic_crop", title: localized(OutputSpec.aspectDescriptions[i]), selected: i == ed.project.aspectIdx) {
                             ed.setAspect(i)
                         }
                     })
@@ -181,13 +181,13 @@ struct EditorView: View {
 
     /// "Gallery" or "Files": rare formats (AVI, MKV, WMV…) usually live in Files.
     private func chooseSource(overlay: Bool) {
-        ed.sheet = ActionSheetContent(title: overlay ? L("Video over the main one") : L("Add video"), actions: [
-            SheetAction(icon: "ic_video", title: L("From the gallery"), subtitle: L("Photos and videos on the phone")) {
+        ed.sheet = ActionSheetContent(title: overlay ? localized("Video over the main one") : localized("Add video"), actions: [
+            SheetAction(icon: "ic_video", title: localized("From the gallery"), subtitle: localized("Photos and videos on the phone")) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                     if overlay { showOverlayPicker = true } else { showPicker = true }
                 }
             },
-            SheetAction(icon: "ic_list", title: L("From files"), subtitle: L("Any format: MP4, MOV, MKV, AVI, WebM, WMV…")) {
+            SheetAction(icon: "ic_list", title: localized("From files"), subtitle: localized("Any format: MP4, MOV, MKV, AVI, WebM, WMV…")) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                     filesForOverlay = overlay
                     showFiles = true
@@ -204,12 +204,12 @@ struct EditorView: View {
                           onPickOverlay: { chooseSource(overlay: true) })
             } else {
                 HStack(spacing: 0) {
-                    ToolItem(icon: "ic_video", label: L("Video")) { ed.panel = .video }
-                    ToolItem(icon: "ic_text", label: L("Subtitles")) { ed.panel = .captions }
-                    ToolItem(icon: "ic_music", label: L("Sound")) { ed.panel = .sound }
-                    ToolItem(icon: "ic_overlay", label: L("Overlay")) { ed.panel = .overlay }
-                    ToolItem(icon: "ic_sticker", label: L("Stickers")) { ed.panel = .stickers }
-                    ToolItem(icon: "ic_filter", label: L("Filters")) { ed.panel = .filters }
+                    ToolItem(icon: "ic_video", label: localized("Video")) { ed.panel = .video }
+                    ToolItem(icon: "ic_text", label: localized("Subtitles")) { ed.panel = .captions }
+                    ToolItem(icon: "ic_music", label: localized("Sound")) { ed.panel = .sound }
+                    ToolItem(icon: "ic_overlay", label: localized("Overlay")) { ed.panel = .overlay }
+                    ToolItem(icon: "ic_sticker", label: localized("Stickers")) { ed.panel = .stickers }
+                    ToolItem(icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters }
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 4)
@@ -250,7 +250,7 @@ struct WorkOverlay: View {
                 HStack {
                     Spacer()
                     Button(action: onCancel) {
-                        MText(L("Cancel"), size: 15, color: Theme.accent, bold: true)
+                        MText(localized("Cancel"), size: 15, color: Theme.accent, bold: true)
                             .frame(minHeight: 44)
                     }
                 }
@@ -273,7 +273,7 @@ struct CheckPlayerView: View {
         VStack(spacing: 0) {
             HStack {
                 IconButton(icon: "ic_close") { onClose() }
-                MText(L("Check (draft quality, as in the final video)"), size: 15, bold: true)
+                MText(localized("Check (draft quality, as in the final video)"), size: 15, bold: true)
                 Spacer()
             }
             .padding(.horizontal, 4)
@@ -287,5 +287,15 @@ struct CheckPlayerView: View {
             p.play()
         }
         .onDisappear { player?.pause() }
+    }
+}
+
+/// Current time / length, following the playhead live.
+struct TimeLabel: View {
+    @ObservedObject var clock: Clock
+    let total: Double
+
+    var body: some View {
+        MText("\(TimeFmt.tenths(clock.t)) / \(TimeFmt.clock(total))", size: 13, color: Theme.text2)
     }
 }

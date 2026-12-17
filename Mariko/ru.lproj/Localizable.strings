@@ -567,3 +567,5 @@
 "iOS does not support this video codec." = "iOS не поддерживает этот видеокодек.";
 "none" = "нет";
 "© 1917–%d Mariko. Property of the author." = "© 1917–%d Mariko. Собственность автора.";
+"The preview could not start: %@" = "Предпросмотр не запустился: %@";
+"Unknown error" = "Неизвестная ошибка";

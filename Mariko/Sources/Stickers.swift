@@ -204,12 +204,12 @@ enum StickerStore {
             if let i = StickerArt.animated.firstIndex(of: String(key.dropFirst(2))), data.animatedTitles.indices.contains(i) {
                 return data.animatedTitles[i]
             }
-            return L("Animated sticker")
+            return localized("Animated sticker")
         case "g:": return "GIF"
-        case "t:": return L("Caption")
-        case "e:": return L("Emoji")
-        case "v:": return L("Sticker")
-        default: return L("Own picture")
+        case "t:": return localized("Caption")
+        case "e:": return localized("Emoji")
+        case "v:": return localized("Sticker")
+        default: return localized("Own picture")
         }
     }
 }

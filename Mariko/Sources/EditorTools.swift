@@ -74,12 +74,12 @@ extension Editor {
         guard !project.clips.isEmpty else { return }
         pause()
         let clips = project.clips
-        runWork(WorkProgress(title: L("Looking for pauses"), fraction: 0)) { [weak self] in
+        runWork(WorkProgress(title: localized("Looking for pauses"), fraction: 0)) { [weak self] in
             var found: [UUID: [SmartCut.Range]] = [:]
             for (i, c) in clips.enumerated() {
                 try Task.checkCancellation()
                 await MainActor.run {
-                    self?.work?.message = L("Listening: part %d of %d", i + 1, clips.count)
+                    self?.work?.message = localized("Listening: part %d of %d", i + 1, clips.count)
                     self?.work?.fraction = Double(i) / Double(clips.count)
                 }
                 guard c.hasAudio else { continue }
@@ -96,7 +96,7 @@ extension Editor {
     /// Filler words in the subtitles with their counts (clear fillers first, then the "by meaning" ones).
     func fillerChoice() -> FillerChoice? {
         guard cueCount > 0 else {
-            showToast(L("Create subtitles first: filler words are found in them"))
+            showToast(localized("Create subtitles first: filler words are found in them"))
             return nil
         }
         var counts: [String: Int] = [:]
@@ -104,7 +104,7 @@ extension Editor {
             for h in SmartCut.findFillers(c.cues, enabled: SmartCut.all) { counts[h.word, default: 0] += 1 }
         }
         if counts.isEmpty {
-            showToast(L("No filler words found in the subtitles"))
+            showToast(localized("No filler words found in the subtitles"))
             return nil
         }
         let words = counts.keys.sorted { x, y in
@@ -131,13 +131,13 @@ extension Editor {
         var n = 0
         var secs = 0.0
         for (id, rs) in found {
-            let r = SmartCut.normalize(rs, minLen: 0.15)
+            let r = SmartCut.merged(rs, minimumLength: 0.15)
             norm[id] = r
             n += r.count
             secs += r.reduce(0) { $0 + $1.b - $1.a }
         }
         if n == 0 {
-            showToast(L("Nothing suitable found"))
+            showToast(localized("Nothing suitable found"))
             return
         }
         pendingCuts = PendingCuts(ranges: norm, count: n, seconds: secs, pauses: pauses, fillers: fillers)
@@ -151,7 +151,7 @@ extension Editor {
             for ci in project.clips.indices {
                 var cues = project.clips[ci].cues
                 let hits = SmartCut.findFillers(cues, enabled: en)
-                for h in hits.reversed() { SmartCut.removeWords(&cues[h.cueIndex], idx: h.wordIdx, take: h.take) }
+                for h in hits.reversed() { SmartCut.removeWords(from: &cues[h.cueIndex], at: h.wordIdx, count: h.take) }
                 cues.removeAll { $0.text.trimmingCharacters(in: .whitespaces).isEmpty }
                 project.clips[ci].cues = cues
             }
@@ -196,7 +196,7 @@ extension Editor {
         pos = min(pos, max(0, total - 0.001))
         pendingCuts = nil
         clipsChanged()
-        showToast(L("Pieces cut: %d, shorter by %@ s", pieces, String(format: "%.1f", removed).replacingOccurrences(of: ".", with: ",")))
+        showToast(localized("Pieces cut: %d, shorter by %@ s", pieces, String(format: "%.1f", removed).replacingOccurrences(of: ".", with: ",")))
     }
 
     /// After cutting [g, g+len) everything later moves to the left.
@@ -226,15 +226,15 @@ extension Editor {
 
     func addOverlays(sources items: [VideoSource]) {
         guard !items.isEmpty, !project.clips.isEmpty else {
-            if project.clips.isEmpty { showToast(L("Add a video first")) }
+            if project.clips.isEmpty { showToast(localized("Add a video first")) }
             return
         }
         pause()
-        runWork(WorkProgress(title: L("Adding video"))) { [weak self] in
+        runWork(WorkProgress(title: localized("Adding video"))) { [weak self] in
             var added: [Clip] = []
             for item in items {
                 do {
-                    added.append(try await Editor.loadClip(item, name: L("Window")) { msg, f in
+                    added.append(try await Editor.loadClip(item, name: localized("Window")) { msg, f in
                         Task { @MainActor in
                             self?.work?.message = msg
                             self?.work?.fraction = f
@@ -257,7 +257,7 @@ extension Editor {
                 }
                 self.selectedOverlay = self.project.overlays.count - 1
                 self.clipsChanged()
-                self.showToast(L("Drag the window on the video; pinch to resize."))
+                self.showToast(localized("Drag the window on the video; pinch to resize."))
             }
         }
     }
@@ -283,7 +283,7 @@ extension Editor {
         let o = project.overlays[i]
         let off = pos - o.start
         guard off > 0.3, off < o.duration - 0.3 else {
-            showToast(L("Put the playhead inside the window, away from its edges"))
+            showToast(localized("Put the playhead inside the window, away from its edges"))
             return
         }
         pushUndo()

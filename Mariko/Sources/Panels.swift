@@ -11,12 +11,12 @@ struct PanelHost: View {
 
     private var title: String {
         switch panel {
-        case .video: return L("Video")
-        case .sound: return L("Sound")
-        case .overlay: return L("Video overlay")
-        case .filters: return L("Filters")
-        case .stickers: return L("Stickers")
-        default: return L("Subtitles")
+        case .video: return localized("Video")
+        case .sound: return localized("Sound")
+        case .overlay: return localized("Video overlay")
+        case .filters: return localized("Filters")
+        case .stickers: return localized("Stickers")
+        default: return localized("Subtitles")
         }
     }
 
@@ -76,7 +76,7 @@ struct SubTabs<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Segmented(names: [L("Text and timing"), L("Style")], selected: tab) { k in
+            Segmented(names: [localized("Text and timing"), localized("Style")], selected: tab) { k in
                 hideKeyboard()
                 ed.panel = k == 0 ? .captions : .style
             }
@@ -109,10 +109,10 @@ struct CaptionsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if ed.cueCount == 0 {
-                MText(L("No subtitles yet. The app recognizes speech right on the phone."), size: 13, color: Theme.text2)
-                PrimaryButton(label: L("Create subtitles from speech"), height: 46, fullWidth: true) { askRecognize() }
+                MText(localized("No subtitles yet. The app recognizes speech right on the phone."), size: 13, color: Theme.text2)
+                PrimaryButton(label: localized("Create subtitles from speech"), height: 46, fullWidth: true) { askRecognize() }
             }
-            TextField("", text: $draft, prompt: Text(verbatim: L("No subtitle here — tap \"Add\"")).foregroundColor(Theme.text2), axis: .vertical)
+            TextField("", text: $draft, prompt: Text(verbatim: localized("No subtitle here — tap \"Add\"")).foregroundColor(Theme.text2), axis: .vertical)
                 .font(AppFont.regular(16))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1...3)
@@ -130,49 +130,49 @@ struct CaptionsPanel: View {
                 .onAppear { syncDraft() }
 
             HStack(spacing: 8) {
-                BigAction(icon: "ic_add", label: L("Add")) { ed.addCue(); syncDraft(); editing = true }
-                BigAction(icon: "ic_cut", label: L("Split")) { ed.splitCue(); syncDraft() }
-                BigAction(icon: "ic_delete", label: L("Delete"), danger: true) { ed.deleteCue(); syncDraft() }
+                BigAction(icon: "ic_add", label: localized("Add")) { ed.addCue(); syncDraft(); editing = true }
+                BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitCue(); syncDraft() }
+                BigAction(icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteCue(); syncDraft() }
             }
 
             if let r = ed.activeCue {
                 let q = ed.cue(r)
                 VStack(alignment: .leading, spacing: 6) {
-                    MText(L("Subtitle timing — drag the edges on the track or adjust with the buttons"), size: 11, color: Theme.text2)
-                    timingRow(L("Start"), q.start, start: true)
-                    timingRow(L("End"), q.end, start: false)
+                    MText(localized("Subtitle timing — drag the edges on the track or adjust with the buttons"), size: 11, color: Theme.text2)
+                    timingRow(localized("Start"), q.start, start: true)
+                    timingRow(localized("End"), q.end, start: false)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
             }
 
-            SwitchRow(title: L("Show subtitles on the video"),
-                      subtitle: ed.project.burn ? L("They will be burned into the final video") : L("The final video will have no subtitles"),
+            SwitchRow(title: localized("Show subtitles on the video"),
+                      subtitle: ed.project.burn ? localized("They will be burned into the final video") : localized("The final video will have no subtitles"),
                       isOn: Binding(get: { ed.project.burn }, set: { ed.project.burn = $0; ed.scheduleAutosave() }))
-            ActionChip(icon: "ic_list", label: L("More: list, all text, .srt, word shift…")) { moreSheet() }
+            ActionChip(icon: "ic_list", label: localized("More: list, all text, .srt, word shift…")) { moreSheet() }
         }
         .sheet(isPresented: $showList) { CueListView(ed: ed) }
         .sheet(isPresented: $editAll) { allTextEditor }
-        .alert(L("Word highlight shift"), isPresented: $shiftOpen) {
-            Button(L("Earlier by 100 ms")) { ed.shiftWords(ms: -100) }
-            Button(L("Later by 100 ms")) { ed.shiftWords(ms: 100) }
-            Button(L("Cancel"), role: .cancel) {}
+        .alert(localized("Word highlight shift"), isPresented: $shiftOpen) {
+            Button(localized("Earlier by 100 ms")) { ed.shiftWords(ms: -100) }
+            Button(localized("Later by 100 ms")) { ed.shiftWords(ms: 100) }
+            Button(localized("Cancel"), role: .cancel) {}
         } message: {
-            Text(verbatim: L("If the highlighted word runs ahead of the voice, shift it later. If it lags, shift it earlier."))
+            Text(verbatim: localized("If the highlighted word runs ahead of the voice, shift it later. If it lags, shift it earlier."))
         }
-        .alert(L("Delete all subtitles?"), isPresented: $confirmClear) {
-            Button(L("Delete"), role: .destructive) { ed.clearAllCues(); syncDraft() }
-            Button(L("Cancel"), role: .cancel) {}
+        .alert(localized("Delete all subtitles?"), isPresented: $confirmClear) {
+            Button(localized("Delete"), role: .destructive) { ed.clearAllCues(); syncDraft() }
+            Button(localized("Cancel"), role: .cancel) {}
         }
-        .alert(L("Subtitles already exist"), isPresented: $confirmRecognize) {
+        .alert(localized("Subtitles already exist"), isPresented: $confirmRecognize) {
             if ed.project.clips.contains(where: { $0.cues.isEmpty }) {
-                Button(L("Only new parts")) { ed.recognize(replaceAll: false) }
+                Button(localized("Only new parts")) { ed.recognize(replaceAll: false) }
             }
-            Button(L("Replace all")) { ed.recognize(replaceAll: true) }
-            Button(L("Cancel"), role: .cancel) {}
+            Button(localized("Replace all")) { ed.recognize(replaceAll: true) }
+            Button(localized("Cancel"), role: .cancel) {}
         } message: {
-            Text(verbatim: L("Current subtitles (and your edits) will be created again. You can undo with the arrow at the top."))
+            Text(verbatim: localized("Current subtitles (and your edits) will be created again. You can undo with the arrow at the top."))
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { r in
             if case .success(let url) = r {
@@ -200,8 +200,8 @@ struct CaptionsPanel: View {
             MText(label, size: 13, color: Theme.text2).frame(width: 64, alignment: .leading)
             MText(TimeFmt.precise(value), size: 15, bold: true).monospacedDigit()
             Spacer(minLength: 0)
-            Chip(label: L("−0.1 s")) { ed.nudge(start: start, delta: -0.1) }
-            Chip(label: L("+0.1 s")) { ed.nudge(start: start, delta: 0.1) }
+            Chip(label: localized("−0.1 s")) { ed.nudge(start: start, delta: -0.1) }
+            Chip(label: localized("+0.1 s")) { ed.nudge(start: start, delta: 0.1) }
         }
     }
 
@@ -210,19 +210,19 @@ struct CaptionsPanel: View {
     }
 
     private func moreSheet() {
-        ed.sheet = ActionSheetContent(title: L("Subtitles"), actions: [
-            SheetAction(icon: "ic_list", title: L("List of all subtitles"), subtitle: L("Jump to any place")) { showList = true },
-            SheetAction(icon: "ic_text", title: L("Edit all text"), subtitle: L("In one field")) {
+        ed.sheet = ActionSheetContent(title: localized("Subtitles"), actions: [
+            SheetAction(icon: "ic_list", title: localized("List of all subtitles"), subtitle: localized("Jump to any place")) { showList = true },
+            SheetAction(icon: "ic_text", title: localized("Edit all text"), subtitle: localized("In one field")) {
                 allText = ed.allTexts.joined(separator: "\n")
                 editAll = true
             },
-            SheetAction(icon: "ic_forward", title: L("Word highlight shift"), subtitle: L("Highlight earlier or later")) { shiftOpen = true },
-            SheetAction(icon: "ic_save", title: L("Save .srt"), subtitle: L("Subtitle file")) {
-                if ed.cueCount == 0 { ed.showToast(L("No subtitles")) } else { srtFile = SrtDocument(text: ed.srtText()) }
+            SheetAction(icon: "ic_forward", title: localized("Word highlight shift"), subtitle: localized("Highlight earlier or later")) { shiftOpen = true },
+            SheetAction(icon: "ic_save", title: localized("Save .srt"), subtitle: localized("Subtitle file")) {
+                if ed.cueCount == 0 { ed.showToast(localized("No subtitles")) } else { srtFile = SrtDocument(text: ed.srtText()) }
             },
-            SheetAction(icon: "ic_download", title: L("Load .srt"), subtitle: L("From an .srt file")) { importing = true },
-            SheetAction(icon: "ic_mic", title: L("Recognize speech again"), subtitle: L("From the voice again")) { askRecognize() },
-            SheetAction(icon: "ic_delete", title: L("Clear all subtitles"), subtitle: L("Delete everything"), danger: true) { confirmClear = true },
+            SheetAction(icon: "ic_download", title: localized("Load .srt"), subtitle: localized("From an .srt file")) { importing = true },
+            SheetAction(icon: "ic_mic", title: localized("Recognize speech again"), subtitle: localized("From the voice again")) { askRecognize() },
+            SheetAction(icon: "ic_delete", title: localized("Clear all subtitles"), subtitle: localized("Delete everything"), danger: true) { confirmClear = true },
         ])
     }
 
@@ -233,12 +233,12 @@ struct CaptionsPanel: View {
                 .scrollContentBackground(.hidden)
                 .padding(12)
                 .background(Theme.bg)
-                .navigationTitle(L("All subtitle text"))
+                .navigationTitle(localized("All subtitle text"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { editAll = false } }
+                    ToolbarItem(placement: .cancellationAction) { Button(localized("Cancel")) { editAll = false } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(L("Save")) {
+                        Button(localized("Save")) {
                             ed.replaceAllTexts(allText.components(separatedBy: "\n"))
                             editAll = false
                             syncDraft()
@@ -246,7 +246,7 @@ struct CaptionsPanel: View {
                     }
                 }
                 .safeAreaInset(edge: .top) {
-                    MText(L("One line is one subtitle. Lines can be changed, but not added or removed."), size: 12, color: Theme.text2)
+                    MText(localized("One line is one subtitle. Lines can be changed, but not added or removed."), size: 12, color: Theme.text2)
                         .padding(.horizontal, 16)
                 }
         }
@@ -291,9 +291,9 @@ struct CueListView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
-            .navigationTitle(L("All subtitles"))
+            .navigationTitle(localized("All subtitles"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(localized("Done")) { dismiss() } } }
         }
         .preferredColorScheme(.dark)
     }
@@ -304,7 +304,7 @@ struct CueListView: View {
 /// Template card: drawn with the same renderer as the video.
 struct PresetCard: View {
     let style: StyleSettings
-    var text: String = L("Hello")
+    var text: String = localized("Hello")
     var active: Int = -1
     var selected = false
     @Environment(\.displayScale) private var scale
@@ -343,8 +343,8 @@ struct StylePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Segmented(names: tabs1.map { L($0) }, selected: ed.styleTab < 4 ? ed.styleTab : -1) { ed.styleTab = $0 }
-            Segmented(names: tabs2.map { L($0) }, selected: ed.styleTab >= 4 ? ed.styleTab - 4 : -1) { ed.styleTab = 4 + $0 }
+            Segmented(names: tabs1.map { localized($0) }, selected: ed.styleTab < 4 ? ed.styleTab : -1) { ed.styleTab = $0 }
+            Segmented(names: tabs2.map { localized($0) }, selected: ed.styleTab >= 4 ? ed.styleTab - 4 : -1) { ed.styleTab = 4 + $0 }
             VStack(alignment: .leading, spacing: 8) {
                 switch ed.styleTab {
                 case 0: templates
@@ -358,32 +358,32 @@ struct StylePanel: View {
             }
             .padding(.top, 4)
         }
-        .alert(L("Style name"), isPresented: $naming) {
-            TextField(L("My style"), text: $newName)
-            Button(L("Save")) {
+        .alert(localized("Style name"), isPresented: $naming) {
+            TextField(localized("My style"), text: $newName)
+            Button(localized("Save")) {
                 let n = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !n.isEmpty else { return }
                 mine.removeAll { $0.name == n }
                 mine.append(.init(name: n, style: ed.style))
                 StyleSettings.saveMine(mine)
             }
-            Button(L("Cancel"), role: .cancel) {}
+            Button(localized("Cancel"), role: .cancel) {}
         }
-        .alert(L("Delete this style?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button(L("Delete"), role: .destructive) {
+        .alert(localized("Delete this style?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button(localized("Delete"), role: .destructive) {
                 if let d = deleting {
                     mine.removeAll { $0.name == d.name }
                     StyleSettings.saveMine(mine)
                 }
                 deleting = nil
             }
-            Button(L("Cancel"), role: .cancel) { deleting = nil }
+            Button(localized("Cancel"), role: .cancel) { deleting = nil }
         } message: {
             Text(verbatim: deleting?.name ?? "")
         }
     }
 
-    private func card(_ style: StyleSettings, _ name: String, active: Int = -1, text: String = L("Hello"), selected: Bool = false,
+    private func card(_ style: StyleSettings, _ name: String, active: Int = -1, text: String = localized("Hello"), selected: Bool = false,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
@@ -396,22 +396,22 @@ struct StylePanel: View {
 
     @ViewBuilder private var templates: some View {
         HStack(spacing: 8) {
-            Chip(label: L("No background"), selected: ed.style.boxOpacity == 0) {
+            Chip(label: localized("No background"), selected: ed.style.boxOpacity == 0) {
                 ed.style.boxOpacity = ed.style.boxOpacity == 0 ? 60 : 0
             }
-            Chip(label: L("Outline"), selected: ed.style.outline) { ed.style.outline.toggle() }
+            Chip(label: localized("Outline"), selected: ed.style.outline) { ed.style.outline.toggle() }
         }
-        MText(L("Templates: font, colors and word highlight at once"), size: 12, color: Theme.text2)
+        MText(localized("Templates: font, colors and word highlight at once"), size: 12, color: Theme.text2)
         FlowLayout(spacing: 8) {
             ForEach(Presets.templateNames.indices, id: \.self) { i in
-                card(Presets.template(ed.style, i), L(Presets.templateNames[i]), active: 1, text: L("This word")) {
+                card(Presets.template(ed.style, i), localized(Presets.templateNames[i]), active: 1, text: localized("This word")) {
                     ed.style.applyFull(Presets.template(ed.style, i))
                 }
             }
         }
-        MText(L("My styles"), size: 12, color: Theme.text2)
+        MText(localized("My styles"), size: 12, color: Theme.text2)
         FlowLayout(spacing: 6) {
-            ActionChip(icon: "ic_add", label: L("Save current")) {
+            ActionChip(icon: "ic_add", label: localized("Save current")) {
                 newName = ""
                 naming = true
             }
@@ -421,10 +421,10 @@ struct StylePanel: View {
                     .simultaneousGesture(LongPressGesture().onEnded { _ in deleting = m })
             }
         }
-        MText(L("Ready-made looks (appearance only)"), size: 12, color: Theme.text2)
+        MText(localized("Ready-made looks (appearance only)"), size: 12, color: Theme.text2)
         FlowLayout(spacing: 8) {
             ForEach(Presets.names.indices, id: \.self) { i in
-                card(Presets.look(ed.style, i), L(Presets.names[i])) {
+                card(Presets.look(ed.style, i), localized(Presets.names[i])) {
                     ed.style.applyLook(Presets.look(ed.style, i))
                 }
             }
@@ -432,17 +432,17 @@ struct StylePanel: View {
     }
 
     @ViewBuilder private var highlight: some View {
-        MText(L("The word being spoken is highlighted in the subtitle:"), size: 12, color: Theme.text2)
+        MText(localized("The word being spoken is highlighted in the subtitle:"), size: 12, color: Theme.text2)
         FlowLayout(spacing: 8) {
             ForEach(Presets.highlightNames.indices, id: \.self) { i in
                 let demo: StyleSettings = { var d = ed.style; d.hlMode = i; return d }()
-                card(demo, L(Presets.highlightNames[i]), active: 1, text: L("This word"), selected: i == ed.style.hlMode) {
+                card(demo, localized(Presets.highlightNames[i]), active: 1, text: localized("This word"), selected: i == ed.style.hlMode) {
                     ed.style.hlMode = i
                 }
             }
         }
         if ed.style.hlMode != 0 && ed.style.hlMode != 5 {
-            MText(L("Highlight color"), size: 13, color: Theme.text2).padding(.top, 6)
+            MText(localized("Highlight color"), size: 13, color: Theme.text2).padding(.top, 6)
             Swatches(selected: ed.style.hlColor) { ed.style.hlColor = $0 }
         }
     }
@@ -450,42 +450,42 @@ struct StylePanel: View {
     @ViewBuilder private var font: some View {
         TileGrid(columns: 3) {
             ForEach(Presets.fonts, id: \.1) { f in
-                Tile(glyph: L("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.1), size: 22) as CTFont),
-                     label: L(f.0), selected: f.1 == ed.style.family) {
+                Tile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.1), size: 22) as CTFont),
+                     label: localized(f.0), selected: f.1 == ed.style.family) {
                     ed.style.family = f.1
                 }
             }
         }
         HStack(spacing: 6) {
-            Tile(glyph: L("B"), glyphFont: .system(size: 22, weight: .bold), label: L("Bold"), selected: ed.style.bold) { ed.style.bold.toggle() }
-            Tile(glyph: L("I"), glyphFont: .system(size: 22).italic(), label: L("Italic"), selected: ed.style.italic) { ed.style.italic.toggle() }
+            Tile(glyph: localized("B"), glyphFont: .system(size: 22, weight: .bold), label: localized("Bold"), selected: ed.style.bold) { ed.style.bold.toggle() }
+            Tile(glyph: localized("I"), glyphFont: .system(size: 22).italic(), label: localized("Italic"), selected: ed.style.italic) { ed.style.italic.toggle() }
         }
         .padding(.top, 2)
-        SliderRow(title: L("Text size (% of frame height)"), range: 2...16, step: 0.5,
+        SliderRow(title: localized("Text size (% of frame height)"), range: 2...16, step: 0.5,
                   value: Binding(get: { ed.style.sizePct }, set: { ed.style.sizePct = $0 }),
                   format: { String(format: "%.1f%%", $0) })
     }
 
     @ViewBuilder private var color: some View {
-        MText(L("Text color"), size: 13, color: Theme.text2)
+        MText(localized("Text color"), size: 13, color: Theme.text2)
         Swatches(selected: ed.style.textColor) { ed.style.textColor = $0 }
     }
 
     @ViewBuilder private var background: some View {
-        MText(L("Box color under the text (crossed out means no background)"), size: 13, color: Theme.text2)
+        MText(localized("Box color under the text (crossed out means no background)"), size: 13, color: Theme.text2)
         Swatches(selected: ed.style.boxOpacity == 0 ? nil : ed.style.boxColor, withNone: true,
                  onNone: { ed.style.boxOpacity = 0 }) { c in
             ed.style.boxColor = c
             if ed.style.boxOpacity == 0 { ed.style.boxOpacity = 60 }
         }
-        SliderRow(title: L("Box opacity (0 means no background)"), range: 0...100,
+        SliderRow(title: localized("Box opacity (0 means no background)"), range: 0...100,
                   value: Binding(get: { ed.style.boxOpacity }, set: { ed.style.boxOpacity = $0 }),
                   format: { "\(Int($0))%" })
             .padding(.top, 4)
     }
 
     @ViewBuilder private var outline: some View {
-        MText(L("Outline color (crossed out means no outline)"), size: 13, color: Theme.text2)
+        MText(localized("Outline color (crossed out means no outline)"), size: 13, color: Theme.text2)
         Swatches(selected: ed.style.outline ? ed.style.outlineColor : nil, withNone: true,
                  onNone: { ed.style.outline = false }) { c in
             ed.style.outlineColor = c
@@ -494,24 +494,24 @@ struct StylePanel: View {
     }
 
     @ViewBuilder private var position: some View {
-        MText(L("Drag the subtitle on the video with a finger. With two fingers, change size and rotation, like in stories."), size: 12, color: Theme.text2)
+        MText(localized("Drag the subtitle on the video with a finger. With two fingers, change size and rotation, like in stories."), size: 12, color: Theme.text2)
         TileGrid(columns: 4) {
-            posTile("ic_up", L("Top"), 12)
-            posTile("ic_record", L("Center"), 50)
-            posTile("ic_down", L("Bottom"), 80)
-            Tile(icon: "ic_undo", label: L("Reset")) {
+            posTile("ic_up", localized("Top"), 12)
+            posTile("ic_record", localized("Center"), 50)
+            posTile("ic_down", localized("Bottom"), 80)
+            Tile(icon: "ic_undo", label: localized("Reset")) {
                 ed.style.posPct = 80
                 ed.style.posXPct = 50
                 ed.style.rotDeg = 0
             }
         }
-        SliderRow(title: L("Horizontal"), range: 0...100, value: Binding(get: { ed.style.posXPct }, set: { ed.style.posXPct = $0 }),
+        SliderRow(title: localized("Horizontal"), range: 0...100, value: Binding(get: { ed.style.posXPct }, set: { ed.style.posXPct = $0 }),
                   format: { "\(Int($0))%" })
-        SliderRow(title: L("Vertical"), range: 0...100, value: Binding(get: { ed.style.posPct }, set: { ed.style.posPct = $0 }),
+        SliderRow(title: localized("Vertical"), range: 0...100, value: Binding(get: { ed.style.posPct }, set: { ed.style.posPct = $0 }),
                   format: { "\(Int($0))%" })
-        SliderRow(title: L("Rotation"), range: -180...180, value: Binding(get: { ed.style.rotDeg }, set: { ed.style.rotDeg = $0 }),
+        SliderRow(title: localized("Rotation"), range: -180...180, value: Binding(get: { ed.style.rotDeg }, set: { ed.style.rotDeg = $0 }),
                   format: { "\(Int($0))°" })
-        SliderRow(title: L("Maximum width"), range: 40...100, value: Binding(get: { ed.style.maxWidthPct }, set: { ed.style.maxWidthPct = $0 }),
+        SliderRow(title: localized("Maximum width"), range: 40...100, value: Binding(get: { ed.style.maxWidthPct }, set: { ed.style.maxWidthPct = $0 }),
                   format: { "\(Int($0))%" })
     }
 
