@@ -610,3 +610,4 @@
 "Undo" = "Отменить";
 "The file could not be opened: %@" = "Файл не открылся: %@";
 "The picture could not be added: %@" = "Картинку не удалось добавить: %@";
+"Redo" = "Повторить";

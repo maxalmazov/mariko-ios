@@ -144,6 +144,9 @@ struct EditorView: View {
             .buttonStyle(.plain)
             IconButton(icon: "ic_undo", tint: ed.canUndo ? Theme.text : Theme.text2.opacity(0.4)) { ed.undo() }
                 .disabled(!ed.canUndo)
+            IconButton(icon: "ic_undo", tint: ed.canRedo ? Theme.text : Theme.text2.opacity(0.4), label: localized("Redo")) { ed.redo() }
+                .scaleEffect(x: -1, y: 1)
+                .disabled(!ed.canRedo)
             IconButton(icon: "ic_video", tint: Theme.accent) { ed.checkResult() }
             IconButton(icon: "ic_settings") { showSettings = true }
             PrimaryButton(label: localized("Export")) {

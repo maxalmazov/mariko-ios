@@ -386,7 +386,7 @@ struct SettingsPage: View {
                 MText(localized("Videos and sounds of projects: %@", AppInfo.mb(mediaSize)), size: 14)
                 ActionChip(icon: "ic_delete", label: localized("Clear temporary files")) {
                     AppInfo.clearTemp()
-                    MediaStore.cleanUnused(keeping: ProjectStore.usedMedia(extra: ed.project))
+                    MediaStore.cleanUnused(keeping: ProjectStore.usedMedia(extra: ed.project).union(ed.mediaInUse))
                     measure()
                     ed.showToast(localized("Cleared"))
                 }

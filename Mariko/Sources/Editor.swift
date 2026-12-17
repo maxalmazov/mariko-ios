@@ -86,6 +86,7 @@ final class Editor: ObservableObject {
     /// A video that could not be added: shown in a window with the details.
     @Published var importFailure: ImportFailure?
     @Published var canUndo = false
+    @Published var canRedo = false
     /// Changes when the composition is rebuilt (forces the stage to refresh).
     @Published var compositionVersion = 0
     @Published var checkURL: URL?
@@ -113,15 +114,7 @@ final class Editor: ObservableObject {
     @Published private(set) var modelInstalled = ModelStore.installed
 
     let player = AVPlayer()
-    private struct Snapshot {
-        var clips: [Clip]
-        var audios: [AudioTrack]
-        var overlays: [OverlayItem]
-        var stickers: [Sticker]
-        var origVolPct: Double
-        var videoFx: Int
-    }
-    private var undoStack: [Snapshot] = []
+    private var history = EditHistory<EditableContent>(limit: 40)
     private var saveRevision = 0
     private var pendingSave: Task<Void, Never>?
     private var lastSaveFailure = Date.distantPast
@@ -373,26 +366,40 @@ final class Editor: ObservableObject {
 
     // MARK: - Undo and saving
 
+    /// Call before every edit: the current state becomes one Undo step and the Redo branch is dropped.
     func pushUndo() {
-        undoStack.append(Snapshot(clips: project.clips, audios: project.audios, overlays: project.overlays, stickers: project.stickers,
-                                  origVolPct: project.origVolPct, videoFx: project.videoFx))
-        if undoStack.count > 40 { undoStack.removeFirst() }
-        canUndo = true
+        history.record(EditableContent(of: project))
+        updateHistoryState()
     }
 
     func undo() {
-        guard let prev = undoStack.popLast() else { return }
-        project.clips = prev.clips
-        project.audios = prev.audios
-        project.overlays = prev.overlays
-        project.stickers = prev.stickers
-        project.origVolPct = prev.origVolPct
-        project.videoFx = prev.videoFx
-        canUndo = !undoStack.isEmpty
+        guard let previous = history.undo(from: EditableContent(of: project)) else { return }
+        restore(previous)
+    }
+
+    func redo() {
+        guard let next = history.redo(from: EditableContent(of: project)) else { return }
+        restore(next)
+    }
+
+    /// Media files kept alive by the project and by every Undo/Redo step.
+    var mediaInUse: Set<String> {
+        history.allStates.reduce(project.mediaFiles) { $0.union($1.mediaFiles) }
+    }
+
+    private func restore(_ content: EditableContent) {
+        content.apply(to: &project)
+        updateHistoryState()
         if let s = selectedAudio, s >= project.audios.count { selectedAudio = nil }
         if let s = selectedOverlay, s >= project.overlays.count { selectedOverlay = nil }
+        if let id = selectedSticker, !project.stickers.contains(where: { $0.id == id }) { selectedSticker = nil }
         pos = min(pos, total)
         clipsChanged()
+    }
+
+    private func updateHistoryState() {
+        canUndo = history.canUndo
+        canRedo = history.canRedo
     }
 
     /// Call after any change to the clips or the sound.
@@ -458,8 +465,8 @@ final class Editor: ObservableObject {
     private func resetState() {
         // Frames of the previous project are dropped; late results of its requests are ignored.
         FilmStrip.shared.beginSession(keeping: Set(project.clips.map(\.file) + project.overlays.map(\.file)))
-        undoStack.removeAll()
-        canUndo = false
+        history.clear()
+        updateHistoryState()
         panel = nil
         selectedAudio = nil
         selectedOverlay = nil
@@ -497,7 +504,7 @@ final class Editor: ObservableObject {
             pos = 0
             rebuild()
         }
-        MediaStore.cleanUnused(keeping: ProjectStore.usedMedia(extra: project))
+        MediaStore.cleanUnused(keeping: ProjectStore.usedMedia(extra: project).union(mediaInUse))
     }
 
     func renameProject(_ id: String, to name: String) {
