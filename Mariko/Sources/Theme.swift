@@ -65,6 +65,7 @@ enum Theme {
     static var text: Color { c(5) }
     static var text2: Color { c(6) }
     static let danger = Color(argb: 0xFFFF6B7A)
+    static let coral = Color(argb: 0xFFFF8A4C)
     static let cue = Color(argb: 0xFF3C4A7A)
 
     static var uiBG: UIColor { UIColor(argb: themes[index][0]) }
