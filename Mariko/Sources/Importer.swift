@@ -210,17 +210,121 @@ struct TimeoutError: LocalizedError {
 }
 
 /// Runs `job`, giving up after `seconds`.
+///
+/// Returns the job's result or rethrows its error if it ends first; throws `TimeoutError` when the deadline
+/// passes first, and `CancellationError` when the calling task is cancelled first. In every case control
+/// returns to the caller as soon as the first of these happens: the job and the timer are unstructured
+/// tasks owned by a `TimeoutRace`, so nothing waits for a job that ignores cancellation.
+///
+/// Cancellation: when the timeout or the caller wins, the job's task is cancelled. A job that does not
+/// check for cancellation (a blocking or non-cooperative API) keeps running until it returns by itself;
+/// its result or error is then discarded and it holds no reference to the caller. Jobs passed here must
+/// therefore have no side effects that matter after a timeout (in this app they only read a file).
 func withTimeout<T: Sendable>(_ seconds: Double, _ job: @escaping @Sendable () async throws -> T) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { g in
-        g.addTask { try await job() }
-        g.addTask {
-            try await Task.sleep(for: .seconds(seconds))
-            throw TimeoutError()
+    let race = TimeoutRace<T>()
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            race.install(continuation)
+            let work = Task {
+                do {
+                    race.finish(.success(try await job()))
+                } catch {
+                    race.finish(.failure(error))
+                }
+            }
+            let timer = Task {
+                do {
+                    try await Task.sleep(for: .seconds(max(0, seconds)))
+                } catch {
+                    return // The race ended first and cancelled the timer.
+                }
+                race.finish(.failure(TimeoutError()))
+            }
+            race.attach(work: work, timer: timer)
         }
-        defer { g.cancelAll() }
-        guard let v = try await g.next() else { throw TimeoutError() }
-        return v
+    } onCancel: {
+        race.finish(.failure(CancellationError()))
     }
+}
+
+/// The meeting point of a job, its timer and the caller's cancellation: the first `finish` wins.
+///
+/// It resumes the caller's continuation exactly once, cancels the job and the timer, and then drops every
+/// reference (continuation and tasks), which also breaks the task -> race -> task cycle. A `finish` that
+/// arrives before the continuation is installed (the caller was already cancelled) is kept and delivered
+/// on `install`; tasks attached after the end are cancelled at once.
+/// `@unchecked Sendable`: every field is inside `state` and only touched under its lock.
+final class TimeoutRace<T: Sendable>: @unchecked Sendable {
+    private struct State {
+        var continuation: CheckedContinuation<T, Error>?
+        var outcome: Result<T, Error>?
+        var work: Task<Void, Never>?
+        var timer: Task<Void, Never>?
+        var ended = false
+        var deliveries = 0
+        var lateFinishes = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    /// How many times the caller was resumed (always 0 or 1) and how many results came after the end.
+    var deliveries: Int { state.withLockUnchecked { $0.deliveries } }
+    var lateFinishes: Int { state.withLockUnchecked { $0.lateFinishes } }
+    var hasEnded: Bool { state.withLockUnchecked { $0.ended } }
+
+    func install(_ c: CheckedContinuation<T, Error>) {
+        let ready: Result<T, Error>? = state.withLockUnchecked { s in
+            guard let outcome = s.outcome, s.deliveries == 0 else {
+                s.continuation = c
+                return nil
+            }
+            s.deliveries = 1
+            return outcome
+        }
+        if let ready { c.resume(with: ready) }
+    }
+
+    func attach(work: Task<Void, Never>, timer: Task<Void, Never>) {
+        let endedAlready = state.withLockUnchecked { s -> Bool in
+            if s.ended { return true }
+            s.work = work
+            s.timer = timer
+            return false
+        }
+        if endedAlready {
+            work.cancel()
+            timer.cancel()
+        }
+    }
+
+    /// Ends the race with `outcome` if it has not ended yet; returns whether this call won.
+    @discardableResult
+    func finish(_ outcome: Result<T, Error>) -> Bool {
+        let won = state.withLockUnchecked { s -> (CheckedContinuation<T, Error>?, Task<Void, Never>?, Task<Void, Never>?)? in
+            if s.ended {
+                s.lateFinishes += 1
+                return nil
+            }
+            s.ended = true
+            let c = s.continuation
+            if c != nil {
+                s.deliveries = 1
+            } else {
+                s.outcome = outcome // Delivered by `install`.
+            }
+            let tasks = (c, s.work, s.timer)
+            s.continuation = nil
+            s.work = nil
+            s.timer = nil
+            return tasks
+        }
+        guard let (continuation, work, timer) = won else { return false }
+        continuation?.resume(with: outcome)
+        work?.cancel()
+        timer?.cancel()
+        return true
+    }
+}
 }
 
 /// FFmpegKit call as async: true on success; cancelling the task cancels the session.
