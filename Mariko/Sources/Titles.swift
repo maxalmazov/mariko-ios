@@ -408,8 +408,8 @@ struct TitlesPanel: View {
         MText(localized("Font"), size: 13, color: Theme.text2)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(StyleSettings.fonts.indices, id: \.self) { k in
-                    let f = StyleSettings.fonts[k]
+                ForEach(Presets.fonts.indices, id: \.self) { k in
+                    let f = Presets.fonts[k]
                     Chip(label: localized(f.0), selected: t.style.family == f.1) { ed.updateTitle { $0.style.family = f.1 } }
                 }
             }

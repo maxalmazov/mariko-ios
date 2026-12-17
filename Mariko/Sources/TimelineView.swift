@@ -90,7 +90,7 @@ struct TimelineView: View {
     private var stickerLaneCount: Int { ed.project.stickers.isEmpty ? 0 : (stickerLanes.max() ?? 0) + 1 }
 
     /// Text titles spread over at most three lanes of their own.
-    private var titleLanes: [Int] { Self.lanes(ed.project.titles.map { ($0.start, $0.end) }) }
+    private var titleLanes: [Int] { Self.lanes(ed.project.titles.map { (start: $0.start, end: $0.end) }) }
     private var titleLaneCount: Int { ed.project.titles.isEmpty ? 0 : (titleLanes.max() ?? 0) + 1 }
 
     /// Lane of each item so that items in a lane do not overlap; at most three lanes.
