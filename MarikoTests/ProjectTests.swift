@@ -60,7 +60,7 @@ struct ProjectTests {
     @Test func oldProjectsStillOpen() throws {
         // A project saved before windows, stickers, filters and crop existed.
         let json = """
-        {"id": "p1", "name": "Old", "clips": [{"id": "\\(UUID().uuidString)", "file": "a.mov", "name": "A", "duration": 2,
+        {"id": "p1", "name": "Old", "clips": [{"id": "\(UUID().uuidString)", "file": "a.mov", "name": "A", "duration": 2,
           "srcStart": 0, "srcDuration": 2, "dispW": 1280, "dispH": 720, "hasAudio": true}]}
         """
         let project = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
@@ -74,7 +74,7 @@ struct ProjectTests {
     }
 
     @Test func preferencesFallBackToDefaults() throws {
-        let prefs = try JSONDecoder().decode(AppPrefs.self, from: Data("{\\"maxChars\\": 55}".utf8))
+        let prefs = try JSONDecoder().decode(AppPrefs.self, from: Data(#"{"maxChars": 55}"#.utf8))
         #expect(prefs.maxChars == 55)
         #expect(prefs.engine == .giga)
         #expect(prefs.autoRecognize)
