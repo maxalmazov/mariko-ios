@@ -7,6 +7,9 @@ options:
 packages:
   SherpaOnnxKit:
     path: Packages/SherpaOnnxKit
+  FFmpegKit:
+    url: https://github.com/maitrungduc1410/ffmpeg-kit-spm-min
+    exactVersion: 9.0.2
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -21,6 +24,8 @@ targets:
     dependencies:
       - package: SherpaOnnxKit
         product: SherpaOnnxKit
+      - package: FFmpegKit
+        product: FFmpegKit
     settings:
       base:
         PRODUCT_NAME: Mariko

@@ -1,0 +1,19 @@
+ЛИЦЕНЗИЯ «ЧТО ХОЧУ, ТО ВОРОЧУ»
+
+Copyright © 1917–2026 Mariko. Все права принадлежат автору.
+
+Приложение Mariko — собственность автора. Это не меняется.
+
+Но делать с ним можно что угодно: «что хочу, то ворочу».
+Пользуйтесь, копируйте, меняйте, переделывайте, раздавайте, продавайте — как вздумается, без вопросов и без разрешений.
+
+Приложение предоставляется «как есть», без каких-либо гарантий. Автор ни за что не отвечает.
+
+—
+Сторонние компоненты (у них свои лицензии):
+• sherpa-onnx, распознавание речи — Apache License 2.0 (github.com/k2-fsa/sherpa-onnx)
+• ONNX Runtime — MIT License (onnxruntime.ai)
+• Модель GigaAM v3 — лицензия MIT (github.com/salute-developers/GigaAM)
+• Silero VAD — MIT License (github.com/snakers4/silero-vad)
+• FFmpeg (ffmpeg.org) через FFmpegKit — GNU LGPL 3.0, конвертация редких форматов видео
+• Шрифты Onest, Unbounded — SIL Open Font License 1.1

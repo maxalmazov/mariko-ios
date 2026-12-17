@@ -492,6 +492,13 @@ enum SmartCut {
             for k in (i * win)..<((i + 1) * win) { sum += x[k] * x[k] }
             db[i] = 10 * log10(sum / Float(win) + 1e-10)
         }
+        return findPauses(db: db, samples: x.count, minPause: minPause, keep: keep)
+    }
+
+    /// Pauses from the loudness of 20 ms windows (see Recognizer.energy20ms).
+    static func findPauses(db: [Float], samples: Int, minPause: Double, keep: Double) -> [Range] {
+        let n = db.count
+        if n < 5 { return [] }
         let sorted = db.sorted()
         let floor = sorted[Int(Double(n) * 0.15)], loud = sorted[Int(Double(n) * 0.9)]
         if loud - floor < 8 { return [] }
@@ -506,7 +513,7 @@ enum SmartCut {
             if j - i >= minRun {
                 var a = Double(i) * 0.02 + keep, b = Double(j) * 0.02 - keep
                 if i == 0 { a = 0 }
-                if j >= n { b = Double(x.count) / 16000 }
+                if j >= n { b = Double(samples) / 16000 }
                 if b - a >= 0.15 { out.append(Range(a: a, b: b)) }
             }
             i = j
@@ -819,6 +826,7 @@ struct Project: Codable, Identifiable {
     var videoFx = 0
     /// Videos in small windows over the main one.
     var overlays: [OverlayItem] = []
+    var stickers: [Sticker] = []
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
 
@@ -844,6 +852,7 @@ struct Project: Codable, Identifiable {
         origVolPct = try c.decodeIfPresent(Double.self, forKey: .origVolPct) ?? 100
         videoFx = try c.decodeIfPresent(Int.self, forKey: .videoFx) ?? 0
         overlays = try c.decodeIfPresent([OverlayItem].self, forKey: .overlays) ?? []
+        stickers = try c.decodeIfPresent([Sticker].self, forKey: .stickers) ?? []
     }
 
     /// The audio track whose subtitles replace the video's at global time t.

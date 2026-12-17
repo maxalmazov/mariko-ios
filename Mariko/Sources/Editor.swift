@@ -26,6 +26,8 @@ final class Editor: ObservableObject {
     @Published var work: WorkProgress?
     @Published var toast: String?
     @Published var sheet: ActionSheetContent?
+    /// A video that could not be added: shown in a window with the details.
+    @Published var importFailure: ImportFailure?
     @Published var canUndo = false
     /// Changes when the composition is rebuilt (forces the stage to refresh).
     @Published var compositionVersion = 0
@@ -34,6 +36,10 @@ final class Editor: ObservableObject {
     @Published var selectedAudio: Int?
     /// Selected window over the video (index in project.overlays).
     @Published var selectedOverlay: Int?
+    /// Selected sticker id, and the stickers panel tab (0 settings, 1 library) and pack.
+    @Published var selectedSticker: UUID?
+    @Published var stickerTab = 1
+    @Published var stickerPack = 1
     /// Filters panel: color or style tab, and "apply to all parts".
     @Published var filterTab = 0
     @Published var filterAll = false
@@ -50,6 +56,7 @@ final class Editor: ObservableObject {
         var clips: [Clip]
         var audios: [AudioTrack]
         var overlays: [OverlayItem]
+        var stickers: [Sticker]
         var origVolPct: Double
         var videoFx: Int
     }
@@ -252,7 +259,7 @@ final class Editor: ObservableObject {
     // MARK: - Undo and saving
 
     func pushUndo() {
-        undoStack.append(Snapshot(clips: project.clips, audios: project.audios, overlays: project.overlays,
+        undoStack.append(Snapshot(clips: project.clips, audios: project.audios, overlays: project.overlays, stickers: project.stickers,
                                   origVolPct: project.origVolPct, videoFx: project.videoFx))
         if undoStack.count > 40 { undoStack.removeFirst() }
         canUndo = true
@@ -263,6 +270,7 @@ final class Editor: ObservableObject {
         project.clips = prev.clips
         project.audios = prev.audios
         project.overlays = prev.overlays
+        project.stickers = prev.stickers
         project.origVolPct = prev.origVolPct
         project.videoFx = prev.videoFx
         canUndo = !undoStack.isEmpty
@@ -311,6 +319,7 @@ final class Editor: ObservableObject {
         panel = nil
         selectedAudio = nil
         selectedOverlay = nil
+        selectedSticker = nil
     }
 
     func newProject() {
@@ -360,28 +369,94 @@ final class Editor: ObservableObject {
 
     // MARK: - Adding video
 
-    func addVideos(_ items: [PhotosPickerItem]) {
+    /// Source of a picked video: a Photos item or a file from "Files" (already copied into the media folder).
+    enum VideoSource: @unchecked Sendable {
+        case photos(PhotosPickerItem)
+        case file(String, String)
+    }
+
+    func addVideos(_ items: [PhotosPickerItem]) { addVideos(sources: items.map { .photos($0) }) }
+
+    /// Files picked in "Files": copied into the media folder, then added like gallery videos.
+    func addVideoFiles(_ urls: [URL], overlay: Bool = false) {
+        var sources: [VideoSource] = []
+        for url in urls {
+            let ok = url.startAccessingSecurityScopedResource()
+            defer { if ok { url.stopAccessingSecurityScopedResource() } }
+            let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension.lowercased()
+            let name = UUID().uuidString + "." + ext
+            do {
+                try FileManager.default.copyItem(at: url, to: MediaStore.url(for: name))
+                sources.append(.file(name, url.deletingPathExtension().lastPathComponent))
+            } catch {
+                importFailure = ImportFailure(reason: L("The file could not be copied."), fileName: url.lastPathComponent, size: "-",
+                                              type: ext.uppercased(), tracks: "-", log: error.localizedDescription)
+            }
+        }
+        if overlay { addOverlays(sources: sources) } else { addVideos(sources: sources) }
+    }
+
+    /// Loads, checks and if needed converts each video; a failure opens the window with details.
+    nonisolated static func loadClip(_ src: VideoSource, name: String, stage: @escaping @Sendable (String, Double?) -> Void) async throws -> Clip {
+        let file: String
+        var title = name
+        switch src {
+        case .photos(let item):
+            stage(L("Copying from the gallery"), nil)
+            let movie: PickedMovie?
+            do {
+                movie = try await item.loadTransferable(type: PickedMovie.self)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw ImportFailure(reason: L("The video could not be taken from the gallery."), fileName: name, size: "-", type: "-", tracks: "-",
+                                    log: error.localizedDescription)
+            }
+            guard let movie else {
+                throw ImportFailure(reason: L("The video could not be taken from the gallery."), fileName: name, size: "-", type: "-", tracks: "-", log: "")
+            }
+            file = movie.file
+        case .file(let f, let n):
+            file = f
+            title = n
+        }
+        return try await VideoImporter.prepare(file: file, name: title, stage: stage)
+    }
+
+    func addVideos(sources items: [VideoSource]) {
         guard !items.isEmpty else { return }
         pause()
         let wasEmpty = project.clips.isEmpty
         runWork(WorkProgress(title: L("Adding video"))) { [weak self] in
             var added: [Clip] = []
+            var failure: ImportFailure?
             for (i, item) in items.enumerated() {
-                await MainActor.run { self?.work?.message = L("Video %d of %d", i + 1, items.count) }
-                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { continue }
-                let clip = try await MediaStore.makeClip(file: movie.file, name: L("Video %d", i + 1))
-                added.append(clip)
+                let head = items.count > 1 ? L("Video %d of %d", i + 1, items.count) + " · " : ""
+                do {
+                    let clip = try await Editor.loadClip(item, name: L("Video %d", i + 1)) { msg, f in
+                        Task { @MainActor in
+                            self?.work?.message = head + msg
+                            self?.work?.fraction = f
+                        }
+                    }
+                    added.append(clip)
+                } catch let e as ImportFailure {
+                    failure = e
+                }
             }
             let newClips = added
+            let fail = failure
             await MainActor.run {
-                guard let self, !newClips.isEmpty else { return }
+                guard let self else { return }
+                if let fail { self.importFailure = fail }
+                guard !newClips.isEmpty else { return }
                 self.pushUndo()
                 // New parts go after the part under the playhead (or at the end).
                 let insertAt = self.project.clips.isEmpty ? 0 : ((self.clipIndex(at: self.pos) ?? self.project.clips.count - 1) + 1)
                 self.project.clips.insert(contentsOf: newClips, at: min(insertAt, self.project.clips.count))
                 if wasEmpty { self.pos = 0 } else { self.pos = self.offset(of: insertAt) + 0.001 }
                 self.clipsChanged()
-                if wasEmpty && self.prefs.autoRecognize {
+                if wasEmpty && self.prefs.autoRecognize && fail == nil {
                     // Start after the progress card of this job closes.
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(300))

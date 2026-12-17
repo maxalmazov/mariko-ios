@@ -91,12 +91,14 @@ final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     let main: MainLayer
     let overlays: [OverlayLayer]
     let subtitles: SubtitleTrack?
+    let stickers: StickerTrack?
 
-    init(timeRange: CMTimeRange, main: MainLayer, overlays: [OverlayLayer], subtitles: SubtitleTrack?) {
+    init(timeRange: CMTimeRange, main: MainLayer, overlays: [OverlayLayer], subtitles: SubtitleTrack?, stickers: StickerTrack?) {
         self.timeRange = timeRange
         self.main = main
         self.overlays = overlays
         self.subtitles = subtitles
+        self.stickers = stickers
         self.requiredSourceTrackIDs = ([main.trackID] + overlays.map(\.trackID)).map { NSNumber(value: $0) }
     }
 }
@@ -320,6 +322,9 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                         image = ov.composited(over: image)
                     }
                 }
+                if let st = inst.stickers {
+                    image = st.draw(over: image, at: t, canvas: size)
+                }
                 if let subs = inst.subtitles, let sub = subs.image(at: t, canvas: size) {
                     image = sub.composited(over: image)
                 }
@@ -354,7 +359,8 @@ enum CompositionBuilder {
     private static func cm(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: scale) }
     private static func ticks(_ t: CMTime) -> Int64 { CMTimeConvertScale(t, timescale: scale, method: .roundHalfAwayFromZero).value }
 
-    static func build(project: Project, renderSize: CGSize, fps: Int, subtitles: SubtitleTrack?) async throws -> Built {
+    static func build(project: Project, renderSize: CGSize, fps: Int, subtitles: SubtitleTrack?,
+                      stickers: StickerTrack? = nil) async throws -> Built {
         let clips = project.clips
         let comp = AVMutableComposition()
         guard let vTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
@@ -432,11 +438,15 @@ enum CompositionBuilder {
                 if r.duration.value <= 0 { continue }
                 let mid = r.start.seconds + r.duration.seconds / 2
                 let active = overlayLayers.filter { mid >= $0.range.start.seconds && mid < $0.range.end.seconds }.map(\.layer)
-                instructions.append(FrameInstruction(timeRange: r, main: m.layer, overlays: active, subtitles: subtitles))
+                instructions.append(FrameInstruction(timeRange: r, main: m.layer, overlays: active, subtitles: subtitles, stickers: stickers))
             }
         }
         let video = AVMutableVideoComposition()
         video.customVideoCompositorClass = MarikoCompositor.self
+        // HDR / Dolby Vision sources are tone-mapped to SDR BT.709: the compositor and the export work in SDR.
+        video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        video.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         video.renderSize = renderSize
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         video.instructions = instructions
@@ -503,7 +513,8 @@ enum Exporter {
         guard let first = project.clips.first else { throw EditorError.exportFailed }
         let size = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: project.aspectIdx, quality: quality)
         let subs = project.burn ? SubtitleTrack(cues: project.globalCues(), style: style) : nil
-        let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs)
+        let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs,
+                                                       stickers: project.stickers.isEmpty ? nil : StickerTrack(project.stickers))
         guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else {
             throw EditorError.exportFailed
         }

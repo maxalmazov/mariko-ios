@@ -11,6 +11,8 @@ struct EditorView: View {
     @State private var showProjects = false
     @State private var showSettings = false
     @State private var showExport = false
+    @State private var showFiles = false
+    @State private var filesForOverlay = false
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Theme.themeKey) private var themeIndex = 0
 
@@ -18,12 +20,12 @@ struct EditorView: View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 topBar
-                StageView(ed: ed, onPickVideo: { showPicker = true })
+                StageView(ed: ed, onPickVideo: { chooseSource(overlay: false) })
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
                     .frame(maxHeight: .infinity)
                 controls
-                TimelineView(ed: ed, onAddClip: { showPicker = true })
+                TimelineView(ed: ed, onAddClip: { chooseSource(overlay: false) })
                 bottomArea(maxPanelHeight: geo.size.height * 0.40)
             }
             .background(Theme.bg.ignoresSafeArea())
@@ -61,6 +63,10 @@ struct EditorView: View {
         .sheet(isPresented: $showSettings) { SettingsView(ed: ed) }
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
         .sheet(item: $ed.sheet) { ActionSheetView(content: $0) }
+        .sheet(item: $ed.importFailure) { ImportErrorView(failure: $0) }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: VideoImporter.fileTypes, allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r, !urls.isEmpty { ed.addVideoFiles(urls, overlay: filesForOverlay) }
+        }
         .fullScreenCover(item: Binding(get: { ed.checkURL.map { CheckItem(url: $0) } },
                                        set: { if $0 == nil { ed.checkURL = nil } })) { item in
             CheckPlayerView(url: item.url) {
@@ -174,17 +180,35 @@ struct EditorView: View {
     }
 
     @ViewBuilder
+    /// "Gallery" or "Files": rare formats (AVI, MKV, WMV…) usually live in Files.
+    private func chooseSource(overlay: Bool) {
+        ed.sheet = ActionSheetContent(title: overlay ? L("Video over the main one") : L("Add video"), actions: [
+            SheetAction(icon: "ic_video", title: L("From the gallery"), subtitle: L("Photos and videos on the phone")) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    if overlay { showOverlayPicker = true } else { showPicker = true }
+                }
+            },
+            SheetAction(icon: "ic_list", title: L("From files"), subtitle: L("Any format: MP4, MOV, MKV, AVI, WebM, WMV…")) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    filesForOverlay = overlay
+                    showFiles = true
+                }
+            },
+        ])
+    }
+
     private func bottomArea(maxPanelHeight: CGFloat) -> some View {
         Group {
             if let panel = ed.panel {
-                PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { showPicker = true },
-                          onPickOverlay: { showOverlayPicker = true })
+                PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { chooseSource(overlay: false) },
+                          onPickOverlay: { chooseSource(overlay: true) })
             } else {
                 HStack(spacing: 0) {
                     ToolItem(icon: "ic_video", label: L("Video")) { ed.panel = .video }
                     ToolItem(icon: "ic_text", label: L("Subtitles")) { ed.panel = .captions }
                     ToolItem(icon: "ic_music", label: L("Sound")) { ed.panel = .sound }
                     ToolItem(icon: "ic_overlay", label: L("Overlay")) { ed.panel = .overlay }
+                    ToolItem(icon: "ic_sticker", label: L("Stickers")) { ed.panel = .stickers }
                     ToolItem(icon: "ic_filter", label: L("Filters")) { ed.panel = .filters }
                 }
                 .padding(.horizontal, 8)

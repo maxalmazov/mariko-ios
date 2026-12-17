@@ -47,6 +47,7 @@ struct StageView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { ed.togglePlay() }
                         OverlayHandles(ed: ed, size: fit)
+                        StickerOverlay(ed: ed, size: fit)
                         if ed.project.burn {
                             SubtitleOverlay(ed: ed, size: fit)
                         }

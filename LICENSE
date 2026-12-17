@@ -1,0 +1,19 @@
+"DO WHAT I WANT" LICENSE
+
+Copyright (c) 1917-2026 Mariko. All rights belong to the author.
+
+The Mariko app is the property of the author. That does not change.
+
+But you may do anything with it: use, copy, modify, rework, distribute
+and sell it as you like, without asking and without permission.
+
+The app is provided "as is", without any warranty. The author is not
+liable for anything.
+
+Third-party components (under their own licenses):
+- sherpa-onnx, speech recognition - Apache License 2.0
+- ONNX Runtime - MIT License
+- GigaAM v3 model - MIT License
+- Silero VAD - MIT License
+- FFmpeg via FFmpegKit - GNU LGPL 3.0, used to convert rare video formats
+- Onest and Unbounded fonts - SIL Open Font License 1.1

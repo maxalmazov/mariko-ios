@@ -83,9 +83,9 @@ extension Editor {
                     self?.work?.fraction = Double(i) / Double(clips.count)
                 }
                 guard c.hasAudio else { continue }
-                let x = try await Task.detached { try Recognizer.decode16k(SpeechSource(clip: c)) }.value
+                let e = try await Task.detached { try Recognizer.energy20ms(SpeechSource(clip: c)) }.value
                 // Pauses in source time → timeline time of the clip.
-                found[c.id] = SmartCut.findPauses(x, minPause: minPause * c.speed, keep: 0.15 * c.speed)
+                found[c.id] = SmartCut.findPauses(db: e.db, samples: e.samples, minPause: minPause * c.speed, keep: 0.15 * c.speed)
                     .map { SmartCut.Range(a: $0.a / c.speed, b: $0.b / c.speed) }
             }
             let result = found
@@ -202,6 +202,11 @@ extension Editor {
     /// After cutting [g, g+len) everything later moves to the left.
     private func ripple(after g: Double, length len: Double) {
         func shift(_ t: Double) -> Double { t >= g + len ? t - len : (t > g ? g : t) }
+        for i in project.stickers.indices.reversed() {
+            project.stickers[i].start = shift(project.stickers[i].start)
+            project.stickers[i].end = shift(project.stickers[i].end)
+            if project.stickers[i].end - project.stickers[i].start < 0.1 { project.stickers.remove(at: i) }
+        }
         for i in project.audios.indices { project.audios[i].start = shift(project.audios[i].start) }
         for i in project.overlays.indices.reversed() {
             let s = shift(project.overlays[i].start)
@@ -217,7 +222,9 @@ extension Editor {
 
     // MARK: - Windows over the video
 
-    func addOverlays(_ items: [PhotosPickerItem]) {
+    func addOverlays(_ items: [PhotosPickerItem]) { addOverlays(sources: items.map { .photos($0) }) }
+
+    func addOverlays(sources items: [VideoSource]) {
         guard !items.isEmpty, !project.clips.isEmpty else {
             if project.clips.isEmpty { showToast(L("Add a video first")) }
             return
@@ -226,8 +233,16 @@ extension Editor {
         runWork(WorkProgress(title: L("Adding video"))) { [weak self] in
             var added: [Clip] = []
             for item in items {
-                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { continue }
-                added.append(try await MediaStore.makeClip(file: movie.file, name: L("Window")))
+                do {
+                    added.append(try await Editor.loadClip(item, name: L("Window")) { msg, f in
+                        Task { @MainActor in
+                            self?.work?.message = msg
+                            self?.work?.fraction = f
+                        }
+                    })
+                } catch let e as ImportFailure {
+                    await MainActor.run { self?.importFailure = e }
+                }
             }
             let found = added
             await MainActor.run {

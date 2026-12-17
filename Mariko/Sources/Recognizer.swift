@@ -53,11 +53,24 @@ enum Recognizer {
 
     /// Decodes the source range to 16 kHz mono float samples.
     static func decode16k(_ src: SpeechSource) throws -> [Float] {
+        try decode16k(src, from: src.srcStart, span: src.srcSpan)
+    }
+
+    /// 16 kHz mono floats of a piece of the source.
+    static func decode16k(_ src: SpeechSource, from: Double, span: Double) throws -> [Float] {
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(span * 16000) + 16000)
+        try stream16k(src, from: from, span: span) { samples.append(contentsOf: $0) }
+        return samples
+    }
+
+    /// Reads the sound as 16 kHz mono floats and hands it out buffer by buffer (nothing is kept).
+    static func stream16k(_ src: SpeechSource, from: Double, span: Double, _ body: (UnsafeBufferPointer<Float>) throws -> Void) throws {
         let asset = AVURLAsset(url: src.url)
         let reader = try AVAssetReader(asset: asset)
-        guard let track = asset.tracks(withMediaType: .audio).first else { return [] }
-        reader.timeRange = CMTimeRange(start: CMTime(seconds: src.srcStart, preferredTimescale: 600),
-                                       duration: CMTime(seconds: src.srcSpan, preferredTimescale: 600))
+        guard let track = asset.tracks(withMediaType: .audio).first else { return }
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
+                                       duration: CMTime(seconds: span, preferredTimescale: 600))
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: 16000,
@@ -70,20 +83,41 @@ enum Recognizer {
         out.alwaysCopiesSampleData = false
         reader.add(out)
         guard reader.startReading() else { throw reader.error ?? EditorError.speechUnavailable }
-        var samples: [Float] = []
-        samples.reserveCapacity(Int(src.srcSpan * 16000) + 16000)
+        var chunk: [Float] = []
         while let buf = out.copyNextSampleBuffer() {
             try Task.checkCancellation()
             guard let block = CMSampleBufferGetDataBuffer(buf) else { continue }
             let len = CMBlockBufferGetDataLength(block)
-            var chunk = [Float](repeating: 0, count: len / 4)
-            chunk.withUnsafeMutableBytes { p in
+            if chunk.count != len / 4 { chunk = [Float](repeating: 0, count: len / 4) }
+            try chunk.withUnsafeMutableBytes { p in
                 _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: len, destination: p.baseAddress!)
+                try body(UnsafeBufferPointer(start: p.baseAddress!.assumingMemoryBound(to: Float.self), count: len / 4))
             }
-            samples.append(contentsOf: chunk)
         }
         if reader.status == .failed { throw reader.error ?? EditorError.speechUnavailable }
-        return samples
+    }
+
+    /// Loudness in dB of every 20 ms window of the whole source, read in a stream (for finding pauses).
+    static func energy20ms(_ src: SpeechSource) throws -> (db: [Float], samples: Int) {
+        let win = 320
+        var db: [Float] = []
+        db.reserveCapacity(Int(src.srcSpan * 50) + 50)
+        var sum: Float = 0
+        var k = 0
+        var total = 0
+        try stream16k(src, from: src.srcStart, span: src.srcSpan) { b in
+            total += b.count
+            for v in b {
+                sum += v * v
+                k += 1
+                if k == win {
+                    db.append(10 * log10(sum / Float(win) + 1e-10))
+                    sum = 0
+                    k = 0
+                }
+            }
+        }
+        return (db, total)
     }
 }
 
@@ -175,14 +209,44 @@ enum GigaEngine {
         split(x, bestAt, e, &out)
     }
 
+    /// Long videos are read in blocks of 5 minutes (plus 20 s ahead), so memory stays small.
+    private static let blockLen = 300.0
+    private static let lookAhead = 20.0
+
     static func recognize(_ src: SpeechSource, progress: @escaping @Sendable (String, Double) -> Void) throws -> [CueBuilder.Word] {
-        progress(L("Extracting sound…"), 0)
-        let x = try Recognizer.decode16k(src)
-        if x.isEmpty { return [] }
-        progress(L("Loading the GigaAM model…"), 0.05)
+        progress(L("Loading the GigaAM model…"), 0)
         let rec = recognizer()
-        try Task.checkCancellation()
-        progress(L("Finding where speech is…"), 0.1)
+        let end = src.srcStart + src.srcSpan
+        var cursor = src.srcStart
+        var words: [CueBuilder.Word] = []
+        while cursor < end - 0.05 {
+            try Task.checkCancellation()
+            let span = min(blockLen + lookAhead, end - cursor)
+            let isLast = cursor + span >= end - 0.01
+            let base = (cursor - src.srcStart) / max(0.1, src.srcSpan)
+            let share = span / max(0.1, src.srcSpan)
+            progress(L("Extracting sound…"), base)
+            let x = try Recognizer.decode16k(src, from: cursor, span: span)
+            if x.isEmpty { break }
+            progress(L("Finding where speech is…"), base)
+            let parts = speechParts(x)
+            let limit = isLast ? x.count : Int(blockLen) * sr
+            let chosen = parts.filter { $0.0 < limit }
+            let offset = cursor - src.srcStart
+            words += try recognizeParts(x, chosen, rec: rec, offset: offset) { f in
+                progress(L("Recognizing speech…"), min(1, base + share * f))
+            }
+            if isLast { break }
+            // The next block starts where the last recognized piece ended: no word is cut or repeated.
+            let next = chosen.last.map { cursor + Double($0.1) / Double(sr) } ?? (cursor + blockLen)
+            cursor = max(cursor + 30, next)
+        }
+        // Timeline time: source time divided by speed.
+        return words.map { CueBuilder.Word(w: $0.w, s: $0.s / src.speed, e: $0.e / src.speed) }
+    }
+
+    /// Speech pieces of a block: found by VAD, widened, glued and split to at most 12 s.
+    private static func speechParts(_ x: [Float]) -> [(Int, Int)] {
         let segs = speechSegments(x)
         let n = x.count
         // Widen pieces by 0.25 s on each side and glue close ones: words on the borders are not lost.
@@ -198,6 +262,11 @@ enum GigaEngine {
         }
         var parts: [(Int, Int)] = []
         for m in merged { split(x, m.0, m.1, &parts) }
+        return parts
+    }
+
+    private static func recognizeParts(_ x: [Float], _ parts: [(Int, Int)], rec: SherpaOnnxOfflineRecognizer, offset: Double,
+                                       progress: (Double) -> Void) throws -> [CueBuilder.Word] {
         let speechTotal = max(1, parts.reduce(0) { $0 + $1.1 - $1.0 })
         var done = 0
         var words: [CueBuilder.Word] = []
@@ -231,12 +300,11 @@ enum GigaEngine {
             let samples = chunk.map { max(-1, min(1, $0 * gain)) }
             let result = rec.decode(samples: samples, sampleRate: sr)
             words += wordsFrom(tokens: result.tokenList, ts: result.timestamps, segDur: Double(len) / Double(sr),
-                               offset: Double(ps) / Double(sr), vs: vs, ve: ve)
+                               offset: offset + Double(ps) / Double(sr), vs: vs, ve: ve)
             done += len
-            progress(L("Recognizing speech…"), 0.15 + 0.85 * Double(done) / Double(speechTotal))
+            progress(Double(done) / Double(speechTotal))
         }
-        // Timeline time: source time divided by speed.
-        return words.map { CueBuilder.Word(w: $0.w, s: $0.s / src.speed, e: $0.e / src.speed) }
+        return words
     }
 
     /// Words from subword tokens: "▁hel" "lo" "," → "hello,", times in seconds from the piece start.

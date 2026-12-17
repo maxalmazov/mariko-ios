@@ -37,7 +37,7 @@ struct PanelHost: View {
                     case .sound: SoundPanel(ed: ed)
                     case .overlay: OverlayPanel(ed: ed, onPick: onPickOverlay)
                     case .filters: FiltersPanel(ed: ed)
-                    case .stickers: EmptyView()
+                    case .stickers: StickersPanel(ed: ed)
                     }
                 }
                 .padding(.bottom, 12)

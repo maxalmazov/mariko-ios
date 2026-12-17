@@ -40,9 +40,16 @@ Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same 
 - `Composition.swift`: the timeline as an AVFoundation composition with a custom compositor that fits clips into the output frame and draws subtitles with word highlight; audio tracks, volume and ducking through an audio mix.
 - `AudioFx.swift`: real-time sound processing (gain, clean voice, loudness leveling, bass, brightness) through audio taps, heard in the preview and in the export.
 - `SubtitleRenderer.swift`: draws subtitles exactly the same way for the preview and the export.
+- `Stickers.swift`, `StickersPanel.swift`: stickers drawn in code (die-cut style), emoji, captions, 18 animated stickers, own pictures and GIFs; keyframe motion and ready-made motions; rendered by the compositor in the export.
+- `Importer.swift`: checks every picked video with AVFoundation (with a timeout). Formats iOS cannot play (AVI, WMV, FLV, MKV, WebM, ProRes variants…) are converted to H.264/AAC MP4 with FFmpegKit (`maitrungduc1410/ffmpeg-kit-spm-min`, LGPL 3.0), with progress. A failed import opens a window with the reason, file details, the step log and a copy button. HDR and Dolby Vision are tone-mapped to SDR BT.709.
+- Long videos: sound is read in 5-minute blocks for recognition and as a stream for pause detection, so memory stays small.
+- `Settings.swift`: settings by section (recognition, export, appearance, subtitle style, memory, about, license) and the user guide (`Resources/guide_ru.json`).
 - `Editor.swift`, `EditorView.swift`, `TimelineView.swift`, `Panels.swift`, `SoundPanel.swift`, `Screens.swift`: state and UI.
 - `ru.lproj/`: the Russian UI texts and permission prompts. `tools/check_strings.py` fails the build if a UI key has no translation.
 
+## License
+"Do what I want" license, see [LICENSE](LICENSE). Third-party components keep their own licenses (listed there and in the app under Settings → About → License).
+
 ## Limitations
 - Subtitles are burned into the picture.
-- Not ported yet: overlays, stickers, filters, frame crop, transitions, smart cuts, themes.
+- Not ported yet: the hidden performance diagnostics, keyframe motion for overlay windows.
