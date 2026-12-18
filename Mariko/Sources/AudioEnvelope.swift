@@ -297,16 +297,24 @@ enum BeatDetector {
                 bestPhase = phase
             }
         }
-        // Grid beats, each pulled to the strongest onset within 60 ms.
-        let pull = Int(fps * 0.06)
+        // Beats follow the onsets: each one is the strongest onset near one period after the previous one
+        // (closer ones preferred), so small tempo errors or drifts do not add up.
+        let span = max(1, Int(Double(bestLag) * 0.25))
+        let sigma = max(1, Double(bestLag) * 0.12)
         var out: [Double] = []
         var i = bestPhase
         while i < env.count {
             var best = i
-            for k in max(0, i - pull)...min(env.count - 1, i + pull) where env[k] > env[best] { best = k }
+            var bestValue: Float = -1
+            for k in max(0, i - span)...min(env.count - 1, i + span) {
+                let d = Double(k - i) / sigma
+                let v = env[k] * Float(exp(-d * d / 2))
+                if v > bestValue {
+                    bestValue = v
+                    best = k
+                }
+            }
             out.append(Double(best * hop + frame / 2) / sampleRate)
-            // The next beat is looked for one period after this one, so rounding of the period does not
-            // add up over a song; without an onset nearby the grid just keeps going.
             i = (env[best] > 0 ? best : i) + bestLag
         }
         return out
