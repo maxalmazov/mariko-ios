@@ -346,6 +346,18 @@ struct TitlesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let i = ed.titleIndex {
+                ContextBar(title: ed.project.titles[i].text, actions: [
+                    ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
+                        let p = ed.pos
+                        ed.updateTitle { if p < $0.end - 0.2 { $0.start = p } }
+                    },
+                    ContextAction(id: "end", icon: "ic_forward", label: localized("End here")) {
+                        let p = ed.pos
+                        ed.updateTitle { if p > $0.start + 0.2 { $0.end = p } }
+                    },
+                    ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateTitle() },
+                    ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteTitle() },
+                ])
                 settings(ed.project.titles[i])
             } else {
                 MText(localized("Text titles are separate from subtitles: put any text anywhere for any time."), size: 13, color: Theme.text2)
@@ -353,10 +365,6 @@ struct TitlesPanel: View {
             HStack(spacing: 8) {
                 ActionChip(icon: "ic_add", label: localized("Add title")) { ed.addTitle() }
                     .accessibilityLabel(localized("Add a text title at the playhead"))
-                if ed.titleIndex != nil {
-                    IconButton(icon: "ic_list", label: localized("Duplicate title")) { ed.duplicateTitle() }
-                    IconButton(icon: "ic_delete", tint: Theme.danger, label: localized("Delete title")) { ed.deleteTitle() }
-                }
             }
         }
         .onAppear(perform: sync)
@@ -392,18 +400,6 @@ struct TitlesPanel: View {
             .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
             .onSubmit(commitText)
             .accessibilityLabel(localized("Title text"))
-        HStack(spacing: 8) {
-            ActionChip(icon: "ic_back", label: localized("Start here")) {
-                let p = ed.pos
-                ed.updateTitle { if p < $0.end - 0.2 { $0.start = p } }
-            }
-            .accessibilityLabel(localized("Start the title at the playhead"))
-            ActionChip(icon: "ic_forward", label: localized("End here")) {
-                let p = ed.pos
-                ed.updateTitle { if p > $0.start + 0.2 { $0.end = p } }
-            }
-            .accessibilityLabel(localized("End the title at the playhead"))
-        }
         MText(TimeFmt.clock(t.start) + " – " + TimeFmt.clock(t.end), size: 12, color: Theme.text2)
         MText(localized("Font"), size: 13, color: Theme.text2)
         ScrollView(.horizontal, showsIndicators: false) {

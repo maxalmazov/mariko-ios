@@ -6,6 +6,7 @@ struct TimelineView: View {
     @ObservedObject var ed: Editor
     @ObservedObject private var clock: Clock
     @ObservedObject private var film = FilmStrip.shared
+    @ObservedObject private var waves = WaveformStore.shared
     let onAddClip: () -> Void
 
     init(ed: Editor, onAddClip: @escaping () -> Void) {
@@ -31,6 +32,11 @@ struct TimelineView: View {
     @State private var reorderTarget = 0
     @State private var reorderX: CGFloat = 0
     @State private var cueMove: (owner: CueOwner, cue: Cue, bounds: ClosedRange<Double>)?
+    /// Edges the dragged item sticks to, and the edge it sticks to now.
+    @State private var snapper: Snapper?
+    @State private var snapGuide: Double?
+    /// The time of the dragged edge, shown over the timeline while dragging.
+    @State private var dragTime: Double?
 
     private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, moveTitle, titleTrimStart, titleTrimEnd, overlayTrimStart, overlayTrimEnd,
                                   audioTrimStart, audioTrimEnd, reorderClip, moveCue }
@@ -40,21 +46,50 @@ struct TimelineView: View {
     private static let window = Color(argb: 0xFF7B4DFF)
     private static let stickerColor = Color(argb: 0xFFFF8A1F)
     private static let titleColor = Color(argb: 0xFF3A7BD5)
+    private static let speech = Color(argb: 0xFF3DDC84)
+    private static let pause = Color(argb: 0xFFFFA23A)
+    private static let filler = Color(argb: 0xFFFFE600)
 
     private let rulerH: CGFloat = 22
+    /// Heights of the main track, the subtitle lane, other lanes and window lanes for the workspace size.
+    private var metrics: (clip: CGFloat, sub: CGFloat, lane: CGFloat, window: CGFloat) {
+        switch ed.prefs.workspace {
+        case .compact: return (40, 24, 20, 30)
+        case .normal: return (52, 28, 24, 40)
+        case .expanded: return (68, 32, 36, 54)
+        }
+    }
     private var clipY: CGFloat { rulerH + 4 }
-    private let clipH: CGFloat = 52
-    private var subY: CGFloat { clipY + clipH + 6 }
-    private let subH: CGFloat = 28
+    private var clipH: CGFloat { metrics.clip }
+    /// The thin speech strip under the main track.
+    private var speechY: CGFloat { clipY + clipH + 2 }
+    private var subY: CGFloat { clipY + clipH + 8 }
+    private var subH: CGFloat { metrics.sub }
     private var overlayY: CGFloat { subY + subH + 6 }
-    private let laneH: CGFloat = 24
+    private var laneH: CGFloat { metrics.lane }
     /// Window lanes are taller: they show frames of the window video, like the main track.
-    private let overlayH: CGFloat = 40
-    private var stickerY: CGFloat { overlayY + CGFloat(overlayLaneCount) * (overlayH + 3) }
-    private var titleY: CGFloat { stickerY + CGFloat(stickerLaneCount) * (laneH + 3) }
-    private var audioY: CGFloat { titleY + CGFloat(titleLaneCount) * (laneH + 3) }
+    private var overlayH: CGFloat { metrics.window }
+    /// Height of a folded lane: items show as thin colored bars.
+    private let foldH: CGFloat = 9
+
+    /// A folded lane group shows all its items in one thin row. The compact workspace folds all of them.
+    private func folded(_ lane: TimelineLane) -> Bool {
+        ed.prefs.workspace == .compact || ed.prefs.collapsedLanes.contains(lane)
+    }
+
+    private func rowH(_ lane: TimelineLane) -> CGFloat {
+        folded(lane) ? foldH : (lane == .overlays ? overlayH : laneH)
+    }
+
+    private func rows(_ lane: TimelineLane, _ count: Int) -> CGFloat {
+        CGFloat(folded(lane) ? min(1, count) : count)
+    }
+
+    private var stickerY: CGFloat { overlayY + rows(.overlays, overlayLaneCount) * (rowH(.overlays) + 3) }
+    private var titleY: CGFloat { stickerY + rows(.stickers, stickerLaneCount) * (rowH(.stickers) + 3) }
+    private var audioY: CGFloat { titleY + rows(.titles, titleLaneCount) * (rowH(.titles) + 3) }
     private var height: CGFloat {
-        audioY + CGFloat(laneCount) * (laneH + 3) + 6
+        audioY + rows(.audio, laneCount) * (rowH(.audio) + 3) + 6
     }
 
     /// Windows spread over lanes like audio tracks.
@@ -109,25 +144,29 @@ struct TimelineView: View {
     private func titleRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
         let s = ed.project.titles[i]
         let x0 = xOf(s.start, w), x1 = xOf(min(s.end, ed.total), w)
-        return CGRect(x: x0 + 1, y: titleY + CGFloat(lanes[i]) * (laneH + 3), width: max(8, x1 - x0 - 2), height: laneH)
+        let lane = folded(.titles) ? 0 : lanes[i]
+        return CGRect(x: x0 + 1, y: titleY + CGFloat(lane) * (rowH(.titles) + 3), width: max(8, x1 - x0 - 2), height: rowH(.titles))
     }
 
     private func stickerRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
         let s = ed.project.stickers[i]
         let x0 = xOf(s.start, w), x1 = xOf(min(s.end, ed.total), w)
-        return CGRect(x: x0 + 1, y: stickerY + CGFloat(lanes[i]) * (laneH + 3), width: max(8, x1 - x0 - 2), height: laneH)
+        let lane = folded(.stickers) ? 0 : lanes[i]
+        return CGRect(x: x0 + 1, y: stickerY + CGFloat(lane) * (rowH(.stickers) + 3), width: max(8, x1 - x0 - 2), height: rowH(.stickers))
     }
 
     private func overlayRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
         let o = ed.project.overlays[i]
         let x0 = xOf(o.start, w), x1 = xOf(min(o.end, ed.total), w)
-        return CGRect(x: x0 + 1, y: overlayY + CGFloat(lanes[i]) * (overlayH + 3), width: max(8, x1 - x0 - 2), height: overlayH)
+        let lane = folded(.overlays) ? 0 : lanes[i]
+        return CGRect(x: x0 + 1, y: overlayY + CGFloat(lane) * (rowH(.overlays) + 3), width: max(8, x1 - x0 - 2), height: rowH(.overlays))
     }
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
             let _ = film.version
+            let _ = waves.version
             Canvas { ctx, size in
                 draw(&ctx, size: size)
             }
@@ -187,8 +226,9 @@ struct TimelineView: View {
     private func trackRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
         let a = ed.project.audios[i]
         let x0 = xOf(a.start, w), x1 = xOf(min(a.end(total: ed.total), ed.total), w)
-        let y = audioY + CGFloat(lanes[i]) * (laneH + 3)
-        return CGRect(x: x0 + 1, y: y, width: max(8, x1 - x0 - 2), height: laneH)
+        let lane = folded(.audio) ? 0 : lanes[i]
+        let y = audioY + CGFloat(lane) * (rowH(.audio) + 3)
+        return CGRect(x: x0 + 1, y: y, width: max(8, x1 - x0 - 2), height: rowH(.audio))
     }
 
     // MARK: - Drawing
@@ -241,6 +281,15 @@ struct TimelineView: View {
                     x += tw
                 }
                 layer.fill(Path(r), with: .color(.black.opacity(0.33)))
+                if ed.prefs.layers.waveforms, c.hasAudio, !c.isPhoto,
+                   let wave = waves.data(file: c.file, url: c.url) {
+                    let gain = min(1.6, ed.project.origVolPct / 100)
+                    let band = CGRect(x: r.minX, y: r.maxY - r.height * 0.55, width: r.width, height: r.height * 0.55 - 14)
+                    drawWave(&layer, wave, in: band, visible: max(0, r.minX)...min(w, r.maxX), gain: gain,
+                             color: .white.opacity(gain > 0 ? 0.6 : 0.2)) { x in
+                        c.srcStart + max(0, Double(x - x0)) / pxPerSec * c.speed
+                    }
+                }
                 var tag = "\(n + 1)  \(TimeFmt.clock(c.duration))"
                 if abs(c.speed - 1) > 0.01 { tag += "  " + SpeedFmt.label(c.speed) }
                 layer.draw(Text(verbatim: tag).font(AppFont.semibold(11)).foregroundColor(.white),
@@ -252,6 +301,8 @@ struct TimelineView: View {
                 drawHandle(&ctx, edge: r.maxX, top: r.minY, bottom: r.maxY, left: false)
             }
         }
+        drawSpeechMarks(&ctx, w: w)
+
         // "+" at the end of the track.
         if !ed.project.clips.isEmpty {
             let r = plusRect(lastEnd)
@@ -305,7 +356,7 @@ struct TimelineView: View {
             if r.maxX < 0 || r.minX > w { continue }
             let shape = Path(roundedRect: r, cornerRadius: 6)
             ctx.fill(shape, with: .color(Self.window.opacity(0.85)))
-            ctx.drawLayer { l in
+            if !folded(.overlays) { ctx.drawLayer { l in
                 l.clip(to: shape)
                 // Frames of the window video along its whole length.
                 let x0 = xOf(o.start, w)
@@ -323,7 +374,7 @@ struct TimelineView: View {
                 l.fill(Path(CGRect(x: r.minX, y: r.maxY - 15, width: r.width, height: 15)), with: .color(.black.opacity(0.45)))
                 l.draw(Text(verbatim: localized("Window %d", i + 1) + "  " + TimeFmt.clock(o.duration)).font(AppFont.semibold(10)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.maxY - 7.5), anchor: .leading)
-            }
+            } }
             if ed.panel == .overlay && ed.selectedOverlay == i {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
@@ -340,11 +391,11 @@ struct TimelineView: View {
             if r.maxX < 0 || r.minX > w { continue }
             let shape = Path(roundedRect: r, cornerRadius: 6)
             ctx.fill(shape, with: .color(Self.stickerColor.opacity(0.85)))
-            ctx.drawLayer { l in
+            if !folded(.stickers) { ctx.drawLayer { l in
                 l.clip(to: shape)
                 if let img = StickerStore.image(s.key, px: 64, t: 0.5) {
-                    let iw = laneH * CGFloat(img.width) / CGFloat(max(1, img.height))
-                    l.draw(Image(decorative: img, scale: 1), in: CGRect(x: max(r.minX, 0) + 3, y: r.minY + 1, width: iw - 2, height: laneH - 2))
+                    let iw = r.height * CGFloat(img.width) / CGFloat(max(1, img.height))
+                    l.draw(Image(decorative: img, scale: 1), in: CGRect(x: max(r.minX, 0) + 3, y: r.minY + 1, width: iw - 2, height: r.height - 2))
                 }
                 if !s.keys.isEmpty {
                     for k in s.keys {
@@ -352,7 +403,7 @@ struct TimelineView: View {
                         l.fill(Path(ellipseIn: CGRect(x: kx - 3, y: r.midY - 3, width: 6, height: 6)), with: .color(.white))
                     }
                 }
-            }
+            } }
             if ed.panel == .stickers && ed.selectedSticker == s.id {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
             }
@@ -365,12 +416,12 @@ struct TimelineView: View {
             if r.maxX < 0 || r.minX > w { continue }
             let shape = Path(roundedRect: r, cornerRadius: 6)
             ctx.fill(shape, with: .color(Self.titleColor.opacity(0.9)))
-            ctx.drawLayer { l in
+            if !folded(.titles) { ctx.drawLayer { l in
                 l.clip(to: shape)
                 l.draw(Text(verbatim: "T  " + title.text.replacingOccurrences(of: "\n", with: " "))
                         .font(AppFont.regular(11)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
-            }
+            } }
             if ed.panel == .titles && ed.selectedTitle == title.id {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
@@ -396,13 +447,24 @@ struct TimelineView: View {
                     }
                 }
             }
-            ctx.drawLayer { l in
+            if !folded(.audio) { ctx.drawLayer { l in
                 l.clip(to: shape)
+                if ed.prefs.layers.waveforms, let wave = waves.data(file: a.file, url: a.url) {
+                    let gain = min(1.6, a.volPct / 100)
+                    let x0 = xOf(a.start, w)
+                    drawWave(&l, wave, in: r.insetBy(dx: 0, dy: 2), visible: max(0, r.minX)...min(w, r.maxX), gain: gain,
+                             color: .white.opacity(0.35)) { x in
+                        var local = max(0, Double(x - x0) / pxPerSec)
+                        if a.loop, a.duration > 0.05 { local = local.truncatingRemainder(dividingBy: a.duration) }
+                        return a.srcStart + local
+                    }
+                }
                 var label = (a.voice ? "🎙 " : "♪ ") + a.name
                 if a.muteVideo { label += "  🔇" }
+                if a.duck { label += "  ↘" }
                 l.draw(Text(verbatim: label).font(AppFont.semibold(11)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
-            }
+            } }
             if ed.panel == .sound && ed.selectedAudio == i {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
@@ -422,10 +484,82 @@ struct TimelineView: View {
                      at: CGPoint(x: ghost.midX, y: ghost.midY))
         }
 
+        // Snap guide and the time of the dragged edge.
+        if let g = snapGuide {
+            let gx = xOf(g, w)
+            var line = Path()
+            line.move(to: CGPoint(x: gx, y: rulerH))
+            line.addLine(to: CGPoint(x: gx, y: size.height))
+            ctx.stroke(line, with: .color(Self.filler), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+        }
+        if let t = dragTime {
+            let label = Text(verbatim: TimeFmt.precise(t)).font(AppFont.semibold(11)).foregroundColor(Theme.onAccent)
+            let box = CGRect(x: w / 2 + 8, y: 2, width: 64, height: 18)
+            ctx.fill(Path(roundedRect: box, cornerRadius: 9), with: .color(snapGuide != nil ? Self.filler : Theme.accent))
+            ctx.draw(label, at: CGPoint(x: box.midX, y: box.midY))
+        }
+
         // Playhead.
         let cx = w / 2
         ctx.fill(Path(CGRect(x: cx - 1, y: 0, width: 2, height: size.height)), with: .color(.white))
         ctx.fill(Path(ellipseIn: CGRect(x: cx - 4, y: 0, width: 8, height: 8)), with: .color(.white))
+    }
+
+    /// Mirrored bars of a waveform across `rect`, for the visible x range; `sourceTime` maps x to file seconds.
+    private func drawWave(_ ctx: inout GraphicsContext, _ wave: WaveformData, in rect: CGRect, visible: ClosedRange<CGFloat>,
+                          gain: Double, color: Color, sourceTime: (CGFloat) -> Double) {
+        let step: CGFloat = 3
+        let lo = max(rect.minX, visible.lowerBound), hi = min(rect.maxX, visible.upperBound)
+        guard hi > lo, rect.height > 2 else { return }
+        var path = Path()
+        let mid = rect.midY, half = rect.height / 2
+        var x = lo
+        while x < hi {
+            let t0 = sourceTime(x), t1 = sourceTime(min(hi, x + step))
+            if t1 > t0, let p = wave.peaks(from: t0, to: t1, count: 1).first {
+                let a = CGFloat(min(1, Double(p) * gain)) * half
+                if a > 0.4 { path.addRect(CGRect(x: x, y: mid - a, width: step - 1, height: a * 2)) }
+            }
+            x += step
+        }
+        ctx.fill(path, with: .color(color))
+    }
+
+    /// Speech, pauses and filler words (optional, see the timeline view menu).
+    private func drawSpeechMarks(_ ctx: inout GraphicsContext, w: CGFloat) {
+        let layers = ed.prefs.layers
+        guard layers.speech || layers.pauses || layers.fillers, ed.cueCount > 0 else { return }
+        let marks = ed.speechMarks()
+        func visible(_ r: ClosedRange<Double>) -> CGRect? {
+            let x0 = xOf(r.lowerBound, w), x1 = xOf(r.upperBound, w)
+            return x1 < 0 || x0 > w ? nil : CGRect(x: x0, y: 0, width: max(1, x1 - x0), height: 0)
+        }
+        if layers.speech {
+            var p = Path()
+            for s in marks.speech {
+                if let r = visible(s) { p.addRoundedRect(in: CGRect(x: r.minX, y: speechY, width: r.width, height: 4), cornerSize: CGSize(width: 2, height: 2)) }
+            }
+            ctx.fill(p, with: .color(Self.speech))
+        }
+        if layers.pauses {
+            for s in marks.pauses {
+                guard let r = visible(s) else { continue }
+                ctx.fill(Path(CGRect(x: r.minX, y: clipY, width: r.width, height: clipH)), with: .color(Self.pause.opacity(0.22)))
+                ctx.fill(Path(roundedRect: CGRect(x: r.minX, y: speechY, width: r.width, height: 4), cornerRadius: 2), with: .color(Self.pause))
+            }
+        }
+        if layers.fillers {
+            for f in marks.fillers {
+                guard let r = visible(f.time) else { continue }
+                var tri = Path()
+                tri.move(to: CGPoint(x: r.midX - 5, y: subY - 1))
+                tri.addLine(to: CGPoint(x: r.midX + 5, y: subY - 1))
+                tri.addLine(to: CGPoint(x: r.midX, y: subY + 6))
+                tri.closeSubpath()
+                ctx.fill(tri, with: .color(Self.filler))
+                ctx.fill(Path(CGRect(x: r.minX, y: subY + subH - 3, width: r.width, height: 3)), with: .color(Self.filler))
+            }
+        }
     }
 
     private func cueBox(_ ctx: inout GraphicsContext, _ r: CGRect, text: String, color: Color) {
@@ -463,7 +597,12 @@ struct TimelineView: View {
                     begin(at: v.startLocation, w: w)
                     if mode == .pending { scheduleLongPress(at: v.startLocation, w: w) }
                 }
-                let dt = Double(v.translation.width) / pxPerSec
+                var dt = Double(v.translation.width) / pxPerSec
+                if snapper == nil, ed.prefs.snapping, let subject = snapSubject {
+                    // During moves the timeline stays put, so the playhead is a target too.
+                    snapper = ed.snapTargets(excluding: subject, playhead: isMove)
+                }
+                let tol = 10 / pxPerSec
                 switch mode {
                 case .pending:
                     if abs(v.translation.width) > 6 || abs(v.translation.height) > 6 {
@@ -479,11 +618,17 @@ struct TimelineView: View {
                 case .cueStart, .cueEnd:
                     moveCueEdge(dt)
                 case .moveTrack:
-                    ed.moveTrack(trackIndex, to: trackStart + dt)
+                    guard ed.project.audios.indices.contains(trackIndex) else { break }
+                    let s = snappedStart(trackStart + dt, length: ed.project.audios[trackIndex].duration, tol)
+                    ed.moveTrack(trackIndex, to: s)
                 case .moveOverlay:
-                    ed.moveOverlay(trackIndex, to: trackStart + dt)
+                    guard ed.project.overlays.indices.contains(trackIndex) else { break }
+                    let s = snappedStart(trackStart + dt, length: ed.project.overlays[trackIndex].duration, tol)
+                    ed.moveOverlay(trackIndex, to: s)
                 case .audioTrimStart, .audioTrimEnd:
                     guard var a = audioOrig, ed.project.audios.indices.contains(trackIndex) else { break }
+                    let edge = mode == .audioTrimStart ? a.start : a.start + a.duration
+                    dt = snappedEdge(edge + dt, tol) - edge
                     if mode == .audioTrimStart {
                         a.trimStart(by: dt)
                         ed.pos = min(ed.total, a.start)
@@ -500,6 +645,8 @@ struct TimelineView: View {
                     if let m = cueMove { ed.moveCue(owner: m.owner, original: m.cue, by: dt, within: m.bounds) }
                 case .overlayTrimStart, .overlayTrimEnd:
                     guard var o = overlayOrig, ed.project.overlays.indices.contains(trackIndex) else { break }
+                    let edge = mode == .overlayTrimStart ? o.start : o.end
+                    dt = snappedEdge(edge + dt, tol) - edge
                     if mode == .overlayTrimStart {
                         o.trimStart(by: dt)
                         ed.pos = o.start
@@ -511,26 +658,26 @@ struct TimelineView: View {
                 case .moveTitle:
                     if ed.project.titles.indices.contains(trackIndex) {
                         let len = ed.project.titles[trackIndex].end - ed.project.titles[trackIndex].start
-                        let ns = max(0, min(ed.total - 0.1, trackStart + dt))
+                        let ns = max(0, min(ed.total - 0.1, snappedStart(trackStart + dt, length: len, tol)))
                         ed.project.titles[trackIndex].start = ns
                         ed.project.titles[trackIndex].end = ns + len
                     }
                 case .titleTrimStart:
                     if ed.project.titles.indices.contains(trackIndex) {
-                        let ns = max(0, min(ed.project.titles[trackIndex].end - 0.2, trackStart + dt))
+                        let ns = max(0, min(ed.project.titles[trackIndex].end - 0.2, snappedEdge(trackStart + dt, tol)))
                         ed.project.titles[trackIndex].start = ns
                         ed.pos = ns
                     }
                 case .titleTrimEnd:
                     if ed.project.titles.indices.contains(trackIndex) {
-                        let ne = min(ed.total, max(ed.project.titles[trackIndex].start + 0.2, trackStart + dt))
+                        let ne = min(ed.total, max(ed.project.titles[trackIndex].start + 0.2, snappedEdge(trackStart + dt, tol)))
                         ed.project.titles[trackIndex].end = ne
                         ed.pos = max(ed.project.titles[trackIndex].start, ne - 0.05)
                     }
                 case .moveSticker:
                     if ed.project.stickers.indices.contains(trackIndex) {
                         let len = ed.project.stickers[trackIndex].end - ed.project.stickers[trackIndex].start
-                        let ns = max(0, min(ed.total - 0.1, trackStart + dt))
+                        let ns = max(0, min(ed.total - 0.1, snappedStart(trackStart + dt, length: len, tol)))
                         ed.project.stickers[trackIndex].start = ns
                         ed.project.stickers[trackIndex].end = ns + len
                     }
@@ -556,6 +703,9 @@ struct TimelineView: View {
                 default: break
                 }
                 mode = .none
+                snapper = nil
+                snapGuide = nil
+                dragTime = nil
                 trimOrig = nil
                 cueOrig = nil
                 overlayOrig = nil
@@ -563,6 +713,47 @@ struct TimelineView: View {
                 cueMove = nil
                 longPressToken = UUID()
             }
+    }
+
+    /// What the current drag moves, for snapping (nil: the drag does not snap).
+    private var snapSubject: SnapSubject? {
+        switch mode {
+        case .moveTrack, .audioTrimStart, .audioTrimEnd: return .audio(trackIndex)
+        case .moveOverlay, .overlayTrimStart, .overlayTrimEnd: return .overlay(trackIndex)
+        case .moveSticker: return .sticker(trackIndex)
+        case .moveTitle, .titleTrimStart, .titleTrimEnd: return .title(trackIndex)
+        default: return nil
+        }
+    }
+
+    private var isMove: Bool { [.moveTrack, .moveOverlay, .moveSticker, .moveTitle].contains(mode) }
+
+    private func setGuide(_ g: Double?, edge: Double) {
+        dragTime = g ?? edge
+        if g != snapGuide {
+            if g != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            snapGuide = g
+        }
+    }
+
+    private func snappedStart(_ start: Double, length: Double, _ tol: Double) -> Double {
+        guard let snapper else {
+            dragTime = start
+            return start
+        }
+        let r = snapper.snapMove(start: start, length: length, tolerance: tol)
+        setGuide(r.guide, edge: r.start)
+        return r.start
+    }
+
+    private func snappedEdge(_ t: Double, _ tol: Double) -> Double {
+        guard let snapper else {
+            dragTime = t
+            return t
+        }
+        let s = snapper.snap(t, tolerance: tol)
+        setGuide(s, edge: t)
+        return s ?? t
     }
 
     private func begin(at p: CGPoint, w: CGFloat) {

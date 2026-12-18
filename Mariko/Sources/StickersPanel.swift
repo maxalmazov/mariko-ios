@@ -187,24 +187,25 @@ struct StickersPanel: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
-        HStack(spacing: 8) {
-            BigAction(icon: "ic_back", label: localized("Start here")) {
+        ContextBar(title: StickerStore.kind(st.key), actions: [
+            ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
                 ed.updateSticker { s in
                     let len = s.end - s.start
                     s.start = ed.pos
                     s.end = max(s.end, ed.pos + 0.3)
                     if s.end - s.start < 0.3 { s.end = s.start + len }
                 }
-            }
-            BigAction(icon: "ic_forward", label: localized("End here")) {
+            },
+            ContextAction(id: "end", icon: "ic_forward", label: localized("End here")) {
                 if ed.pos <= st.start + 0.2 {
                     ed.showToast(localized("Put the playhead to the right of the sticker start"))
                 } else {
                     ed.updateSticker { $0.end = ed.pos }
                 }
-            }
-            BigAction(icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteSticker() }
-        }
+            },
+            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateSticker() },
+            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteSticker() },
+        ])
         if !StickerStore.isAnimated(st.key) {
             Button {
                 ed.sheet = ActionSheetContent(title: localized("Sticker animation"), actions: StickerStore.animNames.indices.map { k in

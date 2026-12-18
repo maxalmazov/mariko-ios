@@ -4,7 +4,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-enum Panel: Equatable {
+enum Panel: Hashable {
     case video, captions, style, sound, overlay, filters, stickers, titles
 }
 
@@ -117,6 +117,8 @@ final class Editor: ObservableObject {
     let player = AVPlayer()
     private var history = EditHistory<EditableContent>(limit: 40)
     private var saveRevision = 0
+    /// Timeline speech marks and the key of the content they were made from.
+    var speechMarksCache: (key: Int, marks: SpeechMarks)?
     private var pendingSave: Task<Void, Never>?
     private var lastSaveFailure = Date.distantPast
     /// Removes the periodic observer when the editor goes away.
@@ -507,7 +509,9 @@ final class Editor: ObservableObject {
             pos = 0
             rebuild()
         }
-        MediaStore.cleanUnused(keeping: ProjectStore.usedMedia(extra: project).union(mediaInUse))
+        let used = ProjectStore.usedMedia(extra: project).union(mediaInUse)
+        MediaStore.cleanUnused(keeping: used)
+        WaveformStore.shared.removeDiskCopies(except: used)
     }
 
     func renameProject(_ id: String, to name: String) {
@@ -794,6 +798,24 @@ final class Editor: ObservableObject {
         var list = cues(r.owner)
         list[r.index] = q
         list.insert(tail, at: r.index + 1)
+        setCues(r.owner, list)
+        scheduleAutosave()
+    }
+
+    /// Joins the subtitle at the playhead with the next one.
+    func mergeCueWithNext() {
+        guard let r = activeCue else {
+            showToast(localized("Put the playhead inside a subtitle"))
+            return
+        }
+        var list = cues(r.owner)
+        guard r.index + 1 < list.count else {
+            showToast(localized("There is no next subtitle to join"))
+            return
+        }
+        pushUndo()
+        list[r.index] = list[r.index].merged(with: list[r.index + 1])
+        list.remove(at: r.index + 1)
         setCues(r.owner, list)
         scheduleAutosave()
     }
@@ -1301,6 +1323,9 @@ extension Editor {
     func releaseMemory() {
         FilmStrip.shared.trim()
         GifStore.purge()
+        WaveformStore.shared.purge()
+        PhotoCache.purge()
+        TitleImages.purge()
         StickerStore.purgeCache()
         SubtitleImageCache.shared.clear()
         Task { await FilterPreviews.shared.clear() }

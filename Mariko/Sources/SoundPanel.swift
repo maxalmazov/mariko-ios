@@ -116,6 +116,14 @@ struct SoundPanel: View {
     @ViewBuilder private func selectedTrack(_ i: Int) -> some View {
         let a = ed.project.audios[i]
         SectionLabel(text: localized("Selected: %@", a.name.count > 18 ? String(a.name.prefix(17)) + "…" : a.name))
+        ContextBar(title: a.name, actions: [
+            ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitTrack(i) },
+            ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
+                ed.updateTrack(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
+            },
+            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateTrack(i) },
+            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteTrack(i) },
+        ])
         SliderRow(title: localized("Track volume"), range: 0...200, value: $trackVol, format: { "\(Int($0))%" }) {
             ed.updateTrack(i) { $0.volPct = trackVol }
         }
@@ -130,13 +138,6 @@ struct SoundPanel: View {
               : (a.muteVideo ? localized("While the track plays, the video sound is off; when it ends, the video sound comes back.")
                  : localized("The track plays over the video sound, once.")), size: 11, color: Theme.text2)
         if !a.voice { duckingControls(i, a) }
-        HStack(spacing: 8) {
-            BigAction(icon: "ic_back", label: localized("Start at the playhead")) {
-                ed.updateTrack(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
-            }
-            BigAction(icon: "ic_delete", label: localized("Delete track"), danger: true) { ed.deleteTrack(i) }
-        }
-        .padding(.top, 6)
 
         SectionLabel(text: localized("Track subtitles"))
         HStack(spacing: 8) {

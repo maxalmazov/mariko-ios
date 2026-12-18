@@ -13,6 +13,7 @@ struct EditorView: View {
     @State private var showExport = false
     @State private var showFiles = false
     @State private var filesForOverlay = false
+    @State private var showTimelineOptions = false
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Theme.themeKey) private var themeIndex = 0
 
@@ -23,11 +24,13 @@ struct EditorView: View {
                 StageView(ed: ed, onPickVideo: { chooseSource(overlay: false) })
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
-                    .frame(maxHeight: .infinity)
+                    .frame(minHeight: 110, maxHeight: .infinity)
                 controls
+                WorkspaceHandle(ed: ed)
                 TimelineView(ed: ed, onAddClip: { chooseSource(overlay: false) })
-                bottomArea(maxPanelHeight: geo.size.height * 0.40)
+                bottomArea(maxPanelHeight: geo.size.height * panelShare)
             }
+            .animation(.easeInOut(duration: 0.25), value: ed.prefs.workspace)
             .background(Theme.bg.ignoresSafeArea())
         }
         // A new theme redraws the whole interface.
@@ -61,6 +64,7 @@ struct EditorView: View {
         }
         .fullScreenCover(isPresented: $showProjects) { ProjectsView(ed: ed) }
         .sheet(isPresented: $showSettings) { SettingsView(ed: ed) }
+        .sheet(isPresented: $showTimelineOptions) { TimelineOptionsSheet(ed: ed) }
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
         .sheet(item: $ed.sheet) { ActionSheetView(content: $0) }
         .sheet(item: $ed.importFailure) { ImportErrorView(failure: $0) }
@@ -169,9 +173,10 @@ struct EditorView: View {
             TimeLabel(clock: ed.clock, total: ed.total)
                 .monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
-            IconButton(icon: ed.playing ? "ic_pause" : "ic_play") { ed.togglePlay() }
-            HStack {
+            IconButton(icon: ed.playing ? "ic_pause" : "ic_play", label: ed.playing ? localized("Pause") : localized("Play")) { ed.togglePlay() }
+            HStack(spacing: 4) {
                 Spacer(minLength: 0)
+                IconButton(icon: "ic_list", label: localized("Timeline view")) { showTimelineOptions = true }
                 Chip(label: localized("Format: %@", localized(OutputSpec.aspectLabels[ed.project.aspectIdx])), size: 13, height: 32) {
                     ed.sheet = ActionSheetContent(title: localized("Frame format"), actions: OutputSpec.aspectDescriptions.indices.map { i in
                         SheetAction(icon: "ic_crop", title: localized(OutputSpec.aspectDescriptions[i]), selected: i == ed.project.aspectIdx) {
@@ -204,26 +209,41 @@ struct EditorView: View {
         ])
     }
 
+    /// Share of the screen the bottom panel may take: more when the timeline is compact.
+    private var panelShare: CGFloat {
+        switch ed.prefs.workspace {
+        case .compact: return 0.46
+        case .normal: return 0.38
+        case .expanded: return 0.28
+        }
+    }
+
+    private static let tools: [(Panel, String, String)] = [
+        (.video, "ic_video", "Video"), (.captions, "ic_text", "Subtitles"), (.sound, "ic_music", "Sound"),
+        (.overlay, "ic_overlay", "Overlay"), (.stickers, "ic_sticker", "Stickers"), (.titles, "ic_style", "Text"),
+        (.filters, "ic_filter", "Filters"),
+    ]
+
     @ViewBuilder
     private func bottomArea(maxPanelHeight: CGFloat) -> some View {
-        Group {
+        VStack(spacing: 0) {
             if let panel = ed.panel {
                 PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { chooseSource(overlay: false) },
                           onPickOverlay: { chooseSource(overlay: true) })
-            } else {
-                HStack(spacing: 0) {
-                    ToolItem(icon: "ic_video", label: localized("Video")) { ed.panel = .video }
-                    ToolItem(icon: "ic_text", label: localized("Subtitles")) { ed.panel = .captions }
-                    ToolItem(icon: "ic_music", label: localized("Sound")) { ed.panel = .sound }
-                    ToolItem(icon: "ic_overlay", label: localized("Overlay")) { ed.panel = .overlay }
-                    ToolItem(icon: "ic_sticker", label: localized("Stickers")) { ed.panel = .stickers }
-                    ToolItem(icon: "ic_style", label: localized("Text")) { ed.panel = .titles }
-                    ToolItem(icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters }
-                }
-                .padding(.horizontal, 8)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
             }
+            // The tool tabs stay visible; the open one is marked.
+            HStack(spacing: 2) {
+                ForEach(Self.tools.indices, id: \.self) { k in
+                    let tool = Self.tools[k]
+                    let open: Panel? = ed.panel == .style ? .captions : ed.panel
+                    ToolItem(icon: tool.1, label: localized(tool.2), selected: open == tool.0, compact: ed.panel != nil) {
+                        ed.toggleTool(tool.0)
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
         .frame(maxWidth: .infinity)
         .background(

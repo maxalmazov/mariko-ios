@@ -26,7 +26,7 @@ struct PanelHost: View {
             HStack {
                 MText(title, size: 15, bold: true)
                 Spacer()
-                IconButton(icon: "ic_check", tint: Theme.accent) { close() }
+                IconButton(icon: "ic_check", tint: Theme.accent, label: localized("Done")) { close() }
             }
             .frame(height: 44)
             ScrollView {
@@ -52,16 +52,26 @@ struct PanelHost: View {
         .padding(.top, 4)
     }
 
-    private func close() {
+    private func close() { ed.closePanel() }
+}
+
+extension Editor {
+    /// Closes the bottom panel; leaving the subtitle editor drops empty lines.
+    func closePanel() {
         if panel == .captions || panel == .style {
-            // Drop empty subtitles when leaving the editor.
-            for i in ed.project.clips.indices {
-                ed.project.clips[i].cues.removeAll { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            for i in project.clips.indices {
+                project.clips[i].cues.removeAll { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             }
-            ed.scheduleAutosave()
+            scheduleAutosave()
         }
         hideKeyboard()
-        ed.panel = nil
+        panel = nil
+    }
+
+    /// A tool tab: opens its panel, or closes it when it is already open.
+    func toggleTool(_ p: Panel) {
+        let current: Panel? = panel == .style ? .captions : panel
+        if current == p { closePanel() } else { panel = p }
     }
 }
 
@@ -131,11 +141,15 @@ struct CaptionsPanel: View {
                 .onChange(of: activeID) { _, _ in syncDraft() }
                 .onAppear { syncDraft() }
 
-            HStack(spacing: 8) {
-                BigAction(icon: "ic_add", label: localized("Add")) { ed.addCue(); syncDraft(); editing = true }
-                BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitCue(); syncDraft() }
-                BigAction(icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteCue(); syncDraft() }
-            }
+            ContextBar(title: ed.activeCue == nil ? localized("No subtitle at the playhead") : localized("Subtitle at the playhead"), actions: [
+                ContextAction(id: "add", icon: "ic_add", label: localized("Add")) { ed.addCue(); syncDraft(); editing = true },
+                ContextAction(id: "split", icon: "ic_cut", label: localized("Split"), enabled: ed.activeCue != nil) { ed.splitCue(); syncDraft() },
+                ContextAction(id: "merge", icon: "ic_list", label: localized("Join next"), enabled: ed.activeCue != nil) { ed.mergeCueWithNext(); syncDraft() },
+                ContextAction(id: "style", icon: "ic_style", label: localized("Style")) { ed.panel = .style },
+                ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true, enabled: ed.activeCue != nil) {
+                    ed.deleteCue(); syncDraft()
+                },
+            ])
 
             if let r = ed.activeCue {
                 let q = ed.cue(r)

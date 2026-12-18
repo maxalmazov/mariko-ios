@@ -23,22 +23,13 @@ struct VideoPanel: View {
                 addPhotoRow
             } else if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
-                MText(localized("Part %d of %d", i + 1, ed.project.clips.count) + " · " + TimeFmt.clock(c.duration)
-                      + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + localized("(frame cropped)") : "")
-                      + (c.hasAudio ? "" : " · " + localized("no sound")),
-                      size: 13, color: Theme.text2)
-                HStack(spacing: 8) {
-                    BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitClip() }
-                    BigAction(icon: "ic_delete", label: localized("Delete part"), danger: true) { ed.deleteClip() }
-                    BigAction(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
-                }
-                .padding(.top, 2)
-                HStack(spacing: 8) {
-                    BigAction(icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(c.speed))) { speedSheet(c.speed) }
-                    BigAction(icon: "ic_text", label: localized("Remove filler words")) { fillers = ed.fillerChoice() }
-                }
+                ContextBar(title: localized("Part %d of %d", i + 1, ed.project.clips.count) + " · " + TimeFmt.clock(c.duration)
+                           + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + localized("(frame cropped)") : "")
+                           + (c.hasAudio ? "" : " · " + localized("no sound")),
+                           actions: videoActions(c, i))
                 ActionChip(icon: "ic_list", label: localized("More: frame, transitions, cut pauses…")) { moreSheet(c, i) }
                     .padding(.top, 2)
+                ActionChip(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
                 MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
                     .padding(.top, 4)
                 addPhotoRow
@@ -79,6 +70,22 @@ struct VideoPanel: View {
                         subtitle: v < 1 ? localized("Slow motion") : v > 1 ? localized("Fast forward") : localized("Normal"),
                         selected: abs(v - cur) < 0.01) { ed.setSpeed(v) }
         })
+    }
+
+    /// The contextual actions of a video part, most used first.
+    private func videoActions(_ c: Clip, _ i: Int) -> [ContextAction] {
+        let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
+        return [
+            ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitClip() },
+            ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(c.speed))) { speedSheet(c.speed) },
+            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
+            ContextAction(id: "frame", icon: "ic_crop", label: localized("Frame")) { cropOpen = true },
+            ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
+            ContextAction(id: "transition", icon: "ic_video", label: localized("Transition")) { transitionSheet(c, title: transTitle) },
+            ContextAction(id: "freeze", icon: "ic_pause", label: localized("Freeze frame")) { ed.freezeFrame() },
+            ContextAction(id: "fillers", icon: "ic_text", label: localized("Fillers")) { fillers = ed.fillerChoice() },
+            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteClip() },
+        ]
     }
 
     private func moreSheet(_ c: Clip, _ i: Int) {
@@ -574,11 +581,14 @@ struct OverlayPanel: View {
         }
         MText(localized("On the video from %@ to %@ (length %@).", TimeFmt.precise(o.start), TimeFmt.precise(o.end), TimeFmt.precise(o.duration)),
               size: 12, color: Theme.text2)
-        HStack(spacing: 8) {
-            BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitOverlay(i) }
-            BigAction(icon: "ic_back", label: localized("Start here")) { ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) } }
-            BigAction(icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteOverlay(i) }
-        }
+        ContextBar(title: localized("Window %d", i + 1), actions: [
+            ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitOverlay(i) },
+            ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
+                ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
+            },
+            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateOverlay(i) },
+            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteOverlay(i) },
+        ])
         SectionLabel(text: localized("Window"))
         Segmented(names: [localized("Rect."), localized("Rounded"), localized("Circle")], selected: o.shape) { k in ed.updateOverlay(i) { $0.shape = k } }
         SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
@@ -653,11 +663,13 @@ struct PhotoControls: View {
         VStack(alignment: .leading, spacing: 8) {
             MText(localized("Photo, part %d of %d", index + 1, ed.project.clips.count) + " · " + TimeFmt.clock(clip.duration)
                   + " · \(Int(clip.effW))×\(Int(clip.effH))", size: 13, color: Theme.text2)
-            HStack(spacing: 8) {
-                BigAction(icon: "ic_cut", label: localized("Split")) { ed.splitClip() }
-                BigAction(icon: "ic_delete", label: localized("Delete part"), danger: true) { ed.deleteClip() }
-                BigAction(icon: "ic_crop", label: localized("Frame")) { cropOpen = true }
-            }
+            ContextBar(title: localized("Photo"), actions: [
+                ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitClip() },
+                ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
+                ContextAction(id: "frame", icon: "ic_crop", label: localized("Frame")) { cropOpen = true },
+                ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
+                ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteClip() },
+            ])
             PhotoLengthSliders(ed: ed, clip: clip).id(clip.id)
             MText(localized("Fit"), size: 13, color: Theme.text2)
             HStack(spacing: 8) {

@@ -209,6 +209,7 @@ struct Chip: View {
                 .background(Capsule().fill(selected ? Theme.accent : Theme.surface2))
         }
         .buttonStyle(PressStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -272,19 +273,33 @@ struct PrimaryButton: View {
 struct ToolItem: View {
     let icon: String
     let label: String
+    /// The open tool: tinted pill, bold label and a bar under it (not color alone).
+    var selected = false
+    /// Smaller look while a panel is open.
+    var compact = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                MIcon(name: icon, size: 28, tint: Theme.text)
-                MText(label, size: 12, color: Theme.text2)
+            VStack(spacing: compact ? 2 : 3) {
+                MIcon(name: icon, size: compact ? 22 : 28, tint: selected ? Theme.accent : Theme.text)
+                Text(verbatim: label)
+                    .font(AppFont.ui(compact ? 11 : 12, bold: selected))
+                    .foregroundStyle(selected ? Theme.text : Theme.text2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Capsule()
+                    .fill(selected ? Theme.accent : .clear)
+                    .frame(width: 18, height: 3)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.vertical, compact ? 4 : 8)
+            .background(RoundedRectangle(cornerRadius: 14).fill(selected ? Theme.accent.opacity(0.16) : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

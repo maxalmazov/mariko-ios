@@ -49,6 +49,17 @@ struct Cue: Codable, Identifiable, Equatable {
         return idx
     }
 
+    /// This line followed by `next`: one line over both times; word timings are kept when both have them.
+    func merged(with next: Cue) -> Cue {
+        let a = Cue.words(in: text), b = Cue.words(in: next.text)
+        var ws: [Double]? = nil
+        if let x = wordStarts, let y = next.wordStarts, x.count == a.count, y.count == b.count { ws = x + y }
+        let joined = [text, next.text].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+        var c = Cue(start: min(start, next.start), end: max(end, next.end), text: joined, wordStarts: ws)
+        c.id = id
+        return c
+    }
+
     mutating func shift(by d: Double) {
         start += d
         end += d
@@ -1063,6 +1074,14 @@ struct AppPrefs: Codable, Equatable {
     var compression = 1
     /// Export codec; H.264 plays everywhere, so it stays the default.
     var codec = ExportOptions.Codec.h264
+    /// What the timeline shows besides the parts themselves.
+    var layers = TimelineLayers()
+    /// Lanes folded into a thin strip.
+    var collapsedLanes: Set<TimelineLane> = []
+    /// Timeline height: compact, normal or expanded.
+    var workspace = Workspace.normal
+    /// Moved and trimmed edges stick to nearby edges, subtitles and the playhead.
+    var snapping = true
 
     init() {}
 
@@ -1079,6 +1098,10 @@ struct AppPrefs: Codable, Equatable {
         skipModelOffer = try c.decodeIfPresent(Bool.self, forKey: .skipModelOffer) ?? d.skipModelOffer
         compression = try c.decodeIfPresent(Int.self, forKey: .compression) ?? d.compression
         codec = try c.decodeIfPresent(ExportOptions.Codec.self, forKey: .codec) ?? d.codec
+        layers = try c.decodeIfPresent(TimelineLayers.self, forKey: .layers) ?? d.layers
+        collapsedLanes = try c.decodeIfPresent(Set<TimelineLane>.self, forKey: .collapsedLanes) ?? d.collapsedLanes
+        workspace = try c.decodeIfPresent(Workspace.self, forKey: .workspace) ?? d.workspace
+        snapping = try c.decodeIfPresent(Bool.self, forKey: .snapping) ?? d.snapping
     }
 
     private static let key = "app.prefs"
@@ -1439,4 +1462,42 @@ enum Ducking {
         }
         return v
     }
+}
+
+/// Optional marks on the timeline.
+struct TimelineLayers: Codable, Equatable {
+    var waveforms = true
+    /// Where words are spoken (from subtitle word timings).
+    var speech = true
+    /// Long gaps between words.
+    var pauses = true
+    /// Filler words found in the subtitles.
+    var fillers = false
+    /// Music beats.
+    var beats = true
+    /// Gaps between words at least this long count as pauses, seconds.
+    var pauseThreshold = 0.8
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = TimelineLayers()
+        waveforms = try c.decodeIfPresent(Bool.self, forKey: .waveforms) ?? d.waveforms
+        speech = try c.decodeIfPresent(Bool.self, forKey: .speech) ?? d.speech
+        pauses = try c.decodeIfPresent(Bool.self, forKey: .pauses) ?? d.pauses
+        fillers = try c.decodeIfPresent(Bool.self, forKey: .fillers) ?? d.fillers
+        beats = try c.decodeIfPresent(Bool.self, forKey: .beats) ?? d.beats
+        pauseThreshold = try c.decodeIfPresent(Double.self, forKey: .pauseThreshold) ?? d.pauseThreshold
+    }
+}
+
+/// Lanes of the timeline that can be folded.
+enum TimelineLane: String, Codable, CaseIterable {
+    case overlays, stickers, titles, audio
+}
+
+/// How much of the screen the timeline takes.
+enum Workspace: Int, Codable, CaseIterable {
+    case compact, normal, expanded
 }

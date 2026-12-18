@@ -693,3 +693,36 @@
 "Shift the frame left or right" = "Сдвинуть кадр влево или вправо";
 "The frame follows the most noticeable face: the largest one near the middle. It does not know who is speaking." = "Кадр следит за самым заметным лицом — крупным и ближе к центру. Кто говорит, приложение не определяет.";
 "The path is used when the format is 9:16." = "Траектория применяется, когда формат 9:16.";
+
+/* Mariko 2.0: timeline and context bar */
+"Compact" = "Компактно";
+"Expanded" = "Крупно";
+"Duplicate" = "Копия";
+"Filler words" = "Слова-паразиты";
+"Fillers" = "Паразиты";
+"Fold lanes" = "Свернуть дорожки";
+"Freeze frame" = "Стоп-кадр";
+"Freezing the frame" = "Делаем стоп-кадр";
+"Green strip under the video where words are recognized" = "Зелёная полоса под видео там, где распознаны слова";
+"Join next" = "Слить";
+"Marks only show what was recognized; nothing is changed by them." = "Отметки только показывают распознанное и ничего не меняют сами.";
+"Moved and trimmed edges stick to parts, subtitles and the playhead" = "Края при перемещении и обрезке притягиваются к частям, субтитрам и курсору";
+"No subtitle at the playhead" = "На курсоре нет субтитра";
+"Orange: long gaps between words" = "Оранжевым: долгие паузы между словами";
+"Pause from" = "Пауза от";
+"Pauses" = "Паузы";
+"Photo" = "Фото";
+"Put the playhead inside the track, away from its edges" = "Поставьте курсор внутрь дорожки, не у краёв";
+"Shortest pause shown" = "Самая короткая показываемая пауза";
+"Show" = "Показывать";
+"Snap to edges" = "Притягивать к краям";
+"Sound waves" = "Звуковые волны";
+"Speech" = "Речь";
+"Subtitle at the playhead" = "Субтитр на курсоре";
+"There is no next subtitle to join" = "Нет следующего субтитра, чтобы слить";
+"Timeline size" = "Размер таймлайна";
+"Timeline view" = "Вид таймлайна";
+"Transition" = "Переход";
+"Yellow marks on the subtitle lane" = "Жёлтые отметки на дорожке субтитров";
+"Windows" = "Окна";
+"Music and voice" = "Музыка и голос";
