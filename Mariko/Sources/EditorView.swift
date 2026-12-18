@@ -3,7 +3,12 @@ import PhotosUI
 import SwiftUI
 
 struct EditorView: View {
-    @StateObject private var ed = Editor()
+    @StateObject private var ed: Editor
+
+    /// The app passes nothing; screenshot tests pass an editor with a prepared project.
+    init(editor: @autoclosure @escaping () -> Editor = Editor()) {
+        _ed = StateObject(wrappedValue: editor())
+    }
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showPicker = false
     @State private var overlayItems: [PhotosPickerItem] = []

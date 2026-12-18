@@ -60,6 +60,8 @@ jobs:
           print(phones[-1]["udid"])
           ')
           echo "Simulator ${udid}"
+          mkdir -p screens
+          export TEST_RUNNER_SCREENS_DIR="$PWD/screens"
           xcodebuild \
             -project Mariko.xcodeproj \
             -scheme Mariko \
@@ -68,6 +70,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             test 2>&1 | tee test.log | grep -E "(✔|✘|Test run|error:|\*\* TEST)" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" test.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: screens
+          if-no-files-found: ignore
 
       - name: Build (unsigned)
         run: |
