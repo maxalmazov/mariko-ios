@@ -305,7 +305,9 @@ enum BeatDetector {
             var best = i
             for k in max(0, i - pull)...min(env.count - 1, i + pull) where env[k] > env[best] { best = k }
             out.append(Double(best * hop + frame / 2) / sampleRate)
-            i += bestLag
+            // The next beat is looked for one period after this one, so rounding of the period does not
+            // add up over a song; without an onset nearby the grid just keeps going.
+            i = (env[best] > 0 ? best : i) + bestLag
         }
         return out
     }

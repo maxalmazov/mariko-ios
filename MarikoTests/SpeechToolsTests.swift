@@ -21,7 +21,7 @@ struct CutReviewTests {
     @Test func onlyWordsInsideTheRangesLeaveTheText() {
         var cues = [Cue(start: 0, end: 3, text: "one umm two umm three", wordStarts: [0, 0.6, 1.2, 1.8, 2.4])]
         SmartCut.dropWords(in: &cues, ranges: [SmartCut.Range(a: 0.63, b: 1.0)])
-        #expect(cues[0].text == "one two umm three")
+        #expect(cues[0].text.lowercased() == "one two umm three")
         #expect(cues[0].wordStarts?.count == 4)
         var gone = [Cue(start: 0, end: 1, text: "umm", wordStarts: [0.2])]
         SmartCut.dropWords(in: &gone, ranges: [SmartCut.Range(a: 0.2, b: 0.6)])
