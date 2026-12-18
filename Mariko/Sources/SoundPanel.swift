@@ -78,6 +78,8 @@ struct SoundPanel: View {
         FxButton(title: localized("Video sound processing"), current: ed.project.videoFx) { k in ed.setVideoFx(k) }
             .padding(.top, 4)
         ActionChip(icon: "ic_volume", label: localized("Equalizer and noise")) { videoSoundOpen = true }
+        ActionChip(icon: "ic_check", label: localized("Check the sound")) { ed.checkSound() }
+            .accessibilityHint(localized("Looks for noise, quiet speech, distortion and uneven loudness"))
         if ed.project.audios.isEmpty {
             MText(localized("Added tracks appear on the timeline under the video. To move a track, select it and drag it."),
                   size: 12, color: Theme.text2)

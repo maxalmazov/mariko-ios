@@ -749,7 +749,7 @@ enum SmartCut {
                        options: .regularExpression) != nil
     }
 
-    struct Range {
+    struct Range: Equatable {
         var a: Double
         var b: Double
     }
@@ -870,6 +870,19 @@ enum SmartCut {
     }
 
     /// Cues lying across a cut are split by words so text is not repeated on both sides.
+    /// Removes from the text the words that start inside the ranges (with 60 ms of slack); empty lines go.
+    static func dropWords(in cues: inout [Cue], ranges: [Range]) {
+        for i in cues.indices {
+            let w = Cue.words(in: cues[i].text)
+            let st = cues[i].resolvedWordStarts()
+            guard st.count == w.count, !w.isEmpty else { continue }
+            for k in stride(from: w.count - 1, through: 0, by: -1) where ranges.contains(where: { st[k] >= $0.a - 0.06 && st[k] < $0.b }) {
+                removeWords(from: &cues[i], at: k, count: 1)
+            }
+        }
+        cues.removeAll { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     static func prepareCues(_ cues: inout [Cue], ranges: [Range]) {
         for r in ranges {
             let mid = (r.a + r.b) / 2

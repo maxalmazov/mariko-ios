@@ -108,6 +108,10 @@ final class Editor: ObservableObject {
     @Published var filterAll = false
     /// Cuts found by "cut pauses" / "remove filler words", waiting for confirmation.
     @Published var pendingCuts: PendingCuts?
+    /// Result of the sound check, shown as a sheet.
+    @Published var soundIssues: [SoundIssue]?
+    /// Playback that previews a cut.
+    var previewTask: Task<Void, Never>?
     /// Asks whether to download GigaAM before recognizing; holds the action to run afterwards.
     @Published var modelOffer: (() -> Void)?
     @Published private(set) var recorder: AVAudioRecorder?

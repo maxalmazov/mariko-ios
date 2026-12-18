@@ -104,6 +104,7 @@ struct CaptionsPanel: View {
     @FocusState private var editing: Bool
     @State private var draft = ""
     @State private var editAll = false
+    @State private var transcriptOpen = false
     @State private var allText = ""
     @State private var showList = false
     @State private var shiftOpen = false
@@ -146,6 +147,7 @@ struct CaptionsPanel: View {
                 ContextAction(id: "split", icon: "ic_cut", label: localized("Split"), enabled: ed.activeCue != nil) { ed.splitCue(); syncDraft() },
                 ContextAction(id: "merge", icon: "ic_list", label: localized("Join next"), enabled: ed.activeCue != nil) { ed.mergeCueWithNext(); syncDraft() },
                 ContextAction(id: "style", icon: "ic_style", label: localized("Style")) { ed.panel = .style },
+                ContextAction(id: "transcript", icon: "ic_list", label: localized("Transcript")) { transcriptOpen = true },
                 ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true, enabled: ed.activeCue != nil) {
                     ed.deleteCue(); syncDraft()
                 },
@@ -169,6 +171,7 @@ struct CaptionsPanel: View {
             ActionChip(icon: "ic_list", label: localized("More: list, all text, .srt, word shift…")) { moreSheet() }
         }
         .sheet(isPresented: $showList) { CueListView(ed: ed) }
+        .sheet(isPresented: $transcriptOpen) { TranscriptSheet(ed: ed) }
         .sheet(isPresented: $editAll) { allTextEditor }
         .alert(localized("Word highlight shift"), isPresented: $shiftOpen) {
             Button(localized("Earlier by 100 ms")) { ed.shiftWords(ms: -100) }

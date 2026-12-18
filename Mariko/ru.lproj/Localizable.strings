@@ -830,3 +830,36 @@
 "Shadows" = "Тени";
 "Green" = "Зелёный";
 "Blue" = "Синий";
+
+/* Mariko 2.0: speech tools */
+"%@%% of the sound is at the maximum level." = "%@%% звука на максимальном уровне.";
+"Applied. Undo brings it back." = "Применено. «Отменить» вернёт как было.";
+"At %@ · %@ s" = "На %@ · %@ с";
+"Check the sound" = "Проверить звук";
+"Checking the sound" = "Проверяем звук";
+"Clear the selection" = "Снять выделение";
+"Distorted loud sounds" = "Искажённые громкие звуки";
+"Even loudness" = "Ровная громкость";
+"Filler word" = "Слово-паразит";
+"Listen to how it will sound" = "Послушать, как будет звучать";
+"Looks for noise, quiet speech, distortion and uneven loudness" = "Ищет шум, тихую речь, искажения и неровную громкость";
+"No problems found: the speech is clear and even." = "Проблем не найдено: речь чистая и ровная.";
+"No words with timings yet: create subtitles first." = "Пока нет слов с таймингами: сначала создайте субтитры.";
+"Noise reduction 60%" = "Шумоподавление 60%";
+"Noticeable background noise" = "Заметный фоновый шум";
+"Parts differ in loudness by %d dB." = "Части отличаются по громкости на %d дБ.";
+"Pause, %@ seconds" = "Пауза, %@ с";
+"Pauses found" = "Найденные паузы";
+"Pieces to cut" = "Что вырезать";
+"Quiet speech" = "Тихая речь";
+"Recognition and pause detection can be wrong: check the places you are not sure about. Cutting can be undone." = "Распознавание и поиск пауз могут ошибаться: проверьте сомнительные места. Вырезание можно отменить.";
+"Remove selected" = "Убрать выделенное";
+"Selected %d of %d · %@ s shorter" = "Выбрано %d из %d · короче на %@ с";
+"Sound check" = "Проверка звука";
+"Speech is only %d dB above the background." = "Речь всего на %d дБ громче фона.";
+"Speech peaks at about %d dB." = "Речь достигает лишь около %d дБ.";
+"The check measures loudness only; it can be wrong about music or loud places." = "Проверка измеряет только громкость и может ошибаться на музыке или в шумных местах.";
+"The video has no sound to check" = "В видео нет звука для проверки";
+"This cannot be repaired in editing; record again if possible." = "Это не исправить монтажом; по возможности перезапишите.";
+"Transcript" = "Расшифровка";
+"Uneven loudness" = "Неровная громкость";

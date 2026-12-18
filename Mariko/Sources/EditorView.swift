@@ -51,16 +51,9 @@ struct EditorView: View {
             ed.addOverlays(items)
             overlayItems = []
         }
-        .alert(ed.pendingCuts.map { p in p.pauses ? localized("Cut %d pauses?", p.count) : localized("Cut %d pieces?", p.count) } ?? "",
-               isPresented: Binding(get: { ed.pendingCuts != nil }, set: { if !$0 { ed.pendingCuts = nil } })) {
-            Button(localized("Cut"), role: .destructive) { if let p = ed.pendingCuts { ed.applyCuts(p) } }
-            Button(localized("No need"), role: .cancel) { ed.pendingCuts = nil }
-        } message: {
-            if let p = ed.pendingCuts {
-                Text(verbatim: localized("%@ s of %@ will go away (%d%%). Sound and subtitles move by themselves; music, voice and windows are pulled together too.",
-                                 String(format: "%.1f", p.seconds).replacingOccurrences(of: ".", with: ","), TimeFmt.clock(ed.total),
-                                 Int((p.seconds * 100 / max(0.1, ed.total)).rounded())))
-            }
+        .sheet(item: $ed.pendingCuts) { CutReviewSheet(ed: ed, cuts: $0) }
+        .sheet(item: Binding(get: { ed.soundIssues.map { SoundIssueList(issues: $0) } }, set: { if $0 == nil { ed.soundIssues = nil } })) {
+            SoundCheckSheet(ed: ed, issues: $0.issues)
         }
         .fullScreenCover(isPresented: $showProjects) { ProjectsView(ed: ed) }
         .sheet(isPresented: $showSettings) { SettingsView(ed: ed) }
@@ -366,4 +359,10 @@ struct ExportResultView: View {
         .presentationBackground(Theme.surface)
         .preferredColorScheme(.dark)
     }
+}
+
+/// Sound check results as a sheet item.
+struct SoundIssueList: Identifiable {
+    let issues: [SoundIssue]
+    var id: String { issues.map(\.id).joined(separator: ",") + "#\(issues.count)" }
 }

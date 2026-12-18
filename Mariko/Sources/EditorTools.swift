@@ -12,6 +12,38 @@ struct PendingCuts: Identifiable {
     let pauses: Bool
     /// Filler words to remove from the text before cutting.
     let fillers: Set<String>?
+    /// Words spoken inside the cut ranges leave the subtitle text (fillers and transcript cuts).
+    var dropWords = false
+
+    /// Every range as one reviewable item, in timeline order.
+    struct Item: Identifiable, Equatable {
+        let id: Int
+        let clipID: UUID
+        let range: SmartCut.Range
+        /// Where it starts on the timeline.
+        let start: Double
+
+        static func == (a: Item, b: Item) -> Bool { a.id == b.id && a.clipID == b.clipID && a.start == b.start }
+    }
+
+    func items(offsets: [UUID: Double]) -> [Item] {
+        var out: [Item] = []
+        for (cid, rs) in ranges {
+            for r in rs { out.append(Item(id: 0, clipID: cid, range: r, start: (offsets[cid] ?? 0) + r.a)) }
+        }
+        return out.sorted { $0.start < $1.start }.enumerated().map { Item(id: $0.offset, clipID: $0.element.clipID, range: $0.element.range, start: $0.element.start) }
+    }
+
+    /// The same cuts limited to the chosen items.
+    func keeping(_ chosen: [Item]) -> PendingCuts {
+        var r: [UUID: [SmartCut.Range]] = [:]
+        for it in chosen { r[it.clipID, default: []].append(it.range) }
+        for k in r.keys { r[k]?.sort { $0.a < $1.a } }
+        var p = PendingCuts(ranges: r, count: chosen.count, seconds: chosen.reduce(0) { $0 + $1.range.b - $1.range.a },
+                            pauses: pauses, fillers: fillers)
+        p.dropWords = dropWords
+        return p
+    }
 }
 
 /// Filler words found in the subtitles, for the choice dialog.
@@ -121,10 +153,10 @@ extension Editor {
                 return b - a >= 0.12 ? SmartCut.Range(a: a, b: b) : nil
             }
         }
-        confirmCuts(found, pauses: false, fillers: enabled)
+        confirmCuts(found, pauses: false, fillers: enabled, dropWords: true)
     }
 
-    private func confirmCuts(_ found: [UUID: [SmartCut.Range]], pauses: Bool, fillers: Set<String>?) {
+    func confirmCuts(_ found: [UUID: [SmartCut.Range]], pauses: Bool, fillers: Set<String>?, dropWords: Bool = false) {
         var norm: [UUID: [SmartCut.Range]] = [:]
         var n = 0
         var secs = 0.0
@@ -138,20 +170,20 @@ extension Editor {
             showToast(localized("Nothing suitable found"))
             return
         }
-        pendingCuts = PendingCuts(ranges: norm, count: n, seconds: secs, pauses: pauses, fillers: fillers)
+        var p = PendingCuts(ranges: norm, count: n, seconds: secs, pauses: pauses, fillers: fillers)
+        p.dropWords = dropWords
+        pendingCuts = p
     }
 
     /// Cuts the ranges out of the clips and pulls tracks, windows and the rest of the timeline together.
     func applyCuts(_ p: PendingCuts) {
         pause()
         pushUndo()
-        if let en = p.fillers {
+        if p.dropWords || p.fillers != nil {
+            // Only the words inside the chosen ranges leave the text.
             for ci in project.clips.indices {
-                var cues = project.clips[ci].cues
-                let hits = SmartCut.findFillers(cues, enabled: en)
-                for h in hits.reversed() { SmartCut.removeWords(from: &cues[h.cueIndex], at: h.wordIdx, count: h.take) }
-                cues.removeAll { $0.text.trimmingCharacters(in: .whitespaces).isEmpty }
-                project.clips[ci].cues = cues
+                guard let rs = p.ranges[project.clips[ci].id], !rs.isEmpty else { continue }
+                SmartCut.dropWords(in: &project.clips[ci].cues, ranges: rs)
             }
         }
         var removed = 0.0
