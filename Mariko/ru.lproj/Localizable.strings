@@ -78,7 +78,6 @@
 "Show subtitles on the video" = "Показывать субтитры на видео";
 "They will be burned into the final video" = "Будут вшиты в готовое видео";
 "The final video will have no subtitles" = "В готовом видео субтитров не будет";
-"More: list, all text, .srt, word shift…" = "Ещё: список, весь текст, .srt, сдвиг слов…";
 "New subtitle" = "Новый субтитр";
 "Put the playhead inside a subtitle" = "Поставьте линию внутрь субтитра";
 "The playhead must be inside the subtitle, and it needs at least two words" = "Нужна линия внутри субтитра и минимум два слова";
@@ -347,7 +346,6 @@
 /* Video: frame, transitions, smart cuts */
 "(frame cropped)" = "(кадр обрезан)";
 "Remove filler words" = "Убрать слова-паразиты";
-"More: frame, transitions, cut pauses…" = "Ещё: кадр, переходы, вырезать паузы…";
 "Crop the frame" = "Обрезать кадр";
 "The frame is changed" = "Кадр изменён";
 "Show only part of the frame" = "Показать только часть кадра";
@@ -429,10 +427,10 @@
 "Manga" = "Манга";
 
 /* Overlay */
-"Overlay" = "Поверх";
-"Video overlay" = "Видео поверх";
+"Overlay" = "Наложение";
+"Video overlay" = "Наложение";
 "Stickers" = "Стикеры";
-"Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters." = "Добавьте второе видео в маленьком окошке поверх основного: реакция, лицо в углу, вставка. Его можно двигать, менять форму и размер, обрезать, разрезать и накладывать фильтры.";
+"Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters." = "Наложение — второе видео в маленьком окошке над основным: реакция, лицо в углу, вставка. Его можно двигать, менять форму и размер, обрезать, разрезать и накладывать фильтры.";
 "Add a video from the gallery" = "Добавить видео из галереи";
 "Window" = "Окошко";
 "Window %d" = "Окошко %d";
@@ -557,7 +555,7 @@
 "Version %@ (build %@)" = "Версия %@ (сборка %@)";
 "Version, license" = "Версия, лицензия";
 "Video export" = "Экспорт видео";
-"Video over the main one" = "Видео поверх основного";
+"Video over the main one" = "Видео для наложения";
 "Videos and sounds of projects: %@" = "Видео и звук проектов: %@";
 "Voice subtitles, editing and music. Everything works on the phone, without internet." = "Субтитры по голосу, монтаж и музыка. Всё работает на телефоне, без интернета.";
 "What you can do: try \"From files\" instead of the gallery, or convert the video to MP4 on a computer." = "Что можно сделать: добавьте видео через «Файлы» вместо галереи или сконвертируйте его в MP4 на компьютере.";
@@ -863,3 +861,51 @@
 "This cannot be repaired in editing; record again if possible." = "Это не исправить монтажом; по возможности перезапишите.";
 "Transcript" = "Расшифровка";
 "Uneven loudness" = "Неровная громкость";
+
+/* UI audit */
+"Actions" = "Действия";
+"Export video" = "Экспорт видео";
+"File and recognition" = "Файл и распознавание";
+"In progress" = "Выполняется";
+"Opens the list of projects" = "Открывает список проектов";
+"Order" = "Порядок";
+"Picture" = "Картинка";
+"Project: %@" = "Проект: %@";
+"Frame: changed" = "Кадр: изменён";
+"Adjust: on" = "Цвет: вкл.";
+"Mask: on" = "Маска: вкл.";
+"9:16 faces: on" = "9:16 по лицам";
+"%d×%d · %d fps · %@" = "%d×%d · %d к/с · %@";
+"A preset fills in the settings below; you can change any of them." = "Набор заполняет настройки ниже; любую из них можно поменять.";
+"A project saves itself as soon as you add a video. Start with \"New project\"." = "Проект сохраняется сам, как только вы добавите видео. Начните с «Новый проект».";
+"About %@" = "Около %@";
+"Basic settings" = "Основное";
+"Delete «%@»?" = "Удалить «%@»?";
+"Double tap to go back to the editor" = "Дважды коснитесь, чтобы вернуться в редактор";
+"Double tap to open" = "Дважды коснитесь, чтобы открыть";
+"It is open now: an empty project opens instead." = "Он сейчас открыт: вместо него откроется пустой проект.";
+"No music or voice · tap to add" = "Нет музыки и голоса · нажмите, чтобы добавить";
+"No projects yet" = "Проектов пока нет";
+"No subtitles yet · tap to create" = "Субтитров пока нет · нажмите, чтобы создать";
+"Open in Photos" = "Открыть в «Фото»";
+"Open now" = "Открыт сейчас";
+"Parts: %d" = "Частей: %d";
+"Presets" = "Готовые наборы";
+"Preview of the saved video" = "Просмотр сохранённого видео";
+"Project actions: %@" = "Действия с проектом: %@";
+"Quality and size" = "Качество и размер";
+"Resolution" = "Разрешение";
+"The editing of this project is deleted and cannot be undone. Videos in Photos and already saved results stay." = "Монтаж этого проекта удалится, отменить это нельзя. Видео в «Фото» и уже сохранённые ролики останутся.";
+"overlays: %d" = "наложений: %d";
+"photo" = "фото";
+"photos: %d" = "фото: %d";
+"sound tracks: %d" = "звуковых дорожек: %d";
+"stickers: %d" = "стикеров: %d";
+"subtitles: %d" = "субтитров: %d";
+"texts: %d" = "надписей: %d";
+"Social" = "Для соцсетей";
+"High quality" = "Высокое качество";
+"Small size" = "Маленький файл";
+"1080p, 30 fps, H.264: opens everywhere" = "1080p, 30 к/с, H.264: открывается везде";
+"4K, 30 fps, best picture" = "4K, 30 к/с, лучшая картинка";
+"720p, 30 fps, smaller file" = "720p, 30 к/с, файл меньше";

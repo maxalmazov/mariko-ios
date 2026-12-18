@@ -122,42 +122,52 @@ struct EditorView: View {
 
     private var topBar: some View {
         HStack(spacing: 0) {
-            Image("Logo").resizable().scaledToFit().frame(width: 34, height: 34).padding(.trailing, 8)
+            Image("Logo").resizable().scaledToFit().frame(width: 30, height: 30).padding(.trailing, 8)
+                .accessibilityHidden(true)
+            // The project name takes what is left and is cut with "…"; the buttons never move.
             Button {
                 ed.pause()
                 ed.saveNow()
                 showProjects = true
             } label: {
-                Text(verbatim: ed.project.name + " ▾")
-                    .font(AppFont.brand(17))
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.vertical, 10)
-                    .padding(.trailing, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            IconButton(icon: "ic_undo", tint: ed.canUndo ? Theme.text : Theme.text2.opacity(0.4)) { ed.undo() }
-                .disabled(!ed.canUndo)
-            IconButton(icon: "ic_undo", tint: ed.canRedo ? Theme.text : Theme.text2.opacity(0.4), label: localized("Redo")) { ed.redo() }
-                .scaleEffect(x: -1, y: 1)
-                .disabled(!ed.canRedo)
-            IconButton(icon: "ic_video", tint: Theme.accent) { ed.checkResult() }
-            IconButton(icon: "ic_settings") { showSettings = true }
-            PrimaryButton(label: localized("Export")) {
-                guard !ed.project.clips.isEmpty else {
-                    ed.showToast(localized("Add a video first"))
-                    return
+                HStack(spacing: 4) {
+                    Text(verbatim: ed.project.name)
+                        .font(AppFont.brand(16))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    MIcon(name: "ic_down", size: 16, tint: Theme.text2)
                 }
-                ed.pause()
-                showExport = true
+                .frame(maxWidth: .infinity, minHeight: Metrics.touch, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.leading, 4)
+            .buttonStyle(PressStyle())
+            .layoutPriority(-1)
+            .accessibilityLabel(localized("Project: %@", ed.project.name))
+            .accessibilityHint(localized("Opens the list of projects"))
+            .accessibilityIdentifier("editor.projects")
+            // Same size and weight for every action; the two accent ones are the result actions, as on Android.
+            HStack(spacing: 0) {
+                IconButton(icon: "ic_undo") { ed.undo() }
+                    .disabled(!ed.canUndo)
+                IconButton(icon: "ic_redo") { ed.redo() }
+                    .disabled(!ed.canRedo)
+                IconButton(icon: "ic_video", tint: Theme.accent) { ed.checkResult() }
+                IconButton(icon: "ic_settings") { showSettings = true }
+                IconButton(icon: "ic_download", tint: Theme.accent, label: localized("Export video")) {
+                    guard !ed.project.clips.isEmpty else {
+                        ed.showToast(localized("Add a video first"))
+                        return
+                    }
+                    ed.pause()
+                    showExport = true
+                }
+                .accessibilityIdentifier("editor.export")
+            }
+            .fixedSize()
         }
         .padding(.leading, 14)
-        .padding(.trailing, 8)
+        .padding(.trailing, 6)
         .frame(height: 56)
     }
 
@@ -225,18 +235,14 @@ struct EditorView: View {
                           onPickOverlay: { chooseSource(overlay: true) })
             }
             // The tool tabs stay visible; the open one is marked.
-            HStack(spacing: 2) {
-                ForEach(Self.tools.indices, id: \.self) { k in
-                    let tool = Self.tools[k]
-                    let open: Panel? = ed.panel == .style ? .captions : ed.panel
-                    ToolItem(icon: tool.1, label: localized(tool.2), selected: open == tool.0, compact: ed.panel != nil) {
-                        ed.toggleTool(tool.0)
-                    }
-                }
+            ToolTabs(items: Self.tools.map { ToolTabs<Panel>.Item(id: $0.0, icon: $0.1, label: localized($0.2)) },
+                     selected: ed.panel == .style ? .captions : ed.panel, compact: ed.panel != nil) { p in
+                withAnimation(.easeInOut(duration: 0.22)) { ed.toggleTool(p) }
             }
             .padding(.horizontal, 6)
-            .padding(.top, 4)
-            .padding(.bottom, 6)
+            .padding(.top, 2)
+            .padding(.bottom, 4)
+            .background(Theme.surface.opacity(ed.panel != nil ? 1 : 0).ignoresSafeArea(edges: .bottom))
         }
         .frame(maxWidth: .infinity)
         .background(
@@ -332,32 +338,98 @@ struct TimeLabel: View {
     }
 }
 
-/// After export: the video is in Photos; it can also be shared or saved to Files.
+/// After export: a preview of the file, what it is, and only the actions that work for it.
 struct ExportResultView: View {
     let video: ExportedVideo
     @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+    @State private var size: CGSize?
+    @State private var duration: Double?
+    @State private var bytes: Int64?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            MText(video.savedToPhotos ? localized("Video saved to Photos") : localized("The video is ready"), size: 20, bold: true)
-            if !video.savedToPhotos {
-                MText(localized("It could not be saved to Photos (no access?). Share it or save it to Files."), size: 13, color: Theme.text2)
-            }
-            ShareLink(item: video.url) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    MIcon(name: "ic_export", size: 22, tint: Theme.onAccent)
-                    MText(localized("Share or save to Files"), size: 16, color: Theme.onAccent, bold: true)
+                    MIcon(name: video.savedToPhotos ? "ic_check" : "ic_save", size: 22, tint: video.savedToPhotos ? Theme.accent : Theme.text2)
+                    MText(video.savedToPhotos ? localized("Video saved to Photos") : localized("The video is ready"),
+                          size: TextSize.screenTitle, bold: true)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(RoundedRectangle(cornerRadius: 26).fill(Theme.accent))
+                if !video.savedToPhotos {
+                    MText(localized("It could not be saved to Photos (no access?). Share it or save it to Files."), size: 13, color: Theme.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VideoPlayer(player: player)
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: 300)
+                    .clipShape(RoundedRectangle(cornerRadius: Metrics.radius))
+                    .accessibilityLabel(localized("Preview of the saved video"))
+                details
+                ShareLink(item: video.url) {
+                    HStack(spacing: 10) {
+                        MIcon(name: "ic_export", size: 22, tint: Theme.onAccent)
+                        MText(localized("Share or save to Files"), size: 16, color: Theme.onAccent, bold: true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Capsule().fill(Theme.brandGradient))
+                }
+                .accessibilityIdentifier("result.share")
+                if video.savedToPhotos, let photos = URL(string: "photos-redirect://"), UIApplication.shared.canOpenURL(photos) {
+                    ActionChip(icon: "ic_video", label: localized("Open in Photos")) { UIApplication.shared.open(photos) }
+                }
+                Chip(label: localized("Done")) { dismiss() }
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
-            Chip(label: localized("Done")) { dismiss() }
+            .padding(20)
         }
-        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .presentationDetents([.height(260)])
+        .presentationDetents([.large])
         .presentationBackground(Theme.surface)
+        .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
+        .task {
+            UINotificationFeedbackGenerator().notificationOccurred(video.savedToPhotos ? .success : .warning)
+            await load()
+        }
+        .onDisappear { player?.pause() }
+    }
+
+    private var aspect: CGFloat {
+        guard let s = size, s.height > 0 else { return 16 / 9 }
+        return s.width / s.height
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            detail(localized("File"), video.url.lastPathComponent)
+            if let s = size { detail(localized("Resolution"), "\(Int(s.width))×\(Int(s.height))") }
+            if let d = duration { detail(localized("Duration"), TimeFmt.clock(d)) }
+            if let b = bytes { detail(localized("Size"), VideoImporter.byteString(b)) }
+        }
+        .padding(Metrics.padding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
+    }
+
+    private func detail(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            MText(k, size: 13, color: Theme.text2).frame(width: 96, alignment: .leading)
+            MText(v, size: 13).lineLimit(2).truncationMode(.middle)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func load() async {
+        let asset = AVURLAsset(url: video.url)
+        player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        if let t = try? await asset.loadTracks(withMediaType: .video).first,
+           let (n, tr) = try? await t.load(.naturalSize, .preferredTransform) {
+            let r = CGRect(origin: .zero, size: n).applying(tr)
+            size = CGSize(width: abs(r.width), height: abs(r.height))
+        }
+        if let d = try? await asset.load(.duration).seconds, d.isFinite { duration = d }
+        if let n = (try? FileManager.default.attributesOfItem(atPath: video.url.path)[.size]) as? NSNumber { bytes = n.int64Value }
     }
 }
 

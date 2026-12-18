@@ -13,7 +13,7 @@ struct PanelHost: View {
         switch panel {
         case .video: return localized("Video")
         case .sound: return localized("Sound")
-        case .overlay: return localized("Video overlay")
+        case .overlay: return localized("Overlay")
         case .filters: return localized("Filters")
         case .stickers: return localized("Stickers")
         case .titles: return localized("Text")
@@ -23,12 +23,16 @@ struct PanelHost: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // One header for every tool: title on the left, "Done" on the right, a hairline under it.
             HStack {
-                MText(title, size: 15, bold: true)
+                MText(title, size: TextSize.panelTitle, bold: true)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 IconButton(icon: "ic_check", tint: Theme.accent, label: localized("Done")) { close() }
+                    .accessibilityIdentifier("panel.done")
             }
-            .frame(height: 44)
+            .frame(height: Metrics.touch)
+            Rectangle().fill(Theme.text2.opacity(0.15)).frame(height: 1).padding(.bottom, 8)
             ScrollView {
                 Group {
                     switch panel {
@@ -44,15 +48,24 @@ struct PanelHost: View {
                 }
                 .padding(.bottom, 12)
             }
-            .scrollIndicators(.hidden)
-            .frame(maxHeight: maxHeight)
-            .fixedSize(horizontal: false, vertical: true)
+            .scrollIndicators(.automatic)
+            .scrollDismissesKeyboard(.interactively)
+            // The same height for every tool, so switching tools does not move the preview or the timeline.
+            .frame(height: max(120, maxHeight - Metrics.touch - 9))
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
+        .padding(.horizontal, Metrics.padding)
+        .padding(.top, 2)
+        .background(
+            UnevenRoundedRectangle(topLeadingRadius: Metrics.radiusLarge, topTrailingRadius: Metrics.radiusLarge, style: .continuous)
+                .fill(Theme.surface)
+                .ignoresSafeArea(edges: .bottom)
+        )
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private func close() { ed.closePanel() }
+    private func close() {
+        withAnimation(.easeInOut(duration: 0.22)) { ed.closePanel() }
+    }
 }
 
 extension Editor {
@@ -147,7 +160,6 @@ struct CaptionsPanel: View {
                 ContextAction(id: "split", icon: "ic_cut", label: localized("Split"), enabled: ed.activeCue != nil) { ed.splitCue(); syncDraft() },
                 ContextAction(id: "merge", icon: "ic_list", label: localized("Join next"), enabled: ed.activeCue != nil) { ed.mergeCueWithNext(); syncDraft() },
                 ContextAction(id: "style", icon: "ic_style", label: localized("Style")) { ed.panel = .style },
-                ContextAction(id: "transcript", icon: "ic_list", label: localized("Transcript")) { transcriptOpen = true },
                 ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true, enabled: ed.activeCue != nil) {
                     ed.deleteCue(); syncDraft()
                 },
@@ -168,7 +180,26 @@ struct CaptionsPanel: View {
             SwitchRow(title: localized("Show subtitles on the video"),
                       subtitle: ed.project.burn ? localized("They will be burned into the final video") : localized("The final video will have no subtitles"),
                       isOn: Binding(get: { ed.project.burn }, set: { ed.project.burn = $0; ed.scheduleAutosave() }))
-            ActionChip(icon: "ic_list", label: localized("More: list, all text, .srt, word shift…")) { moreSheet() }
+            // Former overflow menu, grouped: working with the whole text, timing, files, recognition.
+            ToolGroup(title: localized("All subtitles"), actions: [
+                ContextAction(id: "list", icon: "ic_list", label: localized("List of all subtitles"), enabled: ed.cueCount > 0) { showList = true },
+                ContextAction(id: "alltext", icon: "ic_text", label: localized("Edit all text"), enabled: ed.cueCount > 0) {
+                    allText = ed.allTexts.joined(separator: "\n")
+                    editAll = true
+                },
+                ContextAction(id: "transcript", icon: "ic_cut", label: localized("Transcript"), enabled: ed.cueCount > 0) { transcriptOpen = true },
+                ContextAction(id: "shift", icon: "ic_forward", label: localized("Word highlight shift"), enabled: ed.cueCount > 0) { shiftOpen = true },
+            ])
+            ToolGroup(title: localized("File and recognition"), actions: [
+                ContextAction(id: "savesrt", icon: "ic_save", label: localized("Save .srt"), enabled: ed.cueCount > 0) {
+                    srtFile = SrtDocument(text: ed.srtText())
+                },
+                ContextAction(id: "loadsrt", icon: "ic_download", label: localized("Load .srt")) { importing = true },
+                ContextAction(id: "recognize", icon: "ic_mic", label: localized("Recognize speech again"), enabled: ed.cueCount > 0) { askRecognize() },
+                ContextAction(id: "clear", icon: "ic_delete", label: localized("Clear all subtitles"), danger: true, enabled: ed.cueCount > 0) {
+                    confirmClear = true
+                },
+            ])
         }
         .sheet(isPresented: $showList) { CueListView(ed: ed) }
         .sheet(isPresented: $transcriptOpen) { TranscriptSheet(ed: ed) }
@@ -230,23 +261,6 @@ struct CaptionsPanel: View {
 
     private func askRecognize() {
         if ed.cueCount == 0 { ed.recognize(replaceAll: true) } else { confirmRecognize = true }
-    }
-
-    private func moreSheet() {
-        ed.sheet = ActionSheetContent(title: localized("Subtitles"), actions: [
-            SheetAction(icon: "ic_list", title: localized("List of all subtitles"), subtitle: localized("Jump to any place")) { showList = true },
-            SheetAction(icon: "ic_text", title: localized("Edit all text"), subtitle: localized("In one field")) {
-                allText = ed.allTexts.joined(separator: "\n")
-                editAll = true
-            },
-            SheetAction(icon: "ic_forward", title: localized("Word highlight shift"), subtitle: localized("Highlight earlier or later")) { shiftOpen = true },
-            SheetAction(icon: "ic_save", title: localized("Save .srt"), subtitle: localized("Subtitle file")) {
-                if ed.cueCount == 0 { ed.showToast(localized("No subtitles")) } else { srtFile = SrtDocument(text: ed.srtText()) }
-            },
-            SheetAction(icon: "ic_download", title: localized("Load .srt"), subtitle: localized("From an .srt file")) { importing = true },
-            SheetAction(icon: "ic_mic", title: localized("Recognize speech again"), subtitle: localized("From the voice again")) { askRecognize() },
-            SheetAction(icon: "ic_delete", title: localized("Clear all subtitles"), subtitle: localized("Delete everything"), danger: true) { confirmClear = true },
-        ])
     }
 
     private var allTextEditor: some View {

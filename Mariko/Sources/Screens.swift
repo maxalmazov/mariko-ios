@@ -42,11 +42,9 @@ struct ProjectsView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
             ScrollView {
-                VStack(spacing: 8) {
+                VStack(spacing: Metrics.gap) {
                     if items.isEmpty {
-                        MText(localized("No saved projects yet. A project saves itself as soon as you add a video."), size: 13, color: Theme.text2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 12)
+                        emptyState
                     }
                     ForEach(items) { i in row(i) }
                 }
@@ -66,7 +64,8 @@ struct ProjectsView: View {
             }
             Button(localized("Cancel"), role: .cancel) { renaming = nil }
         }
-        .alert(localized("Delete this project?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+        .alert(deleting.map { localized("Delete «%@»?", $0.name) } ?? localized("Delete this project?"),
+               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button(localized("Delete"), role: .destructive) {
                 if let d = deleting { ed.deleteProject(d.id) }
                 deleting = nil
@@ -74,7 +73,8 @@ struct ProjectsView: View {
             }
             Button(localized("Cancel"), role: .cancel) { deleting = nil }
         } message: {
-            Text(verbatim: localized("The video files on the phone are not deleted, only the editing is lost."))
+            Text(verbatim: localized("The editing of this project is deleted and cannot be undone. Videos in Photos and already saved results stay.")
+                 + (deleting?.id == ed.project.id ? "\n" + localized("It is open now: an empty project opens instead.") : ""))
         }
     }
 
@@ -82,45 +82,115 @@ struct ProjectsView: View {
         items = ProjectStore.list()
     }
 
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image("Logo").resizable().scaledToFit().frame(width: 64, height: 64).opacity(0.9)
+                .accessibilityHidden(true)
+            MText(localized("No projects yet"), size: 17, bold: true)
+            MText(localized("A project saves itself as soon as you add a video. Start with \"New project\"."), size: 13, color: Theme.text2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .padding(.horizontal, 20)
+    }
+
+    /// One card per project: a large preview with its length, the name, parts and the save time;
+    /// the open project is marked by an outline and a badge; rename and delete live in the "…" menu.
     private func row(_ i: ProjectStore.Info) -> some View {
         let isCur = i.id == ed.project.id
         let parts = i.clips == 1 ? localized("1 part") : localized("%d parts", i.clips)
-        let sub = (isCur ? localized("Open") + " · " : "") + parts + " · " + TimeFmt.clock(i.total) + " · " + Self.dateFmt.string(from: i.savedAt)
-        return HStack(spacing: 0) {
-            Group {
-                if let img = UIImage(contentsOfFile: i.thumb.path) {
-                    Image(uiImage: img).resizable().scaledToFill()
-                } else {
-                    Theme.bg
+        return HStack(spacing: 12) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let img = UIImage(contentsOfFile: i.thumb.path) {
+                        Image(uiImage: img).resizable().scaledToFill()
+                    } else {
+                        ZStack {
+                            Theme.surface2
+                            MIcon(name: "ic_video", size: 26, tint: Theme.text2)
+                        }
+                    }
+                }
+                .frame(width: 104, height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: Metrics.radiusSmall))
+                Text(verbatim: TimeFmt.clock(i.total))
+                    .font(AppFont.semibold(11))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(.black.opacity(0.6)))
+                    .padding(4)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                MText(i.name, size: 15, bold: true).lineLimit(2)
+                MText(parts + " · " + Self.dateFmt.string(from: i.savedAt), size: 12, color: Theme.text2).lineLimit(1)
+                if isCur {
+                    Text(verbatim: localized("Open now"))
+                        .font(AppFont.semibold(11))
+                        .foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Theme.accent))
                 }
             }
-            .frame(width: 84, height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .padding(.trailing, 12)
-            VStack(alignment: .leading, spacing: 2) {
-                MText(i.name, size: 15, bold: true).lineLimit(1)
-                MText(sub, size: 12, color: isCur ? Theme.accent : Theme.text2).lineLimit(1)
-            }
             Spacer(minLength: 0)
-            IconButton(icon: "ic_text", tint: Theme.text2) {
-                newName = i.name
-                renaming = i
+            Menu {
+                Button {
+                    newName = i.name
+                    renaming = i
+                } label: { Label(localized("Rename"), systemImage: "pencil") }
+                Button(role: .destructive) { deleting = i } label: { Label(localized("Delete"), systemImage: "trash") }
+            } label: {
+                MIcon(name: "ic_more", size: 22, tint: Theme.text2)
+                    .frame(width: Metrics.touch, height: Metrics.touch)
+                    .contentShape(Rectangle())
             }
-            IconButton(icon: "ic_delete", tint: Theme.danger) { deleting = i }
+            .accessibilityLabel(localized("Project actions: %@", i.name))
         }
         .padding(.leading, 10)
-        .padding(.trailing, 4)
+        .padding(.trailing, 2)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 18).fill(isCur ? Theme.surface2 : Theme.surface))
+        .background(RoundedRectangle(cornerRadius: Metrics.radius + 2).fill(isCur ? Theme.surface2 : Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.radius + 2).stroke(isCur ? Theme.accent : .clear, lineWidth: 1.5))
         .contentShape(Rectangle())
         .onTapGesture {
             if !isCur { ed.openProject(i.id) }
             dismiss()
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(i.name + ", " + parts + ", " + TimeFmt.clock(i.total) + (isCur ? ", " + localized("Open now") : ""))
+        .accessibilityHint(isCur ? localized("Double tap to go back to the editor") : localized("Double tap to open"))
+        .accessibilityAddTraits(.isButton)
+        .contextMenu {
+            Button {
+                newName = i.name
+                renaming = i
+            } label: { Label(localized("Rename"), systemImage: "pencil") }
+            Button(role: .destructive) { deleting = i } label: { Label(localized("Delete"), systemImage: "trash") }
+        }
     }
 }
 
 // MARK: - Export
+
+/// Ready-made export settings. Each maps to existing options only; anything can be changed afterwards.
+struct ExportPreset: Equatable {
+    let name: String
+    let note: String
+    /// Indexes into the sheet's quality, fps and compression lists.
+    let quality: Int
+    let fps: Int
+    let compression: Int
+    let prefersHEVC: Bool
+
+    static let all = [
+        ExportPreset(name: "Social", note: "1080p, 30 fps, H.264: opens everywhere", quality: 1, fps: 1, compression: 1, prefersHEVC: false),
+        ExportPreset(name: "High quality", note: "4K, 30 fps, best picture", quality: 3, fps: 1, compression: 2, prefersHEVC: true),
+        ExportPreset(name: "Small size", note: "720p, 30 fps, smaller file", quality: 0, fps: 1, compression: 0, prefersHEVC: true),
+    ]
+}
 
 struct ExportSheet: View {
     @ObservedObject var ed: Editor
@@ -140,86 +210,62 @@ struct ExportSheet: View {
     private let qualityNames = ["720p", "1080p", "2K", "4K"]
     private let fpsValues = [24, 30, 60]
 
+    /// The preset the current settings match, if any.
+    private var currentPreset: Int? {
+        ExportPreset.all.firstIndex { p in
+            p.quality == q && p.fps == f && p.compression == c && codec == (p.prefersHEVC && Exporter.isHEVCSupported ? .hevc : .h264)
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            MText(localized("Save video"), size: 20, bold: true).padding(.bottom, 14)
-            MText(localized("Quality"), size: 13, color: Theme.text2)
-            FlowLayout(spacing: 8) {
-                ForEach(qualityNames.indices, id: \.self) { i in Chip(label: qualityNames[i], selected: q == i) { q = i } }
+        VStack(spacing: 0) {
+            HStack {
+                MText(localized("Save video"), size: TextSize.screenTitle, bold: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                IconButton(icon: "ic_close", label: localized("Cancel")) { dismiss() }
             }
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-            MText(localized("Frames per second"), size: 13, color: Theme.text2)
-            FlowLayout(spacing: 8) {
-                ForEach(fpsValues.indices, id: \.self) { i in Chip(label: localized("%d fps", fpsValues[i]), selected: f == i) { f = i } }
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-            MText(localized("Frame format"), size: 13, color: Theme.text2)
-            FlowLayout(spacing: 6) {
-                ForEach(OutputSpec.aspectLabels.indices, id: \.self) { i in
-                    Chip(label: localized(OutputSpec.aspectLabels[i]), selected: a == i) { a = i }
-                }
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-            MText(localized("Compression"), size: 13, color: Theme.text2)
-            FlowLayout(spacing: 8) {
-                ForEach(Exporter.compressionNames.indices, id: \.self) { i in
-                    Chip(label: localized(Exporter.compressionNames[i]), selected: c == i) { c = i }
-                }
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-            MText(localized("Codec"), size: 13, color: Theme.text2)
-            FlowLayout(spacing: 8) {
-                Chip(label: "H.264", selected: codec == .h264) { codec = .h264 }
-                Chip(label: "HEVC (H.265)", selected: codec == .hevc) { codec = .hevc }
-                    .disabled(!Exporter.isHEVCSupported)
-                    .opacity(Exporter.isHEVCSupported ? 1 : 0.4)
-            }
-            .padding(.top, 6)
-            MText(Exporter.isHEVCSupported
-                  ? localized("HEVC: usually a smaller file at the same quality; some older players and sites do not open it.")
-                  : localized("This iPhone cannot encode HEVC."), size: 11, color: Theme.text2)
-                .padding(.bottom, 12)
-            MText(localized("Subtitles"), size: 13, color: Theme.text2)
-            FlowLayout(spacing: 8) {
-                ForEach(ExportOptions.Subtitles.allCases, id: \.self) { m in
-                    Chip(label: localized(subtitleNames[m.rawValue]), selected: subtitles == m) { subtitles = m }
-                }
-            }
-            .padding(.top, 6)
-            if subtitles.addsTrack {
-                MText(localized("A separate track can be turned on and off in the player (Photos, QuickTime, VLC). Language of the track:"),
-                      size: 11, color: Theme.text2)
-                FlowLayout(spacing: 6) {
-                    ForEach(languages, id: \.0) { l in
-                        Chip(label: localized(l.1), selected: language == l.0, size: 13, height: 34) { language = l.0 }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    presets
+                    section(localized("Basic settings")) {
+                        label(localized("Quality"))
+                        chips(qualityNames.indices.map { (qualityNames[$0], $0) }, selected: q) { q = $0 }
+                        label(localized("Frames per second"))
+                        chips(fpsValues.indices.map { (localized("%d fps", fpsValues[$0]), $0) }, selected: f) { f = $0 }
+                        label(localized("Frame format"))
+                        chips(OutputSpec.aspectLabels.indices.map { (localized(OutputSpec.aspectLabels[$0]), $0) }, selected: a) { a = $0 }
+                    }
+                    section(localized("Quality and size")) {
+                        label(localized("Compression"))
+                        chips(Exporter.compressionNames.indices.map { (localized(Exporter.compressionNames[$0]), $0) }, selected: c) { c = $0 }
+                        label(localized("Codec"))
+                        FlowLayout(spacing: 8) {
+                            Chip(label: "H.264", selected: codec == .h264, size: 14, height: 40) { codec = .h264 }
+                            Chip(label: "HEVC (H.265)", selected: codec == .hevc, size: 14, height: 40) { codec = .hevc }
+                                .disabled(!Exporter.isHEVCSupported)
+                        }
+                        note(Exporter.isHEVCSupported
+                             ? localized("HEVC: usually a smaller file at the same quality; some older players and sites do not open it.")
+                             : localized("This iPhone cannot encode HEVC."))
+                    }
+                    section(localized("Subtitles")) {
+                        chips(ExportOptions.Subtitles.allCases.map { (localized(subtitleNames[$0.rawValue]), $0.rawValue) },
+                              selected: subtitles.rawValue) { subtitles = ExportOptions.Subtitles(rawValue: $0) ?? .burned }
+                        if subtitles.addsTrack {
+                            note(localized("A separate track can be turned on and off in the player (Photos, QuickTime, VLC). Language of the track:"))
+                            chips(languages.indices.map { (localized(languages[$0].1), $0) },
+                                  selected: languages.firstIndex { $0.0 == language } ?? 0) { language = languages[$0].0 }
+                        }
                     }
                 }
-                .padding(.top, 4)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
             }
-            Spacer().frame(height: 10)
-            if let first = ed.project.clips.first {
-                let s = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: a, quality: qualities[q])
-                let bytes = Exporter.estimatedBytes(size: s, fps: fpsValues[f], compression: c, duration: ed.total) * (codec == .hevc ? 65 : 100) / 100
-                MText(localized("Result: %d×%d, %d fps, %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total))
-                      + "\n" + localized("File: about %@", VideoImporter.byteString(bytes))
-                      + (q >= 2 ? "\n" + localized("This is heavy for a phone: slower and a bigger file.") : ""),
-                      size: 12, color: Theme.text2)
-            }
-            Spacer(minLength: 16)
-            HStack(spacing: 10) {
-                Chip(label: localized("Cancel")) { dismiss() }
-                PrimaryButton(label: localized("Save"), fullWidth: true) {
-                    dismiss()
-                    ed.export(options: ExportOptions(quality: qualities[q], fps: fpsValues[f], compression: c, codec: codec,
-                                                     subtitles: subtitles, subtitleLanguage: language), aspect: a)
-                }
-            }
+            summaryBar
         }
-        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface)
         .presentationDetents([.large])
@@ -236,7 +282,98 @@ struct ExportSheet: View {
             language = languages.contains { $0.0 == ed.prefs.speechLocale } ? ed.prefs.speechLocale : "ru-RU"
         }
     }
+
+    /// Three presets as equal cards; the one matching the settings is marked.
+    private var presets: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(text: localized("Presets"))
+            HStack(spacing: 8) {
+                ForEach(ExportPreset.all.indices, id: \.self) { k in
+                    let p = ExportPreset.all[k]
+                    let on = currentPreset == k
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            q = p.quality
+                            f = p.fps
+                            c = p.compression
+                            codec = p.prefersHEVC && Exporter.isHEVCSupported ? .hevc : .h264
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            MText(localized(p.name), size: 14, color: on ? Theme.onAccent : Theme.text, bold: true)
+                                .lineLimit(1)
+                            MText(localized(p.note), size: 11, color: on ? Theme.onAccent.opacity(0.85) : Theme.text2)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(on ? Theme.accent : Theme.surface2))
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityHint(localized(p.note))
+                }
+            }
+            note(localized("A preset fills in the settings below; you can change any of them."))
+        }
+    }
+
+    /// Size, resolution and the Save button stay at the bottom while the settings scroll.
+    private var summaryBar: some View {
+        VStack(spacing: 10) {
+            if let first = ed.project.clips.first {
+                let s = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: a, quality: qualities[q])
+                let bytes = Exporter.estimatedBytes(size: s, fps: fpsValues[f], compression: c, duration: ed.total) * (codec == .hevc ? 65 : 100) / 100
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        MText(localized("About %@", VideoImporter.byteString(bytes)), size: 17, bold: true)
+                        MText(localized("%d×%d · %d fps · %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total)),
+                              size: 12, color: Theme.text2)
+                    }
+                    Spacer()
+                }
+                .accessibilityElement(children: .combine)
+                if q >= 2 {
+                    note(localized("This is heavy for a phone: slower and a bigger file."))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            PrimaryButton(label: localized("Save"), fullWidth: true) {
+                dismiss()
+                ed.export(options: ExportOptions(quality: qualities[q], fps: fpsValues[f], compression: c, codec: codec,
+                                                 subtitles: subtitles, subtitleLanguage: language), aspect: a)
+            }
+            .accessibilityIdentifier("export.save")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(Theme.surface.shadow(.drop(color: .black.opacity(0.35), radius: 8, y: -2)))
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(text: title).padding(.top, 8)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    private func label(_ t: String) -> some View {
+        MText(t, size: TextSize.secondary, color: Theme.text2).padding(.top, 4)
+    }
+
+    private func note(_ t: String) -> some View {
+        MText(t, size: TextSize.caption, color: Theme.text2).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func chips(_ items: [(String, Int)], selected: Int, _ pick: @escaping (Int) -> Void) -> some View {
+        FlowLayout(spacing: 8) {
+            ForEach(items.indices, id: \.self) { k in
+                Chip(label: items[k].0, selected: selected == items[k].1, size: 14, height: 40) { pick(items[k].1) }
+            }
+        }
+    }
 }
-
-
-

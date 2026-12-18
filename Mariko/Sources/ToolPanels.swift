@@ -37,9 +37,21 @@ struct VideoPanel: View {
                            + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + localized("(frame cropped)") : "")
                            + (c.hasAudio ? "" : " · " + localized("no sound")),
                            actions: videoActions(c, i))
-                ActionChip(icon: "ic_list", label: localized("More: frame, transitions, cut pauses…")) { moreSheet(c, i) }
-                    .padding(.top, 2)
+                // Everything that used to sit behind a generic menu, grouped by what it changes.
+                ToolGroup(title: localized("Picture"), actions: pictureActions(c))
+                ToolGroup(title: localized("Speech"), actions: [
+                    ContextAction(id: "pauses", icon: "ic_cut", label: localized("Cut pauses")) { pausesSheet() },
+                    ContextAction(id: "fillers", icon: "ic_text", label: localized("Remove filler words")) { fillers = ed.fillerChoice() },
+                ])
+                ToolGroup(title: localized("Order"), actions: [
+                    ContextAction(id: "left", icon: "ic_back", label: localized("Move left"), enabled: i > 0) { ed.moveClip(-1) },
+                    ContextAction(id: "right", icon: "ic_forward", label: localized("Move right"), enabled: i < ed.project.clips.count - 1) {
+                        ed.moveClip(1)
+                    },
+                    ContextAction(id: "freeze", icon: "ic_pause", label: localized("Freeze frame")) { ed.freezeFrame() },
+                ])
                 ActionChip(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
+                    .padding(.top, 6)
                 MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
                     .padding(.top, 4)
                 addPhotoRow
@@ -101,44 +113,36 @@ struct VideoPanel: View {
         ])
     }
 
-    /// The contextual actions of a video part, most used first.
+    /// The contextual actions of a video part: the everyday ones.
     private func videoActions(_ c: Clip, _ i: Int) -> [ContextAction] {
         let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
         return [
             ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitClip() },
-            ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(c.speed))) { speedSheet(c.speed) },
+            ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", c.speedCurve.count >= 2 ? "∿" : SpeedFmt.label(c.speed))) {
+                speedSheet(c.speed)
+            },
             ContextAction(id: "volume", icon: "ic_volume", label: localized("Volume %d%%", Int(c.volPct)), enabled: c.hasAudio) {
                 clipVolumeOpen = true
             },
+            ContextAction(id: "frame", icon: "ic_crop", label: localized(c.hasCrop ? "Frame: changed" : "Frame")) { cropOpen = true },
+            ContextAction(id: "transition", icon: "ic_video",
+                          label: c.trans == 0 ? localized("Transition") : localized(Transitions.names[c.trans])) { transitionSheet(c, title: transTitle) },
             ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
-            ContextAction(id: "frame", icon: "ic_crop", label: localized("Frame")) { cropOpen = true },
-            ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
-            ContextAction(id: "color", icon: "ic_filter", label: localized("Adjust")) { effect = .color },
-            ContextAction(id: "stabilize", icon: "ic_video", label: localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) {
-                effect = .stabilize
-            },
-            ContextAction(id: "mask", icon: "ic_crop", label: localized("Mask")) { effect = .mask },
-            ContextAction(id: "transition", icon: "ic_video", label: localized("Transition")) { transitionSheet(c, title: transTitle) },
-            ContextAction(id: "freeze", icon: "ic_pause", label: localized("Freeze frame")) { ed.freezeFrame() },
-            ContextAction(id: "fillers", icon: "ic_text", label: localized("Fillers")) { fillers = ed.fillerChoice() },
             ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteClip() },
         ]
     }
 
-    private func moreSheet(_ c: Clip, _ i: Int) {
-        let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
-        ed.sheet = ActionSheetContent(title: localized("Video"), actions: [
-            SheetAction(icon: "ic_crop", title: localized("Crop the frame"),
-                        subtitle: c.hasCrop ? localized("The frame is changed") : localized("Show only part of the frame")) { cropOpen = true },
-            SheetAction(icon: "ic_video", title: transTitle, subtitle: localized("Now: %@", localized(Transitions.names[c.trans]))) {
-                transitionSheet(c, title: transTitle)
+    /// Picture tools of a video part.
+    private func pictureActions(_ c: Clip) -> [ContextAction] {
+        [
+            ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
+            ContextAction(id: "color", icon: "ic_filter", label: localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color },
+            ContextAction(id: "mask", icon: "ic_crop", label: localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask },
+            ContextAction(id: "stabilize", icon: "ic_video", label: localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) {
+                effect = .stabilize
             },
-            SheetAction(icon: "ic_crop", title: localized("Auto reframe 9:16"),
-                        subtitle: c.reframeOn ? localized("On: the frame follows faces") : localized("Follow faces in a vertical frame")) { reframeOpen = true },
-            SheetAction(icon: "ic_cut", title: localized("Cut pauses"), subtitle: localized("Found by sound, shows how much goes away")) { pausesSheet() },
-            SheetAction(icon: "ic_back", title: localized("Move left")) { ed.moveClip(-1) },
-            SheetAction(icon: "ic_forward", title: localized("Move right")) { ed.moveClip(1) },
-        ])
+            ContextAction(id: "reframe", icon: "ic_crop", label: localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true },
+        ]
     }
 
     private func transitionSheet(_ c: Clip, title: String) {

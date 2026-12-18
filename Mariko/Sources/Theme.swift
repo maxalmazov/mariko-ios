@@ -99,6 +99,30 @@ enum Theme {
     ]
 }
 
+/// Shared sizes so the same kind of element looks the same on every screen.
+enum Metrics {
+    /// Corner radii: small controls and thumbnails, cards and tiles, sheets and panels.
+    static let radiusSmall: CGFloat = 12
+    static let radius: CGFloat = 16
+    static let radiusLarge: CGFloat = 24
+    /// Spacing inside cards and between rows.
+    static let padding: CGFloat = 14
+    static let gap: CGFloat = 8
+    /// Apple's minimum touch target.
+    static let touch: CGFloat = 44
+    /// Opacity of disabled controls (all controls dim the same way).
+    static let disabledOpacity: Double = 0.4
+}
+
+/// Text sizes: titles, section headers, body, secondary, captions. Nothing smaller than 11 pt.
+enum TextSize {
+    static let screenTitle: CGFloat = 20
+    static let panelTitle: CGFloat = 16
+    static let body: CGFloat = 15
+    static let secondary: CGFloat = 13
+    static let caption: CGFloat = 11
+}
+
 /// Onest for the interface (Cyrillic + Latin), Unbounded for the logo and titles.
 enum AppFont {
     static func regular(_ size: CGFloat) -> Font { .custom("Onest-Regular", fixedSize: size) }
@@ -162,6 +186,9 @@ struct IconButton: View {
         case "ic_settings": return localized("Settings")
         case "ic_text": return localized("Rename")
         case "ic_undo": return localized("Undo")
+        case "ic_redo": return localized("Redo")
+        case "ic_download": return localized("Export video")
+        case "ic_more": return localized("Actions")
         case "ic_video": return localized("Check: draft preview")
         case "ic_play": return localized("Play")
         case "ic_pause": return localized("Pause")
@@ -169,11 +196,14 @@ struct IconButton: View {
         }
     }
 
+    @Environment(\.isEnabled) private var enabled
+
     var body: some View {
         Button(action: action) {
             MIcon(name: icon, size: 24, tint: tint)
-                .frame(width: 44, height: 44)
+                .frame(width: Metrics.touch, height: Metrics.touch)
                 .contentShape(Rectangle())
+                .opacity(enabled ? 1 : Metrics.disabledOpacity)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label ?? Self.spokenName(for: icon))
@@ -197,6 +227,7 @@ struct Chip: View {
     var size: CGFloat = 15
     var height: CGFloat = 46
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
@@ -205,8 +236,10 @@ struct Chip: View {
                 .foregroundStyle(selected ? Theme.onAccent : Theme.text)
                 .lineLimit(1)
                 .padding(.horizontal, 18)
-                .frame(minHeight: height)
+                .frame(minHeight: max(height, 32))
                 .background(Capsule().fill(selected ? Theme.accent : Theme.surface2))
+                .contentShape(Capsule().inset(by: -6))
+                .opacity(enabled ? 1 : Metrics.disabledOpacity)
         }
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -232,6 +265,7 @@ struct ChipLabel: View {
     let icon: String
     let label: String
     var danger = false
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         HStack(spacing: 8) {
@@ -246,6 +280,7 @@ struct ChipLabel: View {
         .padding(.trailing, 18)
         .frame(minHeight: 46)
         .background(Capsule().fill(Theme.surface2))
+        .opacity(enabled ? 1 : Metrics.disabledOpacity)
     }
 }
 
@@ -253,19 +288,30 @@ struct PrimaryButton: View {
     let label: String
     var height: CGFloat = 52
     var fullWidth = false
+    /// Shows a spinner instead of the label and ignores taps.
+    var loading = false
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
-            Text(verbatim: label)
-                .font(AppFont.semibold(15))
-                .foregroundStyle(Theme.onAccent)
-                .lineLimit(1)
-                .padding(.horizontal, 18)
-                .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
-                .background(Capsule().fill(Theme.brandGradient))
+            ZStack {
+                Text(verbatim: label)
+                    .font(AppFont.semibold(15))
+                    .foregroundStyle(Theme.onAccent)
+                    .lineLimit(1)
+                    .opacity(loading ? 0 : 1)
+                if loading { ProgressView().tint(Theme.onAccent) }
+            }
+            .padding(.horizontal, 18)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
+            .background(Capsule().fill(Theme.brandGradient))
+            .opacity(enabled ? 1 : Metrics.disabledOpacity)
         }
         .buttonStyle(PressStyle())
+        .disabled(loading)
+        .accessibilityLabel(label)
+        .accessibilityValue(loading ? localized("In progress") : "")
     }
 }
 
@@ -282,20 +328,21 @@ struct ToolItem: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: compact ? 2 : 3) {
-                MIcon(name: icon, size: compact ? 22 : 28, tint: selected ? Theme.accent : Theme.text)
+                MIcon(name: icon, size: compact ? 22 : 26, tint: selected ? Theme.accent : Theme.text)
                 Text(verbatim: label)
-                    .font(AppFont.ui(compact ? 11 : 12, bold: selected))
+                    .font(AppFont.ui(12, bold: selected))
                     .foregroundStyle(selected ? Theme.text : Theme.text2)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .fixedSize()
                 Capsule()
                     .fill(selected ? Theme.accent : .clear)
                     .frame(width: 18, height: 3)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.vertical, compact ? 4 : 8)
-            .background(RoundedRectangle(cornerRadius: 14).fill(selected ? Theme.accent.opacity(0.16) : .clear))
+            .frame(maxWidth: .infinity, minHeight: Metrics.touch)
+            .padding(.vertical, compact ? 4 : 7)
+            .background(RoundedRectangle(cornerRadius: Metrics.radius - 2).fill(selected ? Theme.accent.opacity(0.16) : .clear))
             .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.18), value: selected)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label)
@@ -309,6 +356,7 @@ struct BigAction: View {
     let label: String
     var danger = false
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
@@ -317,9 +365,10 @@ struct BigAction: View {
                 MText(label, size: 13, color: danger ? Theme.danger : Theme.text)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: Metrics.touch)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+            .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
+            .opacity(enabled ? 1 : Metrics.disabledOpacity)
         }
         .buttonStyle(PressStyle())
     }
@@ -344,7 +393,7 @@ struct Tile: View {
                         .font(glyphFont ?? AppFont.regular(22))
                         .foregroundStyle(selected ? Theme.accent : Theme.text)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.5)
+                        .minimumScaleFactor(0.8)
                 }
                 MText(label, size: 12, color: selected ? Theme.text : Theme.text2, bold: selected)
                     .lineLimit(1)
@@ -414,6 +463,9 @@ struct SliderRow: View {
             }
             .tint(Theme.accent)
             .padding(.horizontal, 4)
+            .frame(minHeight: Metrics.touch)
+            .accessibilityLabel(title)
+            .accessibilityValue(format(value))
         }
     }
 }
@@ -640,5 +692,56 @@ enum TimeFmt {
         let v = max(0, s)
         let t = Int(v)
         return String(format: "%d:%02d,%02d", t / 60, t % 60, Int((v - Double(t)) * 100))
+    }
+}
+
+/// The editor's tool tabs. When every tab fits at a readable width they share the row evenly; on narrow
+/// screens the row scrolls sideways with fixed widths (the next tab peeks out) and keeps the open one in view.
+struct ToolTabs<ID: Hashable>: View {
+    struct Item {
+        let id: ID
+        let icon: String
+        let label: String
+    }
+
+    let items: [Item]
+    let selected: ID?
+    let compact: Bool
+    let onTap: (ID) -> Void
+
+    /// Narrowest tab that shows "Наложение" in 12 pt without shrinking.
+    static var minWidth: CGFloat { 68 }
+
+    var body: some View {
+        GeometryReader { geo in
+            let even = geo.size.width / CGFloat(max(1, items.count))
+            if even >= Self.minWidth {
+                HStack(spacing: 0) {
+                    ForEach(items.indices, id: \.self) { k in tab(items[k]).frame(width: even) }
+                }
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            ForEach(items.indices, id: \.self) { k in
+                                tab(items[k]).frame(width: Self.minWidth).id(k)
+                            }
+                        }
+                        .padding(.horizontal, 2)
+                    }
+                    .onChange(of: selected) { _, s in
+                        if let k = items.firstIndex(where: { $0.id == s }) {
+                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(k, anchor: .center) }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(height: compact ? 58 : 66)
+    }
+
+    private func tab(_ it: Item) -> some View {
+        ToolItem(icon: it.icon, label: it.label, selected: selected == it.id, compact: compact) { onTap(it.id) }
+            .accessibilityIdentifier("tool.\(it.icon)")
     }
 }

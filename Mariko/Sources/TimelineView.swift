@@ -90,7 +90,17 @@ struct TimelineView: View {
     private var titleY: CGFloat { stickerY + rows(.stickers, stickerLaneCount) * (rowH(.stickers) + 3) }
     private var audioY: CGFloat { titleY + rows(.titles, titleLaneCount) * (rowH(.titles) + 3) }
     private var height: CGFloat {
-        audioY + rows(.audio, laneCount) * (rowH(.audio) + 3) + 6
+        audioY + (musicPlaceholder ? laneH + 3 : rows(.audio, laneCount) * (rowH(.audio) + 3)) + 6
+    }
+
+    /// With video but no music or voice yet, an empty dashed lane invites adding them.
+    private var musicPlaceholder: Bool { ed.project.audios.isEmpty && !ed.project.clips.isEmpty }
+
+    /// An empty lane: dashed outline and a hint, the same look for every kind of lane.
+    private func drawEmptyLane(_ ctx: inout GraphicsContext, y: CGFloat, height: CGFloat, w: CGFloat, text: String, color: Color) {
+        let r = CGRect(x: 8, y: y, width: w - 16, height: height)
+        ctx.stroke(Path(roundedRect: r, cornerRadius: 6), with: .color(color.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        ctx.draw(Text(verbatim: text).font(AppFont.regular(11)).foregroundColor(Theme.text2), at: CGPoint(x: r.midX, y: r.midY))
     }
 
     /// Windows spread over lanes like audio tracks.
@@ -105,6 +115,19 @@ struct TimelineView: View {
             out[i] = min(l, 2)
         }
         return out
+    }
+
+    /// What the timeline holds, for VoiceOver.
+    private var laneSummary: String {
+        let photos = ed.project.clips.filter(\.isPhoto).count
+        var parts = [localized("Parts: %d", ed.project.clips.count - photos)]
+        if photos > 0 { parts.append(localized("photos: %d", photos)) }
+        parts.append(localized("subtitles: %d", ed.cueCount))
+        if !ed.project.overlays.isEmpty { parts.append(localized("overlays: %d", ed.project.overlays.count)) }
+        if !ed.project.stickers.isEmpty { parts.append(localized("stickers: %d", ed.project.stickers.count)) }
+        if !ed.project.titles.isEmpty { parts.append(localized("texts: %d", ed.project.titles.count)) }
+        parts.append(localized("sound tracks: %d", ed.project.audios.count))
+        return parts.joined(separator: ", ")
     }
 
     private var overlayLaneCount: Int { ed.project.overlays.isEmpty ? 0 : (overlayLanes.max() ?? 0) + 1 }
@@ -176,7 +199,7 @@ struct TimelineView: View {
             // VoiceOver: one adjustable element; swipe up or down to move the playhead by a second.
             .accessibilityElement()
             .accessibilityLabel(localized("Timeline"))
-            .accessibilityValue(localized("%@ of %@", TimeFmt.tenths(clock.t), TimeFmt.clock(ed.total)))
+            .accessibilityValue(localized("%@ of %@", TimeFmt.tenths(clock.t), TimeFmt.clock(ed.total)) + ". " + laneSummary)
             .accessibilityHint(localized("Swipe up or down to move by one second."))
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -293,12 +316,18 @@ struct TimelineView: View {
                         map.source(local: Double(x - x0) / pxPerSec)
                     }
                 }
-                var tag = "\(n + 1)  \(TimeFmt.clock(c.duration))"
+                var tag = (c.isPhoto ? "\(n + 1) · " + localized("photo") : "\(n + 1)") + "  \(TimeFmt.clock(c.duration))"
                 if c.speedCurve.count >= 2 { tag += "  ∿" } else if abs(c.speed - 1) > 0.01 { tag += "  " + SpeedFmt.label(c.speed) }
                 layer.draw(Text(verbatim: tag).font(AppFont.semibold(11)).foregroundColor(.white),
                            at: CGPoint(x: max(r.minX, 0) + 6, y: r.maxY - 12), anchor: .leading)
             }
+            if c.isPhoto {
+                // Photos: a light inner frame tells them from video at a glance.
+                ctx.stroke(Path(roundedRect: r.insetBy(dx: 2, dy: 2), cornerRadius: 8), with: .color(.white.opacity(0.35)),
+                           style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
             if n == selected {
+                ctx.stroke(shape, with: .color(Theme.accent.opacity(0.35)), lineWidth: 7)
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
                 drawHandle(&ctx, edge: r.maxX, top: r.minY, bottom: r.maxY, left: false)
@@ -531,10 +560,35 @@ struct TimelineView: View {
             ctx.draw(label, at: CGPoint(x: box.midX, y: box.midY))
         }
 
-        // Playhead.
+        if !ed.project.clips.isEmpty && ed.cueCount == 0 {
+            drawEmptyLane(&ctx, y: subY, height: subH, w: w, text: localized("No subtitles yet · tap to create"), color: Theme.cue)
+        }
+        if musicPlaceholder {
+            drawEmptyLane(&ctx, y: audioY, height: laneH, w: w, text: localized("No music or voice · tap to add"), color: Self.music)
+        }
+
+        // Lane colors on the left edge: which kind of lane is which, without reading labels.
+        var strips: [(CGFloat, CGFloat, Color)] = [(clipY, clipH, Theme.text2), (subY, subH, Theme.cue)]
+        if !ed.project.overlays.isEmpty { strips.append((overlayY, stickerY - overlayY - 3, Self.window)) }
+        if !ed.project.stickers.isEmpty { strips.append((stickerY, titleY - stickerY - 3, Self.stickerColor)) }
+        if !ed.project.titles.isEmpty { strips.append((titleY, audioY - titleY - 3, Self.titleColor)) }
+        if !ed.project.audios.isEmpty { strips.append((audioY, height - audioY - 9, Self.music)) }
+        for s in strips where s.1 > 2 {
+            ctx.fill(Path(roundedRect: CGRect(x: 0, y: s.0, width: 3, height: s.1), cornerRadius: 1.5), with: .color(s.2))
+        }
+
+        // Playhead: a white line with a dark edge, readable over light and dark frames.
         let cx = w / 2
+        ctx.fill(Path(CGRect(x: cx - 2, y: 0, width: 4, height: size.height)), with: .color(.black.opacity(0.35)))
         ctx.fill(Path(CGRect(x: cx - 1, y: 0, width: 2, height: size.height)), with: .color(.white))
-        ctx.fill(Path(ellipseIn: CGRect(x: cx - 4, y: 0, width: 8, height: 8)), with: .color(.white))
+        var knob = Path()
+        knob.move(to: CGPoint(x: cx - 6, y: 0))
+        knob.addLine(to: CGPoint(x: cx + 6, y: 0))
+        knob.addLine(to: CGPoint(x: cx + 6, y: 6))
+        knob.addLine(to: CGPoint(x: cx, y: 12))
+        knob.addLine(to: CGPoint(x: cx - 6, y: 6))
+        knob.closeSubpath()
+        ctx.fill(knob, with: .color(.white))
     }
 
     /// Mirrored bars of a waveform across `rect`, for the visible x range; `sourceTime` maps x to file seconds.
@@ -1005,6 +1059,10 @@ struct TimelineView: View {
                 if ed.panel != .titles { ed.panel = .titles }
                 return
             }
+        }
+        if musicPlaceholder, p.y >= audioY - 2, p.y <= audioY + laneH + 2 {
+            ed.panel = .sound
+            return
         }
         // Audio track: select it and open "Sound".
         if p.y >= audioY - 2 {

@@ -36,16 +36,57 @@ struct ContextBar: View {
                                     .font(AppFont.regular(11))
                                     .foregroundStyle(a.danger ? Theme.danger : Theme.text)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                                    .fixedSize()
                             }
-                            .frame(width: 70, height: 58)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
+                            .frame(minWidth: 70, minHeight: 58)
+                            .padding(.horizontal, 6)
+                            .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
                             .opacity(a.enabled ? 1 : 0.4)
                         }
                         .buttonStyle(PressStyle())
                         .disabled(!a.enabled)
                         .accessibilityLabel(a.label)
+                        .accessibilityIdentifier("action.\(a.id)")
                     }
+                }
+            }
+        }
+    }
+}
+
+/// A titled group of actions shown as a grid of equal tiles. Used in panels instead of a generic
+/// overflow menu: every action stays visible under a heading that says what it is about.
+struct ToolGroup: View {
+    let title: String
+    let actions: [ContextAction]
+
+    private let columns = [GridItem(.adaptive(minimum: 76, maximum: 120), spacing: 6)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionLabel(text: title)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+                ForEach(actions) { a in
+                    Button(action: a.perform) {
+                        VStack(spacing: 4) {
+                            MIcon(name: a.icon, size: 22, tint: a.danger ? Theme.danger : Theme.text)
+                            Text(verbatim: a.label)
+                                .font(AppFont.regular(12))
+                                .foregroundStyle(a.danger ? Theme.danger : Theme.text)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 62)
+                        .padding(.horizontal, 4)
+                        .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
+                        .opacity(a.enabled ? 1 : Metrics.disabledOpacity)
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(!a.enabled)
+                    .accessibilityLabel(a.label)
+                    .accessibilityIdentifier("action.\(a.id)")
                 }
             }
         }
