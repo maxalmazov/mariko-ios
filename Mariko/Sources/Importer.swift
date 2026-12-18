@@ -506,7 +506,7 @@ struct ImportErrorView: View {
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+                    .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface))
                     MText(localized("What you can do: try \"From files\" instead of the gallery, or convert the video to MP4 on a computer."),
                           size: 13, color: Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -517,7 +517,7 @@ struct ImportErrorView: View {
                         .textSelection(.enabled)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface))
+                        .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface))
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)

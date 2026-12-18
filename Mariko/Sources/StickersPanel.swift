@@ -148,7 +148,7 @@ struct StickersPanel: View {
                                 .font(AppFont.semibold(28))
                                 .foregroundStyle(Theme.onAccent)
                                 .frame(width: 64, height: 64)
-                                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.accent))
+                                .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.accent))
                         }
                         ForEach(StickerStore.mine(), id: \.self) { key in cell(key) }
                     }
@@ -170,7 +170,7 @@ struct StickersPanel: View {
             StickerThumb(key: key, size: key.hasPrefix("t:") ? 120 : 56)
                 .padding(4)
                 .frame(width: key.hasPrefix("t:") ? 128 : 64, height: 64)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
+                .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
         }
         .buttonStyle(PressStyle())
     }
@@ -186,7 +186,7 @@ struct StickersPanel: View {
             Spacer(minLength: 0)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
         ContextBar(title: StickerStore.kind(st.key), actions: [
             ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
                 ed.updateSticker { s in
@@ -223,7 +223,7 @@ struct StickersPanel: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(minHeight: 60)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+                .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
             }
             .buttonStyle(PressStyle())
         } else {

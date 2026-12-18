@@ -115,8 +115,8 @@ struct SoundPanel: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(sel ? Theme.accent : .clear, lineWidth: 2))
+            .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
+            .overlay(RoundedRectangle(cornerRadius: Metrics.radius).stroke(sel ? Theme.accent : .clear, lineWidth: 2))
         }
         .buttonStyle(PressStyle())
         .padding(.top, 4)
@@ -270,7 +270,7 @@ struct FxButton: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .frame(minHeight: 60)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+            .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
         }
         .buttonStyle(PressStyle())
         .sheet(isPresented: $open) {

@@ -146,7 +146,7 @@ struct CaptionsPanel: View {
                 .disabled(ed.activeCue == nil)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface2))
+                .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall).fill(Theme.surface2))
                 .onChange(of: draft) { _, t in
                     guard let r = ed.activeCue, ed.cue(r).text != t else { return }
                     ed.updateCueText(t)
@@ -174,7 +174,7 @@ struct CaptionsPanel: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+                .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
             }
 
             SwitchRow(title: localized("Show subtitles on the video"),
@@ -355,13 +355,13 @@ struct PresetCard: View {
         s.rotDeg = 0
         s.maxWidthPct = 96
         return ZStack {
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: Metrics.radius)
                 .fill(LinearGradient(colors: [Color(argb: 0xFF5B7BA8), Color(argb: 0xFF2B3550)], startPoint: .topLeading, endPoint: .bottomTrailing))
             if let r = SubtitleRenderer.render(text, style: s, canvas: CGSize(width: w * scale, height: h * scale), active: active) {
                 Image(decorative: r.image, scale: scale)
             }
             if selected {
-                RoundedRectangle(cornerRadius: 16).stroke(Theme.accent, lineWidth: 2.5)
+                RoundedRectangle(cornerRadius: Metrics.radius).stroke(Theme.accent, lineWidth: 2.5)
             }
         }
         .frame(width: w, height: h)

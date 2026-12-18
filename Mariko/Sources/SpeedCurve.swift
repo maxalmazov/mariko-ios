@@ -216,7 +216,7 @@ struct SpeedCurveSheet: View {
                 CGPoint(x: w * CGFloat(k) / CGFloat(curve.count - 1), y: h * CGFloat(1 - y(curve[k])))
             }
             ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(Theme.surface2)
+                RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2)
                 // 1× line.
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: h / 2))

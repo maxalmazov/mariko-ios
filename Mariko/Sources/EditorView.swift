@@ -277,7 +277,7 @@ struct WorkOverlay: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.coral.opacity(0.15)))
+                    .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall).fill(Theme.coral.opacity(0.15)))
                 }
                 if let f = work.fraction {
                     ProgressView(value: min(1, max(0, f))).tint(Theme.accent)

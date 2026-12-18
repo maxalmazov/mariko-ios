@@ -445,7 +445,7 @@ struct FilterCell: View {
         Button(action: action) {
             VStack(spacing: 3) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14).fill(selected ? Theme.accent : Theme.surface2)
+                    RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(selected ? Theme.accent : Theme.surface2)
                     if Filters.isStyle(id) {
                         Text(verbatim: Filters.styleIcons[id - Filters.styleBase]).font(.system(size: 26))
                     } else if let img = id == 0 ? image : preview {

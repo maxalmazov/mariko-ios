@@ -403,7 +403,7 @@ struct SoundCheckSheet: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
+                    .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
                 }
                 MText(localized("The check measures loudness only; it can be wrong about music or loud places."), size: 11, color: Theme.text2)
             }

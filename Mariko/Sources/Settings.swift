@@ -131,7 +131,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(RoundedRectangle(cornerRadius: 18).fill(Theme.surface))
+            .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface))
         }
         .buttonStyle(PressStyle())
     }
@@ -203,7 +203,7 @@ struct SettingsPage: View {
                 .textSelection(.enabled)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+                .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface))
         }
     }
 
@@ -213,7 +213,7 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 10) { c() }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 20).fill(Theme.surface))
+                .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface))
         }
     }
 
@@ -240,7 +240,7 @@ struct SettingsPage: View {
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+                    .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -304,7 +304,7 @@ struct SettingsPage: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
         .alert(localized("Delete the GigaAM model?"), isPresented: $confirmDelete) {
             Button(localized("Delete"), role: .destructive) { ed.deleteModel() }
             Button(localized("Cancel"), role: .cancel) {}
@@ -351,7 +351,7 @@ struct SettingsPage: View {
                             Color(argb: Theme.themes[i][3])
                         }
                         .frame(width: 54, height: 36)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(RoundedRectangle(cornerRadius: Metrics.radiusSmall))
                         VStack(alignment: .leading, spacing: 2) {
                             MText(localized(Theme.themeNames[i]), size: 15, bold: true)
                             MText(localized(Theme.themeDescriptions[i]), size: 12, color: Theme.text2)
@@ -360,7 +360,7 @@ struct SettingsPage: View {
                         if i == themeIndex { MIcon(name: "ic_check", size: 22, tint: Theme.accent) }
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+                    .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface))
                 }
                 .buttonStyle(PressStyle())
             }

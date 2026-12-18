@@ -397,7 +397,7 @@ struct TitlesPanel: View {
             .font(AppFont.regular(16))
             .foregroundStyle(Theme.text)
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
+            .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
             .onSubmit(commitText)
             .accessibilityLabel(localized("Title text"))
         MText(TimeFmt.clock(t.start) + " – " + TimeFmt.clock(t.end), size: 12, color: Theme.text2)

@@ -40,7 +40,27 @@ extension UIColor {
 
 /// Mariko palette: deep graphite plus the brand gradient purple → pink → coral.
 enum Theme {
-    static let onAccent = Color.white
+    /// Text and icons on accent fills: white where it reads well (Mariko pink), the theme's dark background
+    /// on light accents (blue, mint, orange, cream), where white would fall below 3:1 contrast.
+    static var onAccent: Color { Color(argb: onAccentARGB(theme: index)) }
+
+    static func onAccentARGB(theme i: Int) -> UInt32 {
+        let t = themes[max(0, min(themes.count - 1, i))]
+        return contrast(0xFFFFFFFF, t[3]) >= 3 ? 0xFFFFFFFF : t[0]
+    }
+
+    /// WCAG contrast ratio of two colors.
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func lum(_ c: UInt32) -> Double {
+            func ch(_ s: UInt32) -> Double {
+                let v = Double((c >> s) & 0xFF) / 255
+                return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+        }
+        let x = lum(a), y = lum(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
     /// App themes: BG, SURFACE, SURFACE2, ACCENT, ACCENT2, TEXT, TEXT2.
     static let themes: [[UInt32]] = [
         [0xFF0B0C10, 0xFF15171E, 0xFF21242D, 0xFFE9449F, 0xFF6A3DFF, 0xFFF4F5F8, 0xFF9AA0AD],
@@ -402,11 +422,11 @@ struct Tile: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2)
                     .fill(selected ? Theme.accent.opacity(0.2) : Theme.surface2)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2)
                     .stroke(selected ? Theme.accent : .clear, lineWidth: 2)
             )
         }
@@ -438,7 +458,7 @@ struct Segmented: View {
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
     }
 }
 
@@ -490,7 +510,7 @@ struct SwitchRow: View {
             .padding(.leading, 16)
             .padding(.trailing, 12)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface2))
+            .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
         }
         .buttonStyle(.plain)
     }
@@ -644,7 +664,7 @@ struct ActionSheetView: View {
                             HStack(spacing: 14) {
                                 MIcon(name: a.icon, size: 22, tint: a.danger ? Theme.danger : (a.selected ? Theme.accent : Theme.text))
                                     .frame(width: 44, height: 44)
-                                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface2))
+                                    .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
                                 VStack(alignment: .leading, spacing: 2) {
                                     MText(a.title, size: 15, color: a.danger ? Theme.danger : Theme.text, bold: true)
                                     if let s = a.subtitle { MText(s, size: 12, color: Theme.text2) }
