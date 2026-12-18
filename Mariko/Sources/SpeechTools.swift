@@ -357,10 +357,12 @@ extension Editor {
                 report.fraction(Double(i) / Double(clips.count))
                 let e = try await Task.detached { try Recognizer.energy20ms(SpeechSource(clip: c)) }.value
                 let wave = try? await WaveformBuilder.build(url: c.url)
-                let peaks = wave.map { w in
-                    let a = max(0, Int(c.srcStart * WaveformData.baseRate)), b = min(w.levels[0].count, Int((c.srcStart + c.srcSpan) * WaveformData.baseRate))
-                    return a < b ? Array(w.levels[0][a..<b]) : []
-                } ?? []
+                var peaks: [UInt8] = []
+                if let w = wave {
+                    let a = max(0, Int(c.srcStart * WaveformData.baseRate))
+                    let b = min(w.levels[0].count, Int((c.srcStart + c.srcSpan) * WaveformData.baseRate))
+                    if a < b { peaks = Array(w.levels[0][a..<b]) }
+                }
                 if let m = SoundCheck.measure(db: e.db, peaks: peaks) { measures.append(m) }
             }
             let issues = SoundCheck.issues(measures)
