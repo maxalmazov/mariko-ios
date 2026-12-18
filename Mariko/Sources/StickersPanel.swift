@@ -357,7 +357,7 @@ struct StickerOverlay: View {
     }
 
     private func drag(_ i: Int, _ s: Sticker) -> some Gesture {
-        DragGesture(minimumDistance: 3)
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { v in
                 if start == nil {
                     begin(s)

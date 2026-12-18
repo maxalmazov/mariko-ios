@@ -136,7 +136,7 @@ struct OverlayHandles: View {
     }
 
     private func drag(_ i: Int) -> some Gesture {
-        DragGesture(minimumDistance: 3)
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { v in
                 guard begin(i) != nil else { return }
                 let dx = Double(v.translation.width / size.width), dy = Double(v.translation.height / size.height)
@@ -238,7 +238,7 @@ struct SubtitleOverlay: View {
     }
 
     private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 4)
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
                 if dragStart == nil {
                     ed.pause()

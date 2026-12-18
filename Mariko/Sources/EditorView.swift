@@ -19,6 +19,8 @@ struct EditorView: View {
     @State private var showFiles = false
     @State private var filesForOverlay = false
     @State private var showTimelineOptions = false
+    /// While the keyboard is up, the timeline and tool tabs step aside so the text field stays visible.
+    @State private var keyboardUp = false
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Theme.themeKey) private var themeIndex = 0
 
@@ -30,14 +32,19 @@ struct EditorView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
                     .frame(minHeight: 110, maxHeight: .infinity)
-                controls
-                WorkspaceHandle(ed: ed)
-                TimelineView(ed: ed, onAddClip: { chooseSource(overlay: false) })
-                bottomArea(maxPanelHeight: geo.size.height * panelShare)
+                if !keyboardUp {
+                    controls
+                    WorkspaceHandle(ed: ed)
+                    TimelineView(ed: ed, onAddClip: { chooseSource(overlay: false) })
+                }
+                bottomArea(maxPanelHeight: geo.size.height * (keyboardUp ? 0.62 : panelShare))
             }
             .animation(.easeInOut(duration: 0.25), value: ed.prefs.workspace)
+            .animation(.easeOut(duration: 0.2), value: keyboardUp)
             .background(Theme.bg.ignoresSafeArea())
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         // A new theme redraws the whole interface.
         .id(themeIndex)
         .preferredColorScheme(.dark)
@@ -239,7 +246,8 @@ struct EditorView: View {
                 PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { chooseSource(overlay: false) },
                           onPickOverlay: { chooseSource(overlay: true) })
             }
-            // The tool tabs stay visible; the open one is marked.
+            // The tool tabs stay visible (except while typing); the open one is marked.
+            if !keyboardUp {
             ToolTabs(items: Self.tools.map { ToolTabs<Panel>.Item(id: $0.0, icon: $0.1, label: localized($0.2)) },
                      selected: ed.panel == .style ? .captions : ed.panel, compact: ed.panel != nil) { p in
                 withAnimation(.easeInOut(duration: 0.22)) { ed.toggleTool(p) }
@@ -248,6 +256,7 @@ struct EditorView: View {
             .padding(.top, 2)
             .padding(.bottom, 4)
             .background(Theme.surface.opacity(ed.panel != nil ? 1 : 0).ignoresSafeArea(edges: .bottom))
+            }
         }
         .frame(maxWidth: .infinity)
         .background(

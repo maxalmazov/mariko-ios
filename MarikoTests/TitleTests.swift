@@ -140,6 +140,21 @@ struct TitleDrawingTests {
         TitleImages.purge()
     }
 
+    @Test func movingATitleReusesItsPicture() throws {
+        TitleImages.purge()
+        var t = boxTitle()
+        let a = try #require(TitleImages.render(t, canvas: size))
+        t.style.posXPct = 20
+        t.style.posPct = 80
+        t.style.rotDeg = 15
+        let b = try #require(TitleImages.render(t, canvas: size))
+        #expect(TitleImages.count == 1)
+        #expect(a.image === b.image)
+        #expect(b.center == CGPoint(x: 64, y: 192))
+        #expect(b.rotation == 15)
+        TitleImages.purge()
+    }
+
     @Test func previewAndExportUseTheSamePicture() throws {
         let t = boxTitle()
         let a = try #require(TitleImages.render(t, canvas: size))

@@ -92,9 +92,21 @@ enum TitleImages {
     /// `uncheckedState`: results hold immutable CGImages; the dictionary is only touched under the lock.
     private static let state = OSAllocatedUnfairLock(uncheckedState: State())
 
+    /// The picture does not depend on where the title is or how it is turned, so moving it reuses the picture.
     private static func key(_ title: TextTitle, _ canvas: CGSize) -> String? {
-        guard let data = try? JSONEncoder().encode(title.style) else { return nil }
+        var s = title.style
+        s.posXPct = 0
+        s.posPct = 0
+        s.rotDeg = 0
+        guard let data = try? JSONEncoder().encode(s) else { return nil }
         return "\(title.text.hashValue)|\(data.hashValue)|\(Int(canvas.width))x\(Int(canvas.height))"
+    }
+
+    /// The cached picture placed by the title's own position and rotation (as the renderer places it).
+    private static func placed(_ r: SubtitleRenderer.Result, _ title: TextTitle, _ canvas: CGSize) -> SubtitleRenderer.Result {
+        let cx = max(0, min(canvas.width, canvas.width * CGFloat(title.style.posXPct) / 100))
+        let cy = max(0, min(canvas.height, canvas.height * CGFloat(title.style.posPct) / 100))
+        return SubtitleRenderer.Result(image: r.image, size: r.size, center: CGPoint(x: cx, y: cy), rotation: title.style.rotDeg)
     }
 
     /// The picture of a title on a canvas of `canvas` pixels, positioned by its style.
@@ -105,7 +117,7 @@ enum TitleImages {
             s.order.removeAll { $0 == k }
             s.order.append(k)
             return r
-        }) { return hit }
+        }) { return placed(hit, title, canvas) }
         guard let r = SubtitleRenderer.render(title.text, style: title.style, canvas: canvas, active: -1) else { return nil }
         if let k {
             state.withLockUnchecked { s in
@@ -115,7 +127,7 @@ enum TitleImages {
                 while s.order.count > capacity { s.items.removeValue(forKey: s.order.removeFirst()) }
             }
         }
-        return r
+        return placed(r, title, canvas)
     }
 
     static var count: Int { state.withLockUnchecked { $0.items.count } }
@@ -251,7 +263,7 @@ struct TitleOverlay: View {
         let canvas = CGSize(width: size.width * scale, height: size.height * scale)
         if let r = TitleImages.render(title, canvas: canvas) {
             let look = TitleAnimation.look(title, at: t - title.start)
-            let selected = ed.panel == .titles && ed.selectedTitle == title.id
+            let selected = ed.selectedTitle == title.id && (ed.panel == .titles || dragStart != nil || pinchStart != nil || rotateStart != nil)
             Image(decorative: r.image, scale: scale)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
                 .scaleEffect(look.scale)
@@ -271,15 +283,15 @@ struct TitleOverlay: View {
         }
     }
 
+    /// Gestures only select the title: the panel opens on a tap. Opening it mid-drag would resize the preview
+    /// under the finger and make the title jump.
     private func select(_ title: TextTitle) {
-        if ed.selectedTitle != title.id || ed.panel != .titles {
-            ed.selectedTitle = title.id
-            ed.panel = .titles
-        }
+        if ed.selectedTitle != title.id { ed.selectedTitle = title.id }
     }
 
     private func drag(_ title: TextTitle) -> some Gesture {
-        DragGesture(minimumDistance: 4)
+        // Global coordinates: the title moves with the finger, so its own coordinates would shift under it.
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
                 if dragStart == nil {
                     ed.pause()
@@ -346,6 +358,8 @@ struct TitlesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let i = ed.titleIndex {
+                // The text field comes first, so it is right above the keyboard while typing.
+                textField
                 ContextBar(title: ed.project.titles[i].text, actions: [
                     ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
                         let p = ed.pos
@@ -370,7 +384,12 @@ struct TitlesPanel: View {
         .onAppear(perform: sync)
         .onChange(of: ed.selectedTitle) { _, _ in sync() }
         .onChange(of: editing) { _, now in
-            if !now { commitText() }
+            if now {
+                ed.pause()
+                ed.pushUndo()
+            } else {
+                commitText()
+            }
         }
     }
 
@@ -390,7 +409,8 @@ struct TitlesPanel: View {
     }
 
     @ViewBuilder
-    private func settings(_ t: TextTitle) -> some View {
+    /// Typing shows on the video at once; the whole edit is one undo step.
+    private var textField: some View {
         TextField(localized("Title text"), text: $text, axis: .vertical)
             .focused($editing)
             .lineLimit(1...4)
@@ -398,8 +418,16 @@ struct TitlesPanel: View {
             .foregroundStyle(Theme.text)
             .padding(12)
             .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
-            .onSubmit(commitText)
+            .onSubmit { editing = false }
+            .onChange(of: text) { _, v in
+                guard editing, let i = ed.titleIndex, ed.project.titles[i].text != v else { return }
+                ed.updateTitle(undo: false) { $0.text = v }
+            }
             .accessibilityLabel(localized("Title text"))
+    }
+
+    @ViewBuilder
+    private func settings(_ t: TextTitle) -> some View {
         MText(TimeFmt.clock(t.start) + " – " + TimeFmt.clock(t.end), size: 12, color: Theme.text2)
         MText(localized("Font"), size: 13, color: Theme.text2)
         ScrollView(.horizontal, showsIndicators: false) {
