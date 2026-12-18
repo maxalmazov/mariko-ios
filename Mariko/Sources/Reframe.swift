@@ -206,8 +206,8 @@ enum Reframe {
 struct ReframeLayer: Sendable {
     let keys: [ReframeKey]
     let offset: Double
-    let srcStart: Double
-    let speed: Double
+    /// Timeline → source time inside the part.
+    let map: TimeMap
 }
 
 // MARK: - Editing

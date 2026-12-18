@@ -72,7 +72,7 @@ extension Editor {
         guard let i = selectedClipIndex, !project.clips[i].isPhoto else { return }
         let c = project.clips[i]
         let local = pos - offset(of: i)
-        let srcTime = c.srcStart + max(0, min(c.duration - 0.01, local)) * c.speed
+        let srcTime = c.timeMap.source(local: min(c.duration - 0.01, local))
         pause()
         runWork(WorkProgress(title: localized("Freezing the frame"))) { [weak self] _ in
             let gen = AVAssetImageGenerator(asset: AVURLAsset(url: c.url))

@@ -7,6 +7,7 @@ struct TimelineView: View {
     @ObservedObject private var clock: Clock
     @ObservedObject private var film = FilmStrip.shared
     @ObservedObject private var waves = WaveformStore.shared
+    @ObservedObject private var beats = BeatStore.shared
     let onAddClip: () -> Void
 
     init(ed: Editor, onAddClip: @escaping () -> Void) {
@@ -167,6 +168,7 @@ struct TimelineView: View {
             let w = geo.size.width
             let _ = film.version
             let _ = waves.version
+            let _ = beats.version
             Canvas { ctx, size in
                 draw(&ctx, size: size)
             }
@@ -267,6 +269,7 @@ struct TimelineView: View {
             let r = CGRect(x: x0 + 1, y: clipY, width: max(2, x1 - x0 - 2), height: clipH)
             let shape = Path(roundedRect: r, cornerRadius: 10)
             ctx.fill(shape, with: .color(Theme.surface2))
+            let map = c.timeMap
             ctx.drawLayer { layer in
                 layer.clip(to: shape)
                 let tw = max(20, min(120, clipH * CGFloat(c.dispW / max(1, c.dispH))))
@@ -274,7 +277,7 @@ struct TimelineView: View {
                 if x < -tw { x += ((-tw - x) / tw).rounded(.down) * tw }
                 while x < min(r.maxX, w + tw) {
                     let local = Double(x + tw / 2 - x0) / pxPerSec
-                    let src = c.srcStart + max(0, min(c.duration, local)) * c.speed
+                    let src = map.source(local: local)
                     if let img = film.frame(file: c.file, url: c.url, seconds: src) {
                         layer.draw(Image(decorative: img, scale: 1), in: CGRect(x: x, y: r.minY, width: tw, height: r.height))
                     }
@@ -287,11 +290,11 @@ struct TimelineView: View {
                     let band = CGRect(x: r.minX, y: r.maxY - r.height * 0.55, width: r.width, height: r.height * 0.55 - 14)
                     drawWave(&layer, wave, in: band, visible: max(0, r.minX)...min(w, r.maxX), gain: gain,
                              color: .white.opacity(gain > 0 ? 0.6 : 0.2)) { x in
-                        c.srcStart + max(0, Double(x - x0)) / pxPerSec * c.speed
+                        map.source(local: Double(x - x0) / pxPerSec)
                     }
                 }
                 var tag = "\(n + 1)  \(TimeFmt.clock(c.duration))"
-                if abs(c.speed - 1) > 0.01 { tag += "  " + SpeedFmt.label(c.speed) }
+                if c.speedCurve.count >= 2 { tag += "  ∿" } else if abs(c.speed - 1) > 0.01 { tag += "  " + SpeedFmt.label(c.speed) }
                 layer.draw(Text(verbatim: tag).font(AppFont.semibold(11)).foregroundColor(.white),
                            at: CGPoint(x: max(r.minX, 0) + 6, y: r.maxY - 12), anchor: .leading)
             }
@@ -449,6 +452,14 @@ struct TimelineView: View {
             }
             if !folded(.audio) { ctx.drawLayer { l in
                 l.clip(to: shape)
+                if ed.prefs.layers.beats, !a.voice, let b = beats.beats(file: a.file, url: a.url) {
+                    var ticks = Path()
+                    for t in a.timelineBeats(b, total: ed.total) {
+                        let bx = xOf(t, w)
+                        if bx >= r.minX - 1 && bx <= r.maxX + 1 { ticks.addRect(CGRect(x: bx - 0.75, y: r.minY, width: 1.5, height: 6)) }
+                    }
+                    l.fill(ticks, with: .color(Self.filler.opacity(0.9)))
+                }
                 if ed.prefs.layers.waveforms, let wave = waves.data(file: a.file, url: a.url) {
                     let gain = min(1.6, a.volPct / 100)
                     let x0 = xOf(a.start, w)
@@ -457,6 +468,27 @@ struct TimelineView: View {
                         var local = max(0, Double(x - x0) / pxPerSec)
                         if a.loop, a.duration > 0.05 { local = local.truncatingRemainder(dividingBy: a.duration) }
                         return a.srcStart + local
+                    }
+                }
+                if !a.volumeKeys.isEmpty || a.fadeIn > 0.01 || a.fadeOut > 0.01 {
+                    // Volume line: keys and fades.
+                    let end = min(a.end(total: ed.total), ed.total)
+                    var line = Path()
+                    var x = max(r.minX, 0)
+                    var first = true
+                    while x <= min(r.maxX, w) {
+                        let local = timeAt(x, w) - a.start
+                        let g = AudioEnvelope.keyGain(a.volumeKeys, at: local)
+                            * AudioEnvelope.fadeGain(at: local, length: end - a.start, fadeIn: a.fadeIn, fadeOut: a.fadeOut)
+                        let y = r.maxY - 2 - CGFloat(g) * (r.height - 4)
+                        if first { line.move(to: CGPoint(x: x, y: y)); first = false } else { line.addLine(to: CGPoint(x: x, y: y)) }
+                        x += 4
+                    }
+                    l.stroke(line, with: .color(.white.opacity(0.9)), lineWidth: 1.5)
+                    for k in a.volumeKeys {
+                        let kx = xOf(a.start + k.t, w)
+                        let ky = r.maxY - 2 - CGFloat(k.pct / 100) * (r.height - 4)
+                        l.fill(Path(ellipseIn: CGRect(x: kx - 3.5, y: ky - 3.5, width: 7, height: 7)), with: .color(.white))
                     }
                 }
                 var label = (a.voice ? "🎙 " : "♪ ") + a.name
@@ -865,7 +897,15 @@ struct TimelineView: View {
             ed.pos = ed.offset(of: trimIndex)
         } else {
             let maxDur = (o.srcDuration - o.srcStart) / o.speed
-            let nd = max(0.3, min(maxDur, o.duration + dt))
+            var nd = max(0.3, min(maxDur, o.duration + dt))
+            if ed.prefs.snapping {
+                // The end of a part sticks to beats and to other items (parts after it move with it).
+                if snapper == nil {
+                    snapper = Snapper.targets(of: ed.project, excluding: .none, playhead: nil, beats: ed.beatTimes(), includeParts: false)
+                }
+                let off = ed.offset(of: trimIndex)
+                nd = max(0.3, min(maxDur, snappedEdge(off + nd, 10 / pxPerSec) - off))
+            }
             ed.trimClip(trimIndex, original: o, srcStart: o.srcStart, duration: nd)
             ed.pos = ed.offset(of: trimIndex) + nd
         }

@@ -6,6 +6,8 @@ struct SoundPanel: View {
     @State private var importing = false
     @State private var origVol: Double = 100
     @State private var trackVol: Double = 100
+    @State private var trackSoundOpen = false
+    @State private var videoSoundOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -23,6 +25,10 @@ struct SoundPanel: View {
             syncTrackVol()
         }
         .onChange(of: ed.selectedAudio) { _, _ in syncTrackVol() }
+        .sheet(isPresented: $trackSoundOpen) {
+            if let i = ed.selectedAudio { TrackSoundSheet(ed: ed, index: i) }
+        }
+        .sheet(isPresented: $videoSoundOpen) { VideoSoundSheet(ed: ed) }
     }
 
     private func syncTrackVol() {
@@ -71,6 +77,7 @@ struct SoundPanel: View {
         }
         FxButton(title: localized("Video sound processing"), current: ed.project.videoFx) { k in ed.setVideoFx(k) }
             .padding(.top, 4)
+        ActionChip(icon: "ic_volume", label: localized("Equalizer and noise")) { videoSoundOpen = true }
         if ed.project.audios.isEmpty {
             MText(localized("Added tracks appear on the timeline under the video. To move a track, select it and drag it."),
                   size: 12, color: Theme.text2)
@@ -127,8 +134,10 @@ struct SoundPanel: View {
         SliderRow(title: localized("Track volume"), range: 0...200, value: $trackVol, format: { "\(Int($0))%" }) {
             ed.updateTrack(i) { $0.volPct = trackVol }
         }
+        FadeSliders(ed: ed, index: i, track: a)
         FxButton(title: localized("Track sound processing"), current: a.fx) { k in ed.updateTrack(i) { $0.fx = k } }
             .padding(.top, 4)
+        ActionChip(icon: "ic_volume", label: localized("Equalizer, noise, volume keys")) { trackSoundOpen = true }
         SwitchRow(title: localized("Mute the video sound"), subtitle: localized("While this track plays"),
                   isOn: Binding(get: { a.muteVideo }, set: { v in ed.updateTrack(i) { $0.muteVideo = v } }))
             .padding(.top, 4)
@@ -184,9 +193,35 @@ struct DuckingSliders: View {
     @State private var level: Double = 25
     @State private var attack: Double = 0.25
     @State private var release: Double = 0.6
+    @State private var sensitivity: Double = 50
+    @State private var fine = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(DuckingPreset.all.indices, id: \.self) { k in
+                        let p = DuckingPreset.all[k]
+                        Chip(label: localized(p.name), selected: p.matches(track)) { ed.updateTrack(index) { p.apply(to: &$0) } }
+                    }
+                }
+            }
+            Button { withAnimation { fine.toggle() } } label: {
+                MText((fine ? "▾ " : "▸ ") + localized("Fine-tune"), size: 13, color: Theme.accent, bold: true)
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel(localized("Fine-tune ducking"))
+            if fine { sliders }
+        }
+        .onAppear(perform: sync)
+        .onChange(of: track) { _, _ in sync() }
+    }
+
+    @ViewBuilder private var sliders: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SliderRow(title: localized("Speech sensitivity"), range: 0...100, step: 5, value: $sensitivity, format: { "\(Int($0))%" }) {
+                ed.updateTrack(index) { $0.duckSensitivity = sensitivity / 100 }
+            }
             SliderRow(title: localized("Music during speech"), range: 0...90, step: 5, value: $level, format: { "\(Int($0))%" }) {
                 ed.updateTrack(index) { $0.duckLevelPct = level }
             }
@@ -199,11 +234,10 @@ struct DuckingSliders: View {
                 ed.updateTrack(index) { $0.duckRelease = release }
             }
         }
-        .onAppear(perform: sync)
-        .onChange(of: track) { _, _ in sync() }
     }
 
     private func sync() {
+        sensitivity = track.duckSensitivity * 100
         level = track.duckLevelPct
         attack = track.duckAttack
         release = track.duckRelease

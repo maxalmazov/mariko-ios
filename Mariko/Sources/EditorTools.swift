@@ -84,7 +84,7 @@ extension Editor {
                 let e = try await Task.detached { try Recognizer.energy20ms(SpeechSource(clip: c)) }.value
                 // Pauses in source time → timeline time of the clip.
                 found[c.id] = SmartCut.findPauses(db: e.db, samples: e.samples, minPause: minPause * c.speed, keep: 0.15 * c.speed)
-                    .map { SmartCut.Range(a: $0.a / c.speed, b: $0.b / c.speed) }
+                    .map { SmartCut.Range(a: c.timeMap.local(sourceOffset: $0.a), b: c.timeMap.local(sourceOffset: $0.b)) }
             }
             let result = found
             await MainActor.run { self?.confirmCuts(result, pauses: true, fillers: nil) }

@@ -1,5 +1,6 @@
-import Foundation
+import AVFoundation
 import CoreGraphics
+import Foundation
 
 // All times are seconds (Double). Times inside a clip (cues, duration) count from the start
 // of the clip's SEGMENT on the timeline, not from the start of the source file.
@@ -143,6 +144,10 @@ struct Clip: Codable, Identifiable, Equatable {
     var photoMotionDuration: Double?
     /// Photo: zoom and view keys, times from the part start.
     var keys: [MotionKey] = []
+    /// Sound of this part, % of the video sound volume (0...100).
+    var volPct: Double = 100
+    /// Relative speeds along the part (see `SpeedCurve`); empty: constant `speed`.
+    var speedCurve: [Double] = []
     /// Face-following window for a 9:16 frame (source times), whether it is used, and a manual shift.
     var reframe: [ReframeKey] = []
     var reframeOn = false
@@ -189,6 +194,8 @@ struct Clip: Codable, Identifiable, Equatable {
         reframe = try c.decodeIfPresent([ReframeKey].self, forKey: .reframe) ?? []
         reframeOn = try c.decodeIfPresent(Bool.self, forKey: .reframeOn) ?? false
         reframeOffset = try c.decodeIfPresent(Double.self, forKey: .reframeOffset) ?? 0
+        volPct = try c.decodeIfPresent(Double.self, forKey: .volPct) ?? 100
+        speedCurve = try c.decodeIfPresent([Double].self, forKey: .speedCurve) ?? []
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -204,8 +211,19 @@ struct Clip: Codable, Identifiable, Equatable {
     mutating func split(at local: Double) -> Clip {
         var n = self
         n.id = UUID()
-        n.srcStart = srcStart + local * speed
+        let map = timeMap
+        let cut = map.sourceOffset(local: local)
+        n.srcStart = srcStart + cut
         n.duration = duration - local
+        if speedCurve.count >= 2 {
+            // Each half keeps its piece of the curve; its average speed follows from its lengths.
+            let x = cut / max(0.0001, srcSpan)
+            let span = srcSpan
+            n.speedCurve = SpeedCurve.slice(speedCurve, from: x, to: 1)
+            n.speed = (span - cut) / max(0.0001, n.duration)
+            speedCurve = SpeedCurve.slice(speedCurve, from: 0, to: x)
+            speed = cut / max(0.0001, local)
+        }
         var head: [Cue] = []
         var tail: [Cue] = []
         for q in cues {
@@ -239,6 +257,11 @@ struct Clip: Codable, Identifiable, Equatable {
         // A photo has no speed: its length is set directly.
         if isPhoto { return }
         let ns = max(0.25, min(4, newSpeed))
+        if speedCurve.count >= 2 {
+            // With a curve, the speed is its base: the shape stays.
+            setSpeedCurve(speedCurve, base: ns)
+            return
+        }
         let k = speed / ns
         duration *= k
         for i in cues.indices {
@@ -303,6 +326,17 @@ struct AudioTrack: Codable, Identifiable, Equatable {
     /// Seconds to fade down before speech and back up after it.
     var duckAttack: Double = 0.25
     var duckRelease: Double = 0.6
+    /// 0...1: how readily speech lowers the music (higher: short words count, short gaps stay lowered).
+    var duckSensitivity: Double = 0.5
+    /// Seconds of fade at the start and at the end of the track.
+    var fadeIn: Double = 0
+    var fadeOut: Double = 0
+    /// Volume keyframes (time from the track start, % of `volPct`); empty: constant volume.
+    var volumeKeys: [VolumeKey] = []
+    /// Equalizer: low, mid, high gain in dB (-12...12).
+    var eq = EQ()
+    /// 0...1: lowers steady background noise between sounds (an adaptive gate).
+    var noiseReduction: Double = 0
 
     init(file: String, name: String, duration: Double) {
         self.file = file
@@ -332,6 +366,12 @@ struct AudioTrack: Codable, Identifiable, Equatable {
         duckLevelPct = try c.decodeIfPresent(Double.self, forKey: .duckLevelPct) ?? 25
         duckAttack = try c.decodeIfPresent(Double.self, forKey: .duckAttack) ?? 0.25
         duckRelease = try c.decodeIfPresent(Double.self, forKey: .duckRelease) ?? 0.6
+        duckSensitivity = try c.decodeIfPresent(Double.self, forKey: .duckSensitivity) ?? 0.5
+        fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
+        volumeKeys = try c.decodeIfPresent([VolumeKey].self, forKey: .volumeKeys) ?? []
+        eq = try c.decodeIfPresent(EQ.self, forKey: .eq) ?? EQ()
+        noiseReduction = try c.decodeIfPresent(Double.self, forKey: .noiseReduction) ?? 0
     }
 
     var url: URL { MediaStore.url(for: file) }
@@ -1136,6 +1176,11 @@ struct Project: Codable, Identifiable {
     var origVolPct: Double = 100
     /// Processing of the video's own sound.
     var videoFx = 0
+    /// Equalizer and noise reduction of the video's own sound.
+    var videoEq = EQ()
+    var videoNoiseReduction: Double = 0
+    /// Faster or slower parts keep the voice pitch (otherwise the pitch follows the speed, like tape).
+    var preservePitch = true
     /// Videos in small windows over the main one.
     var overlays: [OverlayItem] = []
     var stickers: [Sticker] = []
@@ -1241,6 +1286,9 @@ struct Project: Codable, Identifiable {
         audios = try c.decodeIfPresent([AudioTrack].self, forKey: .audios) ?? []
         origVolPct = try c.decodeIfPresent(Double.self, forKey: .origVolPct) ?? 100
         videoFx = try c.decodeIfPresent(Int.self, forKey: .videoFx) ?? 0
+        videoEq = try c.decodeIfPresent(EQ.self, forKey: .videoEq) ?? EQ()
+        videoNoiseReduction = try c.decodeIfPresent(Double.self, forKey: .videoNoiseReduction) ?? 0
+        preservePitch = try c.decodeIfPresent(Bool.self, forKey: .preservePitch) ?? true
         overlays = try c.decodeIfPresent([OverlayItem].self, forKey: .overlays) ?? []
         stickers = try c.decodeIfPresent([Sticker].self, forKey: .stickers) ?? []
         titles = try c.decodeIfPresent([TextTitle].self, forKey: .titles) ?? []
@@ -1500,4 +1548,9 @@ enum TimelineLane: String, Codable, CaseIterable {
 /// How much of the screen the timeline takes.
 enum Workspace: Int, Codable, CaseIterable {
     case compact, normal, expanded
+}
+
+extension Project {
+    /// The same algorithm for the player and the export, so speed changes sound the same in both.
+    var pitchAlgorithm: AVAudioTimePitchAlgorithm { preservePitch ? .spectral : .varispeed }
 }

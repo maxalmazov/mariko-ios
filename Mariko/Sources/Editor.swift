@@ -331,7 +331,7 @@ final class Editor: ObservableObject {
                 let item = AVPlayerItem(asset: built.asset)
                 item.videoComposition = built.video
                 item.audioMix = built.audioMix
-                item.audioTimePitchAlgorithm = .spectral
+                item.audioTimePitchAlgorithm = p.pitchAlgorithm
                 watch(item)
                 player.replaceCurrentItem(with: item)
                 preview = PreviewState(signature: signature, size: size, layout: built.layout)
@@ -512,6 +512,7 @@ final class Editor: ObservableObject {
         let used = ProjectStore.usedMedia(extra: project).union(mediaInUse)
         MediaStore.cleanUnused(keeping: used)
         WaveformStore.shared.removeDiskCopies(except: used)
+        BeatStore.shared.removeDiskCopies(except: used)
     }
 
     func renameProject(_ id: String, to name: String) {
@@ -724,9 +725,22 @@ final class Editor: ObservableObject {
         pushUndo()
         let off = offset(of: i)
         let local = pos - off
-        let k = project.clips[i].speed / v
+        let old = project.clips[i].timeMap
         project.clips[i].setSpeed(v)
-        pos = off + local * k
+        pos = off + project.clips[i].timeMap.local(sourceOffset: old.sourceOffset(local: local))
+        clipsChanged()
+    }
+
+    /// A speed curve for the part under the playhead (empty: back to its base speed, constant).
+    func setSpeedCurve(_ curve: [Double]) {
+        guard let i = clipIndex(at: pos), !project.clips[i].isPhoto else { return }
+        pushUndo()
+        let off = offset(of: i)
+        let local = pos - off
+        let old = project.clips[i].timeMap
+        let base = project.clips[i].baseSpeed
+        project.clips[i].setSpeedCurve(curve, base: base)
+        pos = off + project.clips[i].timeMap.local(sourceOffset: old.sourceOffset(local: local))
         clipsChanged()
     }
 
@@ -1324,6 +1338,7 @@ extension Editor {
         FilmStrip.shared.trim()
         GifStore.purge()
         WaveformStore.shared.purge()
+        BeatStore.shared.purge()
         PhotoCache.purge()
         TitleImages.purge()
         StickerStore.purgeCache()

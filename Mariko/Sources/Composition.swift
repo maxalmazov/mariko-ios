@@ -273,7 +273,7 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
             // Vertical frame: only the window that follows the faces is shown, filling the height.
             let width = Reframe.windowWidth(sourceAspect: v.extent.width / max(1, v.extent.height), outputAspect: size.width / max(1, size.height))
             if width < 0.999 {
-                let srcT = rf.srcStart + (time - m.clipStart) * rf.speed
+                let srcT = rf.map.source(local: time - m.clipStart)
                 let c = Reframe.center(rf.keys, at: srcT, offset: rf.offset, width: width)
                 let ww = v.extent.width * width
                 let x = v.extent.minX + c * v.extent.width - ww / 2
@@ -473,6 +473,15 @@ enum CompositionBuilder {
         }
     }
 
+    /// One envelope ramp on a mix input; a ramp of no length sets the volume at that moment.
+    private static func apply(_ r: Ducking.Ramp, to p: AVMutableAudioMixInputParameters) {
+        if r.end - r.start < 1e-6 {
+            p.setVolume(Float(r.from), at: cm(r.start))
+        } else {
+            p.setVolumeRamp(fromStartVolume: Float(r.from), toEndVolume: Float(r.to), timeRange: CMTimeRange(start: cm(r.start), end: cm(r.end)))
+        }
+    }
+
     private static let scale: CMTimeScale = 60000
     private static func cm(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: scale) }
     private static func ticks(_ t: CMTime) -> Int64 { CMTimeConvertScale(t, timescale: scale, method: .roundHalfAwayFromZero).value }
@@ -508,9 +517,35 @@ enum CompositionBuilder {
             let transform = try await src.load(.preferredTransform)
             let span = min(clip.srcSpan, max(0.05, clip.srcDuration - clip.srcStart))
             let srcRange = CMTimeRange(start: cm(clip.srcStart), duration: cm(span))
+            let audioSource = try await asset.loadTracks(withMediaType: .audio).first
+            if clip.speedCurve.count >= 2 {
+                // A speed curve: short source pieces, each stretched to its share of the part.
+                if audioSource != nil, aTrack == nil {
+                    aTrack = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+                }
+                let map = clip.timeMap
+                let pieces = max(8, min(48, Int((span / 0.2).rounded(.up))))
+                for k in 0..<pieces {
+                    let u0 = span * Double(k) / Double(pieces), u1 = span * Double(k + 1) / Double(pieces)
+                    let a = cursor + cm(map.local(sourceOffset: u0)), b = cursor + cm(map.local(sourceOffset: u1))
+                    let piece = CMTimeRange(start: cm(clip.srcStart + u0), duration: cm(u1 - u0))
+                    guard (b - a).seconds > 0.0005 else { continue }
+                    try vTrack.insertTimeRange(piece, of: src, at: a)
+                    vTrack.scaleTimeRange(CMTimeRange(start: a, duration: piece.duration), toDuration: b - a)
+                    if let audioSource, let aTrack {
+                        try aTrack.insertTimeRange(piece, of: audioSource, at: a)
+                        aTrack.scaleTimeRange(CMTimeRange(start: a, duration: piece.duration), toDuration: b - a)
+                    }
+                }
+                let length = cm(clip.duration)
+                layout.mains.append(.init(range: CMTimeRange(start: cursor, duration: length), trackID: vTrack.trackID,
+                                          orientation: orientation(transform), clipIndex: i))
+                cursor = cursor + length
+                continue
+            }
             let target = abs(clip.speed - 1) < 0.001 ? srcRange.duration : cm(clip.duration)
             try vTrack.insertTimeRange(srcRange, of: src, at: cursor)
-            if let audio = try await asset.loadTracks(withMediaType: .audio).first {
+            if let audio = audioSource {
                 if aTrack == nil {
                     aTrack = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
                 }
@@ -567,14 +602,25 @@ enum CompositionBuilder {
             for r in ducks.filter({ $0.1 > $0.0 }).sorted(by: { $0.0 < $1.0 }) {
                 if let l = merged.last, r.0 <= l.1 { merged[merged.count - 1].1 = max(l.1, r.1) } else { merged.append(r) }
             }
-            for r in merged {
-                p.setVolume(0, at: CMTime(seconds: r.0, preferredTimescale: 600))
-                p.setVolume(base, at: CMTime(seconds: r.1, preferredTimescale: 600))
+            // Each part's own volume, and silence where tracks or windows mute the video.
+            let parts = layout.mains.map { m in
+                (start: m.range.start.seconds, end: m.range.end.seconds, volume: clips[m.clipIndex].volPct / 100)
             }
-            p.audioTapProcessor = AudioTap.make(kind: project.videoFx, gain: max(1, vol))
+            for r in AudioEnvelope.videoRamps(parts: parts, muted: merged, base: Double(base)) {
+                apply(r, to: p)
+            }
+            p.audioTapProcessor = AudioTap.make(kind: project.videoFx, gain: max(1, vol), eq: project.videoEq,
+                                                noiseReduction: project.videoNoiseReduction)
             params.append(p)
         }
-        let speech = Ducking.speechIntervals(in: project)
+        // Speech for each ducking sensitivity in use.
+        var speechBySensitivity: [Double: [ClosedRange<Double>]] = [:]
+        func speech(_ s: Double) -> [ClosedRange<Double>] {
+            if let v = speechBySensitivity[s] { return v }
+            let v = Ducking.speechIntervals(in: project, bridging: DuckingPreset.bridging(sensitivity: s))
+            speechBySensitivity[s] = v
+            return v
+        }
         for a in project.audios {
             let asset = AVURLAsset(url: a.url)
             guard let src = try await asset.loadTracks(withMediaType: .audio).first,
@@ -594,15 +640,18 @@ enum CompositionBuilder {
             let p = AVMutableAudioMixInputParameters(track: t)
             let vol = a.volPct / 100
             p.setVolume(Float(min(1, vol)), at: .zero)
-            if a.duck && !a.voice {
-                // The same ramps go into the preview and the export: both use this audio mix.
-                for r in Ducking.ramps(speech: speech, base: min(1, vol), levelPct: a.duckLevelPct,
-                                       attack: a.duckAttack, release: a.duckRelease, total: total.seconds) {
-                    p.setVolumeRamp(fromStartVolume: Float(r.from), toEndVolume: Float(r.to),
-                                    timeRange: CMTimeRange(start: cm(r.start), end: cm(r.end)))
-                }
+            // Volume keys, fades and ducking as one envelope; the same ramps go into the preview and the
+            // export, which both use this audio mix.
+            let duck = a.duck && !a.voice
+                ? Ducking.ramps(speech: speech(a.duckSensitivity), base: 1, levelPct: a.duckLevelPct,
+                                attack: a.duckAttack, release: a.duckRelease, total: total.seconds)
+                : []
+            if duck.isEmpty && a.volumeKeys.isEmpty && a.fadeIn < 0.01 && a.fadeOut < 0.01 {
+                // Constant volume: nothing more to set.
+            } else {
+                for r in AudioEnvelope.ramps(of: a, end: end, duck: duck) { apply(r, to: p) }
             }
-            p.audioTapProcessor = AudioTap.make(kind: a.fx, gain: max(1, vol))
+            p.audioTapProcessor = AudioTap.make(kind: a.fx, gain: max(1, vol), eq: a.eq, noiseReduction: a.noiseReduction)
             params.append(p)
         }
         for o in overlayAudio {
@@ -646,7 +695,7 @@ enum CompositionBuilder {
                                   outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
                                   photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil,
                                   reframe: clip.reframeOn && !clip.isPhoto && !clip.reframe.isEmpty && Reframe.isVertical(renderSize)
-                                      ? ReframeLayer(keys: clip.reframe, offset: clip.reframeOffset, srcStart: clip.srcStart, speed: clip.speed) : nil)
+                                      ? ReframeLayer(keys: clip.reframe, offset: clip.reframeOffset, map: clip.timeMap) : nil)
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
             if n == layout.mains.count - 1 { b = max(b, endTicks) }
@@ -889,7 +938,7 @@ enum Exporter {
                     AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
                 ])
                 audioOut.audioMix = built.audioMix
-                audioOut.audioTimePitchAlgorithm = .spectral
+                audioOut.audioTimePitchAlgorithm = project.pitchAlgorithm
                 audioOut.alwaysCopiesSampleData = false
                 reader.add(audioOut)
                 let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [

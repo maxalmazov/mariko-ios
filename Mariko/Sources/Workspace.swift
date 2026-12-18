@@ -33,6 +33,7 @@ struct TimelineOptionsSheet: View {
                     .accessibilityLabel(localized("Shortest pause shown"))
                 }
                 SwitchRow(title: localized("Filler words"), subtitle: localized("Yellow marks on the subtitle lane"), isOn: layer(\.fillers))
+                SwitchRow(title: localized("Beats"), subtitle: localized("Yellow ticks on music tracks; edges stick to them"), isOn: layer(\.beats))
                 SwitchRow(title: localized("Snap to edges"), subtitle: localized("Moved and trimmed edges stick to parts, subtitles and the playhead"),
                           isOn: Binding(get: { ed.prefs.snapping }, set: { ed.prefs.snapping = $0 }))
                 MText(localized("Fold lanes"), size: 13, color: Theme.text2)
@@ -61,7 +62,7 @@ struct TimelineOptionsSheet: View {
 /// Compact, normal, expanded: three chips with the current one marked by fill and a check.
 struct WorkspacePicker: View {
     @ObservedObject var ed: Editor
-    static let names = ["Compact", "Normal", "Expanded"]
+    static let names = ["Compact", "Normal size", "Expanded"]
 
     var body: some View {
         HStack(spacing: 8) {
@@ -163,11 +164,12 @@ enum SnapSubject: Equatable {
 extension Snapper {
     /// Edges to stick to: start and end of the video, part boundaries, subtitle lines, other
     /// items' edges, beats and (when it stays put during the drag) the playhead.
-    static func targets(of project: Project, excluding subject: SnapSubject, playhead: Double?, beats: [Double] = []) -> Snapper {
-        var t: [Double] = [0, project.total]
+    static func targets(of project: Project, excluding subject: SnapSubject, playhead: Double?, beats: [Double] = [],
+                        includeParts: Bool = true) -> Snapper {
+        var t: [Double] = includeParts ? [0, project.total] : []
         if let playhead { t.append(playhead) }
         var off = 0.0
-        for c in project.clips {
+        for c in project.clips where includeParts {
             for q in c.cues where q.start < c.duration {
                 t.append(off + q.start)
                 t.append(off + min(q.end, c.duration))
@@ -201,6 +203,14 @@ extension Editor {
         Snapper.targets(of: project, excluding: subject, playhead: playhead ? pos : nil, beats: beatTimes())
     }
 
-    /// Beat times on the timeline (filled in by beat detection; empty until then).
-    func beatTimes() -> [Double] { [] }
+    /// Beats of the music tracks on the timeline (when the beat marks are on and the analysis is ready;
+    /// asking queues the analysis).
+    func beatTimes() -> [Double] {
+        guard prefs.layers.beats else { return [] }
+        var out: [Double] = []
+        for a in project.audios where !a.voice {
+            if let b = BeatStore.shared.beats(file: a.file, url: a.url) { out += a.timelineBeats(b, total: total) }
+        }
+        return out.sorted()
+    }
 }

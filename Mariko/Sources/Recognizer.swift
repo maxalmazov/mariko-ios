@@ -13,6 +13,8 @@ struct SpeechSource: Sendable {
     let speed: Double
     /// Length on the timeline (cue times are clamped to it).
     let length: Double
+    /// Source offset → timeline time (speed curves included).
+    let map: TimeMap
 
     init(clip: Clip) {
         url = clip.url
@@ -20,6 +22,7 @@ struct SpeechSource: Sendable {
         srcSpan = clip.srcSpan
         speed = clip.speed
         length = clip.duration
+        map = clip.timeMap
     }
 
     init(track: AudioTrack) {
@@ -28,7 +31,11 @@ struct SpeechSource: Sendable {
         srcSpan = track.duration
         speed = 1
         length = track.duration
+        map = TimeMap(srcStart: track.srcStart, span: track.duration, duration: track.duration, speed: 1, curve: [])
     }
+
+    /// Timeline time of `offset` seconds into the source range.
+    func local(_ offset: Double) -> Double { map.local(sourceOffset: offset) }
 }
 
 enum Recognizer {
@@ -253,7 +260,7 @@ enum GigaEngine {
             cursor = max(cursor + 30, next)
         }
         // Timeline time: source time divided by speed.
-        return words.map { CueBuilder.Word(w: $0.w, s: $0.s / src.speed, e: $0.e / src.speed) }
+        return words.map { CueBuilder.Word(w: $0.w, s: src.local($0.s), e: src.local($0.e)) }
     }
 
     /// Speech pieces of a block: found by VAD, widened, glued and split to at most 12 s.
@@ -419,7 +426,7 @@ enum AppleSpeech {
             for w in found {
                 let s = w.s + a
                 if s < coreStart || (s >= coreEnd && coreEnd < to) { continue }
-                words.append(CueBuilder.Word(w: w.w, s: (s - from) / src.speed, e: (w.e + a - from) / src.speed))
+                words.append(CueBuilder.Word(w: w.w, s: src.local(s - from), e: src.local(w.e + a - from)))
             }
             coreStart = coreEnd
             progress(localized("listening…"), min(1, (coreStart - from) / max(0.001, to - from)))

@@ -13,6 +13,8 @@ struct VideoPanel: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var photoFilesOpen = false
     @State private var reframeOpen = false
+    @State private var clipVolumeOpen = false
+    @State private var speedCurveOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -40,6 +42,8 @@ struct VideoPanel: View {
             }
         }
         .sheet(isPresented: $reframeOpen) { ReframeSheet(ed: ed) }
+        .sheet(isPresented: $clipVolumeOpen) { ClipVolumeSheet(ed: ed) }
+        .sheet(isPresented: $speedCurveOpen) { SpeedCurveSheet(ed: ed) }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             ed.addPhotos(items)
@@ -64,12 +68,22 @@ struct VideoPanel: View {
         }
     }
 
+    /// Constant speeds first; the curve editor is one step further.
     private func speedSheet(_ cur: Double) {
+        let curved = ed.selectedClipIndex.map { ed.project.clips[$0].speedCurve.count >= 2 } ?? false
         ed.sheet = ActionSheetContent(title: localized("Speed"), actions: SpeedFmt.values.map { v in
             SheetAction(icon: "ic_speed", title: SpeedFmt.label(v),
                         subtitle: v < 1 ? localized("Slow motion") : v > 1 ? localized("Fast forward") : localized("Normal"),
-                        selected: abs(v - cur) < 0.01) { ed.setSpeed(v) }
-        })
+                        selected: !curved && abs(v - cur) < 0.01) {
+                if curved { ed.setSpeedCurve([]) }
+                ed.setSpeed(v)
+            }
+        } + [
+            SheetAction(icon: "ic_speed", title: localized("Speed curve…"), subtitle: curved ? localized("On") : localized("Faster and slower inside the part"),
+                        selected: curved) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { speedCurveOpen = true }
+            },
+        ])
     }
 
     /// The contextual actions of a video part, most used first.
@@ -78,6 +92,9 @@ struct VideoPanel: View {
         return [
             ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitClip() },
             ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(c.speed))) { speedSheet(c.speed) },
+            ContextAction(id: "volume", icon: "ic_volume", label: localized("Volume %d%%", Int(c.volPct)), enabled: c.hasAudio) {
+                clipVolumeOpen = true
+            },
             ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
             ContextAction(id: "frame", icon: "ic_crop", label: localized("Frame")) { cropOpen = true },
             ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
@@ -213,7 +230,7 @@ struct CropScreen: View {
             guard let i = ed.selectedClipIndex else { return nil }
             let c = ed.project.clips[i]
             return Source(url: c.url, dispW: c.dispW, dispH: c.dispH, crop: [c.cropL, c.cropT, c.cropR, c.cropB],
-                          time: c.srcStart + max(0, min(c.duration, ed.pos - ed.offset(of: i))) * c.speed,
+                          time: c.timeMap.source(local: ed.pos - ed.offset(of: i)),
                           sharedFileParts: ed.project.clips.filter { $0.file == c.file }.count, isPhoto: c.isPhoto)
         case .overlay(let i):
             guard let o = ed.project.overlays[safe: i] else { return nil }

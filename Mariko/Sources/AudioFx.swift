@@ -24,6 +24,16 @@ final class FxProcessor {
             return o
         }
 
+        /// Peaking band around `f`.
+        static func peak(_ f: Double, gainDb: Double, q: Double, sr: Double) -> Biquad {
+            let A = pow(10, gainDb / 40), w = 2 * Double.pi * f / sr, c = cos(w), al = sin(w) / (2 * q)
+            let a0 = 1 + al / A
+            var o = Biquad()
+            o.b0 = (1 + al * A) / a0; o.b1 = -2 * c / a0; o.b2 = (1 - al * A) / a0
+            o.a1 = -2 * c / a0; o.a2 = (1 - al / A) / a0
+            return o
+        }
+
         static func shelf(_ f: Double, gainDb: Double, high: Bool, sr: Double) -> Biquad {
             let A = pow(10, gainDb / 40), w = 2 * Double.pi * f / sr, c = cos(w), s = sin(w)
             let al = s / 2 * 2.0.squareRoot(), sq = 2 * A.squareRoot() * al
@@ -43,32 +53,53 @@ final class FxProcessor {
 
     let kind: Int
     let gain: Double
+    let eq: EQ
+    /// 0...1: depth of the adaptive noise gate.
+    let noiseReduction: Double
     private var filters: [[Biquad]] = []
+    private var noiseFloor = 0.001
+    private var floorUp = 0.0, floorDown = 0.0
+    private var nrGain = 1.0
     private var env = 0.0
     private var gateGain = 1.0
     private var attack = 0.0, release = 0.0, gateCoef = 0.0
     private var scratch = [Double](repeating: 0, count: 8)
 
-    init(kind: Int, gain: Double) {
+    init(kind: Int, gain: Double, eq: EQ = EQ(), noiseReduction: Double = 0) {
         self.kind = kind
         self.gain = gain
+        self.eq = eq
+        self.noiseReduction = max(0, min(1, noiseReduction))
     }
+
+    /// Nothing to do: no preset, unity gain, flat EQ, no noise reduction.
+    var isNeutral: Bool { kind == 0 && abs(gain - 1) < 0.001 && eq.isFlat && noiseReduction < 0.01 }
 
     func prepare(sampleRate: Double, channels: Int) {
         let sr = max(8000, sampleRate)
-        let chain: [Biquad]
+        let preset: [Biquad]
         switch kind {
-        case 1: chain = [.highpass(90, q: 0.707, sr: sr), .shelf(3000, gainDb: 2, high: true, sr: sr)]
-        case 3: chain = [.shelf(120, gainDb: 6, high: false, sr: sr)]
-        case 4: chain = [.shelf(3500, gainDb: 5, high: true, sr: sr)]
-        default: chain = []
+        case 1: preset = [.highpass(90, q: 0.707, sr: sr), .shelf(3000, gainDb: 2, high: true, sr: sr)]
+        case 3: preset = [.shelf(120, gainDb: 6, high: false, sr: sr)]
+        case 4: preset = [.shelf(3500, gainDb: 5, high: true, sr: sr)]
+        default: preset = []
         }
+        var eqChain: [Biquad] = []
+        if abs(eq.low) >= 0.05 { eqChain.append(.shelf(150, gainDb: eq.low, high: false, sr: sr)) }
+        if abs(eq.mid) >= 0.05 { eqChain.append(.peak(1200, gainDb: eq.mid, q: 0.8, sr: sr)) }
+        if abs(eq.high) >= 0.05 { eqChain.append(.shelf(6000, gainDb: eq.high, high: true, sr: sr)) }
+        let chain = preset + eqChain
         // Everything the real-time callback needs is allocated here, never in `process`.
         filters = Array(repeating: chain, count: max(1, channels))
         scratch = [Double](repeating: 0, count: max(8, channels))
         attack = exp(-1 / (0.005 * sr))
         release = exp(-1 / (0.25 * sr))
         gateCoef = exp(-1 / (0.03 * sr))
+        // The noise floor follows quiet levels slowly up and quickly down.
+        floorUp = exp(-1 / (5.0 * sr))
+        floorDown = exp(-1 / (0.05 * sr))
+        noiseFloor = 0.001
+        nrGain = 1
         env = 0
         gateGain = 1
     }
@@ -93,7 +124,7 @@ final class FxProcessor {
 
     /// Processes `frames` frames of Float32 audio in place.
     func process(_ abl: UnsafeMutableAudioBufferListPointer, frames: Int, interleaved: Bool, channels: Int) {
-        if kind == 0 && abs(gain - 1) < 0.001 { return }
+        if isNeutral { return }
         // No allocation on the audio thread: channels beyond what `prepare` set up are left untouched.
         let nch = max(1, min(channels, filters.count, scratch.count))
         // Interleaved samples are laid out with the real channel count, even if fewer are processed.
@@ -127,6 +158,20 @@ final class FxProcessor {
                 gateGain = gateCoef * gateGain + (1 - gateCoef) * target
                 g *= gateGain
             }
+            if noiseReduction > 0.01 {
+                // Adaptive gate: sounds near the estimated noise floor go down by up to 24 dB.
+                // The floor drops quickly to quiet levels and creeps up only while the sound stays
+                // near it, so loud sound never becomes the "noise".
+                if env < noiseFloor {
+                    noiseFloor = max(1e-5, floorDown * noiseFloor + (1 - floorDown) * env)
+                } else if env < noiseFloor * 4 {
+                    noiseFloor = floorUp * noiseFloor + (1 - floorUp) * env
+                }
+                let open = env > noiseFloor * 3.0
+                let depth = pow(10, -24 * noiseReduction / 20)
+                nrGain = gateCoef * nrGain + (1 - gateCoef) * (open ? 1.0 : depth)
+                g *= nrGain
+            }
             g *= gain
             for ch in 0..<nch {
                 guard let p = sample(ch, i) else { continue }
@@ -151,9 +196,10 @@ private final class TapContext {
 
 enum AudioTap {
     /// A tap that applies `kind` processing and `gain` (linear) to the track, or nil when nothing is needed.
-    static func make(kind: Int, gain: Double) -> MTAudioProcessingTap? {
-        if kind == 0 && abs(gain - 1) < 0.001 { return nil }
-        let ctx = TapContext(fx: FxProcessor(kind: kind, gain: gain))
+    static func make(kind: Int, gain: Double, eq: EQ = EQ(), noiseReduction: Double = 0) -> MTAudioProcessingTap? {
+        let fx = FxProcessor(kind: kind, gain: gain, eq: eq, noiseReduction: noiseReduction)
+        if fx.isNeutral { return nil }
+        let ctx = TapContext(fx: fx)
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(ctx).toOpaque()),

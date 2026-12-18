@@ -389,6 +389,7 @@ struct SettingsPage: View {
                     let used = ProjectStore.usedMedia(extra: ed.project).union(ed.mediaInUse)
                     MediaStore.cleanUnused(keeping: used)
                     WaveformStore.shared.removeDiskCopies(except: used)
+                    BeatStore.shared.removeDiskCopies(except: used)
                     measure()
                     ed.showToast(localized("Cleared"))
                 }

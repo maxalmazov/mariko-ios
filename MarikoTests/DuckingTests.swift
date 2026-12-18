@@ -105,18 +105,28 @@ struct DuckingTests {
         music.duckAttack = 0.4
         project.audios = [music]
 
-        func ramp(_ size: CGSize, at t: Double) async throws -> (Float, Float, Bool) {
+        func volume(_ size: CGSize, at t: Double) async throws -> Double? {
             let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: 24, subtitles: nil)
             let params = try #require(built.audioMix?.inputParameters.last)
-            var from: Float = 0, to: Float = 0, range = CMTimeRange.zero
-            let found = params.getVolumeRamp(for: CMTime(seconds: t, preferredTimescale: 600), startVolume: &from, endVolume: &to, timeRange: &range)
-            return (from, to, found)
+            return params.volume(at: t)
         }
-        // Preview (960 px) and export (480 px) audio mixes duck the same way.
-        let preview = try await ramp(CGSize(width: 960, height: 720), at: 0.8)
-        let export = try await ramp(CGSize(width: 160, height: 120), at: 0.8)
-        #expect(preview.2 && export.2)
-        #expect(preview.0 == export.0 && preview.1 == export.1)
-        #expect(preview.0 == 1 && abs(preview.1 - 0.25) < 0.001)
+        // Preview (960 px) and export (480 px) audio mixes duck the same way: 0.4 s down to 25 % before 1 s.
+        let preview = try #require(try await volume(CGSize(width: 960, height: 720), at: 0.8))
+        let export = try #require(try await volume(CGSize(width: 160, height: 120), at: 0.8))
+        #expect(preview == export)
+        #expect(abs(preview - 0.625) < 0.01)
+        let during = try #require(try await volume(CGSize(width: 160, height: 120), at: 1.5))
+        #expect(abs(during - 0.25) < 0.01)
+    }
+}
+
+extension AVAudioMixInputParameters {
+    /// The volume the mix plays at `t` seconds (inside a ramp: interpolated).
+    func volume(at t: Double) -> Double? {
+        var from: Float = 0, to: Float = 0, range = CMTimeRange.zero
+        guard getVolumeRamp(for: CMTime(seconds: t, preferredTimescale: 600), startVolume: &from, endVolume: &to, timeRange: &range) else { return nil }
+        let d = range.duration.seconds
+        let f = d > 0 ? (t - range.start.seconds) / d : 1
+        return Double(from) + Double(to - from) * max(0, min(1, f))
     }
 }
