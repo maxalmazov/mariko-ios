@@ -7,7 +7,7 @@ struct TimelineOptionsSheet: View {
     @State private var threshold: Double = 0.8
 
     private static let laneNames: [TimelineLane: String] = [
-        .overlays: "Windows", .stickers: "Stickers", .titles: "Text", .audio: "Music and voice",
+        .overlays: "Overlay", .stickers: "Stickers", .titles: "Text", .audio: "Music and voice",
     ]
 
     var body: some View {

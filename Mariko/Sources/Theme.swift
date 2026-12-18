@@ -729,7 +729,7 @@ struct ToolTabs<ID: Hashable>: View {
     let compact: Bool
     let onTap: (ID) -> Void
 
-    /// Narrowest tab that shows "Наложение" in 12 pt without shrinking.
+    /// Narrowest tab that shows the longest Russian label in 12 pt without shrinking.
     static var minWidth: CGFloat { 68 }
 
     var body: some View {

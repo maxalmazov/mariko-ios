@@ -7,9 +7,7 @@
 "Done" = "Готово";
 "Save" = "Сохранить";
 "Name" = "Название";
-"Open" = "Открыт";
 "Settings" = "Настройки";
-"Export" = "Экспорт";
 "Video" = "Видео";
 "Subtitles" = "Субтитры";
 "Style" = "Оформление";
@@ -49,7 +47,6 @@
 "Part %d of %d" = "Часть %d из %d";
 "no sound" = "без звука";
 "Split" = "Разрезать";
-"Delete part" = "Удалить часть";
 "Add video" = "Добавить видео";
 "Speed %@" = "Скорость %@";
 "Speed" = "Скорость";
@@ -83,19 +80,12 @@
 "The playhead must be inside the subtitle, and it needs at least two words" = "Нужна линия внутри субтитра и минимум два слова";
 "No subtitles — open \"Subtitles\"" = "Субтитров нет — откройте «Субтитры»";
 "List of all subtitles" = "Список всех субтитров";
-"Jump to any place" = "Перейти к любому месту";
 "Edit all text" = "Редактировать весь текст";
-"In one field" = "Одним полотном";
 "Word highlight shift" = "Сдвиг подсветки слов";
-"Highlight earlier or later" = "Подсветка раньше или позже";
 "Save .srt" = "Сохранить .srt";
-"Subtitle file" = "Файл субтитров";
 "Load .srt" = "Загрузить .srt";
-"From an .srt file" = "Из файла .srt";
 "Recognize speech again" = "Распознать речь заново";
-"From the voice again" = "Заново по голосу";
 "Clear all subtitles" = "Очистить все субтитры";
-"Delete everything" = "Удалить все";
 "Delete all subtitles?" = "Удалить все субтитры?";
 "Subtitles already exist" = "Субтитры уже есть";
 "Only new parts" = "Только новые";
@@ -226,10 +216,8 @@
 "Project %@" = "Проект %@";
 "Project saved" = "Проект сохранён";
 "Nothing to save: the project is empty" = "Нечего сохранять: проект пуст";
-"No saved projects yet. A project saves itself as soon as you add a video." = "Сохранённых проектов пока нет. Проект сохраняется сам, как только вы добавите видео.";
 "Project name" = "Название проекта";
 "Delete this project?" = "Удалить проект?";
-"The video files on the phone are not deleted, only the editing is lost." = "Сами видеофайлы на телефоне не удаляются, пропадёт только монтаж.";
 "1 part" = "1 часть";
 "%d parts" = "частей: %d";
 
@@ -238,7 +226,6 @@
 "Quality" = "Качество";
 "Frames per second" = "Кадров в секунду";
 "%d fps" = "%d к/с";
-"Result: %d×%d, %d fps, %@" = "Итог: %d×%d, %d к/с, %@";
 "This is heavy for a phone: slower and a bigger file." = "Это тяжело для телефона: дольше и больше файл.";
 "Creating video" = "Создание видео";
 "Saving to Photos…" = "Сохраняю в «Фото»…";
@@ -279,8 +266,6 @@
 "The track loops until the end of the video." = "Дорожка зацикливается до конца видео.";
 "While the track plays, the video sound is off; when it ends, the video sound comes back." = "Пока дорожка играет, звук видео выключен; когда она закончится, звук видео включится.";
 "The track plays over the video sound, once." = "Дорожка играет поверх звука видео и один раз.";
-"Start at the playhead" = "Начать с линии";
-"Delete track" = "Удалить дорожку";
 "Track subtitles" = "Субтитры дорожки";
 "Create from speech" = "Создать по речи";
 "Create again" = "Создать заново";
@@ -346,14 +331,9 @@
 /* Video: frame, transitions, smart cuts */
 "(frame cropped)" = "(кадр обрезан)";
 "Remove filler words" = "Убрать слова-паразиты";
-"Crop the frame" = "Обрезать кадр";
-"The frame is changed" = "Кадр изменён";
-"Show only part of the frame" = "Показать только часть кадра";
 "Appearance" = "Появление";
 "Transition before the part" = "Переход перед частью";
-"Now: %@" = "Сейчас: %@";
 "Cut pauses" = "Вырезать паузы";
-"Found by sound, shows how much goes away" = "Ищу по звуку и показываю, сколько уйдёт";
 "Length" = "Длительность";
 "Fade" = "Затемнение";
 "Flash" = "Вспышка";
@@ -381,9 +361,6 @@
 "uh / um / er (hesitations)" = "э-э / м-м / а-а (запинки)";
 "Next" = "Дальше";
 "Nothing suitable found" = "Ничего подходящего не нашла";
-"Cut %d pauses?" = "Вырезать пауз: %d?";
-"Cut %d pieces?" = "Вырезать кусков: %d?";
-"%@ s of %@ will go away (%d%%). Sound and subtitles move by themselves; music, voice and windows are pulled together too." = "Уйдёт %@ с из %@ (%d%%). Звук и субтитры сдвинутся сами; музыку, голос и окошки я тоже подтяну.";
 "Cut" = "Вырезать";
 "No need" = "Не надо";
 "Pieces cut: %d, shorter by %@ s" = "Вырезано кусков: %d, короче на %@ с";
@@ -428,12 +405,11 @@
 
 /* Overlay */
 "Overlay" = "Наложение";
-"Video overlay" = "Наложение";
 "Stickers" = "Стикеры";
 "Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters." = "Наложение — второе видео в маленьком окошке над основным: реакция, лицо в углу, вставка. Его можно двигать, менять форму и размер, обрезать, разрезать и накладывать фильтры.";
 "Add a video from the gallery" = "Добавить видео из галереи";
 "Window" = "Окошко";
-"Window %d" = "Окошко %d";
+"Window %d" = "Наложение %d";
 "+ Add" = "+ Добавить";
 "On the video from %@ to %@ (length %@)." = "На видео с %@ до %@ (длина %@).";
 "Start here" = "Начать здесь";
@@ -572,7 +548,6 @@
 "Compression" = "Сжатие";
 "Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background." = "Не сворачивайте приложение и не блокируйте экран, пока не закончится: в фоне iOS останавливает работу с видео.";
 "Drag the window on the video with a finger; pinch to resize, turn with two fingers." = "Двигайте окошко по видео пальцем, двумя пальцами меняйте размер и поворачивайте.";
-"File: about %@" = "Файл: около %@";
 "Font added: %@" = "Шрифт добавлен: %@";
 "Frame changed" = "Кадр изменён";
 "It could not be saved to Photos (no access?). Share it or save it to Files." = "Не удалось сохранить в «Фото» (нет доступа?). Поделитесь видео или сохраните его в «Файлы».";
@@ -658,14 +633,10 @@
 "Add title" = "Добавить текст";
 "Animation length" = "Длительность анимации";
 "Background color" = "Цвет фона";
-"Delete title" = "Удалить текст";
 "Double tap to edit the title." = "Дважды коснитесь, чтобы изменить текст.";
 "Drag the title on the video to move it, pinch to resize, turn with two fingers." = "Перетащите текст на видео, чтобы сдвинуть его; сведите пальцы, чтобы изменить размер; поверните двумя пальцами.";
-"Duplicate title" = "Копия текста";
-"End the title at the playhead" = "Закончить текст на месте курсора";
 "No animation" = "Без анимации";
 "Rise" = "Подъём";
-"Start the title at the playhead" = "Начать текст на месте курсора";
 "Text" = "Текст";
 "Text titles are separate from subtitles: put any text anywhere for any time." = "Текст — отдельно от субтитров: любая надпись в любом месте кадра на любое время.";
 "Title" = "Текст";
@@ -681,12 +652,10 @@
 "Find faces again" = "Найти лица заново";
 "Find faces and follow them in 9:16" = "Найти лица и следить за ними в 9:16";
 "Follow faces" = "Следить за лицами";
-"Follow faces in a vertical frame" = "Кадр следит за лицами в вертикальном формате";
 "Following faces" = "Отслеживание лиц";
 "Format switched to 9:16" = "Формат переключён на 9:16";
 "Looking for faces in the part" = "Ищем лица в части";
 "No faces found: the frame stays in the middle." = "Лиц не найдено: кадр остаётся по центру.";
-"On: the frame follows faces" = "Включено: кадр следит за лицами";
 "Shift the frame" = "Сдвиг кадра";
 "Shift the frame left or right" = "Сдвинуть кадр влево или вправо";
 "The frame follows the most noticeable face: the largest one near the middle. It does not know who is speaking." = "Кадр следит за самым заметным лицом — крупным и ближе к центру. Кто говорит, приложение не определяет.";
@@ -697,7 +666,6 @@
 "Expanded" = "Крупно";
 "Duplicate" = "Копия";
 "Filler words" = "Слова-паразиты";
-"Fillers" = "Паразиты";
 "Fold lanes" = "Свернуть дорожки";
 "Freeze frame" = "Стоп-кадр";
 "Freezing the frame" = "Делаем стоп-кадр";
@@ -722,7 +690,6 @@
 "Timeline view" = "Вид таймлайна";
 "Transition" = "Переход";
 "Yellow marks on the subtitle lane" = "Жёлтые отметки на дорожке субтитров";
-"Windows" = "Окна";
 "Music and voice" = "Музыка и голос";
 
 /* Mariko 2.0: audio */
