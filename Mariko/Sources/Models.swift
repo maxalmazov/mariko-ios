@@ -148,6 +148,11 @@ struct Clip: Codable, Identifiable, Equatable {
     var volPct: Double = 100
     /// Relative speeds along the part (see `SpeedCurve`); empty: constant `speed`.
     var speedCurve: [Double] = []
+    /// Color correction, mask and shake correction of the picture.
+    var color = ColorAdjust()
+    var mask = VideoMask()
+    var stabilization: [StabKey] = []
+    var stabStrength: Double = 0.8
     /// Face-following window for a 9:16 frame (source times), whether it is used, and a manual shift.
     var reframe: [ReframeKey] = []
     var reframeOn = false
@@ -196,6 +201,10 @@ struct Clip: Codable, Identifiable, Equatable {
         reframeOffset = try c.decodeIfPresent(Double.self, forKey: .reframeOffset) ?? 0
         volPct = try c.decodeIfPresent(Double.self, forKey: .volPct) ?? 100
         speedCurve = try c.decodeIfPresent([Double].self, forKey: .speedCurve) ?? []
+        color = try c.decodeIfPresent(ColorAdjust.self, forKey: .color) ?? ColorAdjust()
+        mask = try c.decodeIfPresent(VideoMask.self, forKey: .mask) ?? VideoMask()
+        stabilization = try c.decodeIfPresent([StabKey].self, forKey: .stabilization) ?? []
+        stabStrength = try c.decodeIfPresent(Double.self, forKey: .stabStrength) ?? 0.8
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -480,6 +489,10 @@ enum Motion {
 
 /// A second video in a small window over the main one ("Overlay").
 struct OverlayItem: Codable, Identifiable, Equatable {
+    /// Color correction, green screen removal and mask of the window picture.
+    var color = ColorAdjust()
+    var chroma = ChromaKey()
+    var mask = VideoMask()
     var id = UUID()
     var file: String
     var name: String
@@ -548,6 +561,9 @@ struct OverlayItem: Codable, Identifiable, Equatable {
         cropT = try c.decodeIfPresent(Double.self, forKey: .cropT) ?? 0
         cropR = try c.decodeIfPresent(Double.self, forKey: .cropR) ?? 1
         cropB = try c.decodeIfPresent(Double.self, forKey: .cropB) ?? 1
+        color = try c.decodeIfPresent(ColorAdjust.self, forKey: .color) ?? ColorAdjust()
+        chroma = try c.decodeIfPresent(ChromaKey.self, forKey: .chroma) ?? ChromaKey()
+        mask = try c.decodeIfPresent(VideoMask.self, forKey: .mask) ?? VideoMask()
         keys = try c.decodeIfPresent([MotionKey].self, forKey: .keys) ?? []
     }
 

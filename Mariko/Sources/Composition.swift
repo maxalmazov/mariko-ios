@@ -74,6 +74,10 @@ struct MainLayer: Sendable {
     var photo: PhotoSource? = nil
     /// Set for a part that follows faces in a vertical frame.
     var reframe: ReframeLayer? = nil
+    var color = ColorAdjust()
+    var mask = VideoMask()
+    /// Set for a steadied part.
+    var stab: StabLayer? = nil
 
     var hasCrop: Bool { crop[0] > 0.001 || crop[1] > 0.001 || crop[2] < 0.999 || crop[3] < 0.999 }
 }
@@ -98,6 +102,9 @@ struct OverlayLayer: Sendable {
     let filterPct: Double
     /// Crop in fractions of the rotated frame: left, top, right, bottom.
     let crop: [Double]
+    var color = ColorAdjust()
+    var chroma = ChromaKey()
+    var mask = VideoMask()
 
     var hasCrop: Bool { crop[0] > 0.001 || crop[1] > 0.001 || crop[2] < 0.999 || crop[3] < 0.999 }
 
@@ -269,6 +276,16 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
             let r = CGRect(x: m.crop[0] * w, y: (1 - m.crop[3]) * h, width: (m.crop[2] - m.crop[0]) * w, height: (m.crop[3] - m.crop[1]) * h)
             v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
         }
+        if let st = m.stab {
+            // Shake correction: a slightly smaller window moved against the shake, filling the frame again.
+            let c = Stabilizer.correction(st.keys, at: st.map.source(local: time - m.clipStart))
+            let W = v.extent.width, H = v.extent.height
+            let cw = W / CGFloat(st.zoom), ch = H / CGFloat(st.zoom)
+            let x = min(max(0, (W - cw) / 2 - CGFloat(c.dx) * W), W - cw)
+            let y = min(max(0, (H - ch) / 2 + CGFloat(c.dy) * H), H - ch)
+            let r = CGRect(x: v.extent.minX + x, y: v.extent.minY + y, width: cw, height: ch)
+            v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+        }
         if let rf = m.reframe {
             // Vertical frame: only the window that follows the faces is shown, filling the height.
             let width = Reframe.windowWidth(sourceAspect: v.extent.width / max(1, v.extent.height), outputAspect: size.width / max(1, size.height))
@@ -291,7 +308,9 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         let s = PhotoMotion.scale(source: v.extent.size, canvas: size, fill: m.photo?.fill ?? false)
         v = v.transformed(by: CGAffineTransform(scaleX: s, y: s))
         v = v.transformed(by: CGAffineTransform(translationX: -v.extent.minX, y: -v.extent.minY))
+        v = m.color.apply(to: v)
         v = FilterRenderer.apply(m.filter, pct: m.filterPct, to: v)
+        v = m.mask.apply(to: v)
         v = v.transformed(by: CGAffineTransform(translationX: (size.width - v.extent.width) / 2, y: (size.height - v.extent.height) / 2))
         let frame = CGRect(origin: .zero, size: size)
         // Filling may leave the picture larger than the frame.
@@ -354,7 +373,10 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         let s = targetW / v.extent.width
         v = v.transformed(by: CGAffineTransform(scaleX: s, y: s))
         v = v.transformed(by: CGAffineTransform(translationX: -v.extent.minX, y: -v.extent.minY))
+        v = o.chroma.apply(to: v)
+        v = o.color.apply(to: v)
         v = FilterRenderer.apply(o.filter, pct: o.filterPct, to: v)
+        v = o.mask.apply(to: v)
         let ext = v.extent
         if o.shape > 0 {
             let radius = o.shape == 2 ? min(ext.width, ext.height) / 2 : min(ext.width, ext.height) * 0.12
@@ -680,7 +702,8 @@ enum CompositionBuilder {
             return (slot.range, OverlayLayer(trackID: slot.trackID, orientation: slot.orientation, start: slot.range.start.seconds,
                                              motion: o.keys, fixed: MotionState(cx: o.cx, cy: o.cy, scale: o.scale, rot: o.rot, alpha: o.alpha),
                                              shape: o.shape, filter: o.filter, filterPct: o.filterPct,
-                                             crop: [o.cropL, o.cropT, o.cropR, o.cropB]))
+                                             crop: [o.cropL, o.cropT, o.cropR, o.cropB],
+                                             color: o.color, chroma: o.chroma, mask: o.mask))
         }
         let endTicks = ticks(layout.end)
         var instructions: [FrameInstruction] = []
@@ -695,7 +718,10 @@ enum CompositionBuilder {
                                   outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
                                   photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil,
                                   reframe: clip.reframeOn && !clip.isPhoto && !clip.reframe.isEmpty && Reframe.isVertical(renderSize)
-                                      ? ReframeLayer(keys: clip.reframe, offset: clip.reframeOffset, map: clip.timeMap) : nil)
+                                      ? ReframeLayer(keys: clip.reframe, offset: clip.reframeOffset, map: clip.timeMap) : nil,
+                                  color: clip.color, mask: clip.mask,
+                                  stab: clip.stabilization.isEmpty || clip.isPhoto ? nil
+                                      : StabLayer(keys: clip.stabilization, zoom: Stabilizer.zoom(for: clip.stabilization), map: clip.timeMap))
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
             if n == layout.mains.count - 1 { b = max(b, endTicks) }

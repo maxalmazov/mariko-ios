@@ -15,13 +15,21 @@ struct VideoPanel: View {
     @State private var reframeOpen = false
     @State private var clipVolumeOpen = false
     @State private var speedCurveOpen = false
+    @State private var effect: ClipEffect?
+
+    private enum ClipEffect: String, Identifiable {
+        case color, mask, stabilize
+        var id: String { rawValue }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let i = ed.selectedClipIndex, ed.project.clips[i].isPhoto {
                 let c = ed.project.clips[i]
                 let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
-                PhotoControls(ed: ed, clip: c, index: i, cropOpen: $cropOpen) { transitionSheet(c, title: transTitle) }
+                PhotoControls(ed: ed, clip: c, index: i, cropOpen: $cropOpen, onEffect: { effect = ClipEffect(rawValue: $0) }) {
+                    transitionSheet(c, title: transTitle)
+                }
                 addPhotoRow
             } else if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
@@ -44,6 +52,13 @@ struct VideoPanel: View {
         .sheet(isPresented: $reframeOpen) { ReframeSheet(ed: ed) }
         .sheet(isPresented: $clipVolumeOpen) { ClipVolumeSheet(ed: ed) }
         .sheet(isPresented: $speedCurveOpen) { SpeedCurveSheet(ed: ed) }
+        .sheet(item: $effect) { e in
+            switch e {
+            case .color: ColorSheet(ed: ed, target: .clip)
+            case .mask: MaskSheet(ed: ed, target: .clip)
+            case .stabilize: StabilizeSheet(ed: ed)
+            }
+        }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             ed.addPhotos(items)
@@ -98,6 +113,11 @@ struct VideoPanel: View {
             ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
             ContextAction(id: "frame", icon: "ic_crop", label: localized("Frame")) { cropOpen = true },
             ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
+            ContextAction(id: "color", icon: "ic_filter", label: localized("Adjust")) { effect = .color },
+            ContextAction(id: "stabilize", icon: "ic_video", label: localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) {
+                effect = .stabilize
+            },
+            ContextAction(id: "mask", icon: "ic_crop", label: localized("Mask")) { effect = .mask },
             ContextAction(id: "transition", icon: "ic_video", label: localized("Transition")) { transitionSheet(c, title: transTitle) },
             ContextAction(id: "freeze", icon: "ic_pause", label: localized("Freeze frame")) { ed.freezeFrame() },
             ContextAction(id: "fillers", icon: "ic_text", label: localized("Fillers")) { fillers = ed.fillerChoice() },
@@ -522,6 +542,12 @@ struct OverlayPanel: View {
     @State private var inT: Double = 0
     @State private var outT: Double = 1
     @State private var cropOpen = false
+    @State private var effect: OverlayEffect?
+
+    private enum OverlayEffect: String, Identifiable {
+        case color, chroma, mask
+        var id: String { rawValue }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -539,6 +565,15 @@ struct OverlayPanel: View {
             sync()
         }
         .onChange(of: ed.selectedOverlay) { _, _ in sync() }
+        .sheet(item: $effect) { e in
+            if let i = current {
+                switch e {
+                case .color: ColorSheet(ed: ed, target: .overlay(i))
+                case .chroma: ChromaSheet(ed: ed, index: i)
+                case .mask: MaskSheet(ed: ed, target: .overlay(i))
+                }
+            }
+        }
         .fullScreenCover(isPresented: $cropOpen) {
             if let i = current { CropScreen(ed: ed, target: .overlay(i)) }
         }
@@ -603,6 +638,9 @@ struct OverlayPanel: View {
             ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
                 ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
             },
+            ContextAction(id: "color", icon: "ic_filter", label: localized("Adjust")) { effect = .color },
+            ContextAction(id: "chroma", icon: "ic_style", label: localized(o.chroma.on ? "Chroma: on" : "Chroma key")) { effect = .chroma },
+            ContextAction(id: "mask", icon: "ic_crop", label: localized("Mask")) { effect = .mask },
             ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateOverlay(i) },
             ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteOverlay(i) },
         ])
@@ -674,6 +712,7 @@ struct PhotoControls: View {
     let clip: Clip
     let index: Int
     @Binding var cropOpen: Bool
+    var onEffect: (String) -> Void = { _ in }
     let onTransition: () -> Void
 
     var body: some View {
@@ -685,6 +724,8 @@ struct PhotoControls: View {
                 ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
                 ContextAction(id: "frame", icon: "ic_crop", label: localized("Frame")) { cropOpen = true },
                 ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
+                ContextAction(id: "color", icon: "ic_filter", label: localized("Adjust")) { onEffect("color") },
+                ContextAction(id: "mask", icon: "ic_crop", label: localized("Mask")) { onEffect("mask") },
                 ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteClip() },
             ])
             PhotoLengthSliders(ed: ed, clip: clip).id(clip.id)
