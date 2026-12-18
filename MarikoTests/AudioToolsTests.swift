@@ -246,7 +246,7 @@ struct BeatTests {
     @Test func beatsAreFoundOnceAndKeptOnDisk() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("beats-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let counter = Counter()
+        let counter = BeatCounter()
         let detect: @Sendable (URL) async throws -> [Double] = { _ in
             counter.add()
             return [0.5, 1.0]
@@ -271,7 +271,7 @@ struct BeatTests {
     }
 }
 
-private final class Counter: @unchecked Sendable {
+private final class BeatCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0
     func add() { lock.withLock { n += 1 } }
