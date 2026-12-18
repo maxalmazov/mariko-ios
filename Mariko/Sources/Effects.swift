@@ -238,7 +238,7 @@ struct VideoMask: Codable, Equatable, Sendable {
     func apply(to image: CIImage) -> CIImage {
         guard isOn else { return image }
         return image.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputMaskImageKey: image(for: image.extent), kCIInputBackgroundImageKey: CIImage.empty(),
+            kCIInputMaskImageKey: self.image(for: image.extent), kCIInputBackgroundImageKey: CIImage.empty(),
         ])
     }
 }
