@@ -92,13 +92,21 @@ enum TitleImages {
     /// `uncheckedState`: results hold immutable CGImages; the dictionary is only touched under the lock.
     private static let state = OSAllocatedUnfairLock(uncheckedState: State())
 
+    /// Sorted keys: without them the encoder writes fields in a different order from call to call, the key
+    /// changed for the same title and the picture was drawn again on every frame.
+    private static let keyEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = .sortedKeys
+        return e
+    }()
+
     /// The picture does not depend on where the title is or how it is turned, so moving it reuses the picture.
     static func key(_ title: TextTitle, _ canvas: CGSize) -> String? {
         var s = title.style
         s.posXPct = 0
         s.posPct = 0
         s.rotDeg = 0
-        guard let data = try? JSONEncoder().encode(s) else { return nil }
+        guard let data = try? keyEncoder.encode(s) else { return nil }
         return "\(title.text.hashValue)|\(data.hashValue)|\(Int(canvas.width))x\(Int(canvas.height))"
     }
 
