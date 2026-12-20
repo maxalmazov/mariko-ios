@@ -111,10 +111,16 @@ enum TitleImages {
     }
 
     /// The cached picture placed by the title's own position and rotation (as the renderer places it).
-    private static func placed(_ r: SubtitleRenderer.Result, _ title: TextTitle, _ canvas: CGSize) -> SubtitleRenderer.Result {
+    static func placed(_ r: SubtitleRenderer.Result, _ title: TextTitle, _ canvas: CGSize) -> SubtitleRenderer.Result {
         let cx = max(0, min(canvas.width, canvas.width * CGFloat(title.style.posXPct) / 100))
         let cy = max(0, min(canvas.height, canvas.height * CGFloat(title.style.posPct) / 100))
         return SubtitleRenderer.Result(image: r.image, size: r.size, center: CGPoint(x: cx, y: cy), rotation: title.style.rotDeg)
+    }
+
+    /// The cached picture of a title, if it was drawn already; never draws.
+    static func cached(_ title: TextTitle, canvas: CGSize) -> SubtitleRenderer.Result? {
+        guard let k = key(title, canvas), let r = state.withLockUnchecked({ $0.items[k] }) else { return nil }
+        return placed(r, title, canvas)
     }
 
     /// The picture of a title on a canvas of `canvas` pixels, positioned by its style.
@@ -256,6 +262,11 @@ struct TitleOverlay: View {
     @State private var rotateStart: Double?
     @State private var liveAngle: Double?
     @State private var twoFingers = false
+    /// The latest sharp picture drawn in the background while the size changes, and its size. Drawing text
+    /// takes longer than a frame, so during a pinch the last picture is scaled on screen and the sharp one
+    /// replaces it when ready; drawing on every step dropped frames and made the title jump and flicker.
+    @State private var sharp: (size: Double, picture: SubtitleRenderer.Result)?
+    @State private var drawing = false
     /// True while any finger is on a title; it also turns false when the system cancels the touch, which
     /// does not call `onEnded`, so the gesture is always saved and cleared.
     @GestureState private var touching = false
@@ -300,11 +311,14 @@ struct TitleOverlay: View {
     private func titleView(_ original: TextTitle, at t: Double) -> some View {
         let canvas = CGSize(width: size.width * scale, height: size.height * scale)
         let title = shown(original)
-        if let r = TitleImages.render(title, canvas: canvas) {
+        let editing = editedID == title.id
+        let picture = self.picture(original, shown: title, canvas: canvas, resizing: editing && liveSize != nil)
+        if let picture {
+            let r = picture.0
+            let drawnSize = picture.1
             let look = TitleAnimation.look(title, at: t - title.start)
-            let editing = editedID == title.id
             let selected = ed.selectedTitle == title.id && (ed.panel == .titles || editing)
-            let rest = editing ? liveSize.map(LiveTransform.remainder) ?? 1 : 1
+            let rest = editing ? liveSize.map { $0 / drawnSize } ?? 1 : 1
             Image(decorative: r.image, scale: scale)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
                 .scaleEffect(look.scale * rest)
@@ -326,6 +340,43 @@ struct TitleOverlay: View {
                 .accessibilityLabel(localized("Title: %@", title.text))
                 .accessibilityHint(localized("Double tap to edit the title."))
                 .position(x: r.center.x / scale, y: r.center.y / scale + CGFloat(look.dy) * size.height)
+        }
+    }
+
+    /// The picture to show and the size it was drawn at. While resizing it is the sharp picture of the size
+    /// under the fingers if it is ready, otherwise the latest one (scaled on screen) and never drawn here.
+    private func picture(_ original: TextTitle, shown title: TextTitle, canvas: CGSize,
+                         resizing: Bool) -> (SubtitleRenderer.Result, Double)? {
+        guard resizing else {
+            return TitleImages.render(title, canvas: canvas).map { ($0, title.style.sizePct) }
+        }
+        if let r = TitleImages.cached(title, canvas: canvas) { return (r, title.style.sizePct) }
+        if let s = sharp { return (TitleImages.placed(s.picture, title, canvas), s.size) }
+        var start = title
+        start.style.sizePct = original.style.sizePct
+        return TitleImages.render(start, canvas: canvas).map { ($0, original.style.sizePct) }
+    }
+
+    /// Draws the picture of the size under the fingers in the background, one at a time, until it catches up.
+    private func drawSharp(_ original: TextTitle) {
+        guard !drawing, let live = liveSize else { return }
+        var t = original
+        t.style.sizePct = LiveTransform.rounded(live)
+        let canvas = CGSize(width: size.width * scale, height: size.height * scale)
+        if let s = sharp, s.size == t.style.sizePct { return }
+        if let r = TitleImages.cached(t, canvas: canvas) {
+            sharp = (t.style.sizePct, r)
+            return
+        }
+        drawing = true
+        Task.detached(priority: .userInitiated) {
+            let r = TitleImages.render(t, canvas: canvas)
+            await MainActor.run {
+                drawing = false
+                guard liveSize != nil else { return }
+                if let r { sharp = (t.style.sizePct, r) }
+                drawSharp(original)
+            }
         }
     }
 
@@ -373,6 +424,7 @@ struct TitleOverlay: View {
                 if let m = v.first?.magnification {
                     if pinchStart == nil { pinchStart = title.style.sizePct }
                     liveSize = LiveTransform.size(from: pinchStart ?? title.style.sizePct, magnification: Double(m), in: 2...30)
+                    drawSharp(title)
                 }
                 if let r = v.second?.rotation {
                     if rotateStart == nil { rotateStart = title.style.rotDeg }
@@ -396,6 +448,7 @@ struct TitleOverlay: View {
         liveSize = nil
         rotateStart = nil
         liveAngle = nil
+        sharp = nil
         dragLocked = false
         twoFingers = false
         editedID = nil

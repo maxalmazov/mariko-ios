@@ -65,6 +65,33 @@ struct SubtitlePreviewTests {
         cache.clear()
     }
 
+    @Test func aPictureDrawnInTheBackgroundIsReusedOnRelease() throws {
+        let cache = SubtitleImageCache.shared
+        cache.clear()
+        let canvas = CGSize(width: 320, height: 640)
+        var s = StyleSettings()
+        s.sizePct = 9.3
+        let drawn = try #require(SubtitleRenderer.render("Hello", style: s, canvas: canvas, active: -1))
+        s.posPct = 30
+        cache.store(drawn, text: "Hello", style: s, canvas: canvas, active: -1)
+        let shown = try #require(cache.render("Hello", style: s, canvas: canvas, active: -1))
+        #expect(shown.image === drawn.image)
+        #expect(shown.center == CGPoint(x: 160, y: 192))
+        cache.clear()
+    }
+
+    @Test func titlePictureIsOnlyLookedUpWhileResizing() throws {
+        let canvas = CGSize(width: 320, height: 640)
+        var t = TextTitle(text: "Cached only \(UUID().uuidString)", start: 0, end: 3)
+        t.style.sizePct = 11.7
+        #expect(TitleImages.cached(t, canvas: canvas) == nil)
+        let drawn = try #require(TitleImages.render(t, canvas: canvas))
+        t.style.posPct = 20
+        let found = try #require(TitleImages.cached(t, canvas: canvas))
+        #expect(found.image === drawn.image)
+        #expect(found.center.y == 128)
+    }
+
     @Test func aNewSizeDrawsANewPicture() throws {
         let cache = SubtitleImageCache.shared
         cache.clear()

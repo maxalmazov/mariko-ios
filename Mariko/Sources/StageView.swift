@@ -216,6 +216,10 @@ struct SubtitleOverlay: View {
     @State private var rotateStart: Double?
     @State private var liveAngle: Double?
     @State private var twoFingers = false
+    /// The latest sharp picture drawn in the background during a pinch (see `TitleOverlay`): drawing on every
+    /// step took longer than a frame and made the subtitle jump and flicker.
+    @State private var sharp: (size: Double, text: String, active: Int, picture: SubtitleRenderer.Result)?
+    @State private var drawing = false
     /// Once a second finger joins, moving stops until all fingers are lifted (no sliding while resizing).
     @State private var dragLocked = false
     @GestureState private var touching = false
@@ -236,12 +240,11 @@ struct SubtitleOverlay: View {
         let current = currentText()
         let style = shownStyle
         ZStack {
-            if let current,
-               let r = SubtitleImageCache.shared.render(current.text, style: style,
-                                                        canvas: CGSize(width: size.width * scale, height: size.height * scale),
-                                                        active: current.active) {
+            if let current, let drawn = picture(current, style: style) {
+                let r = drawn.0
+                let drawnSize = drawn.1
                 Image(decorative: r.image, scale: scale)
-                    .scaleEffect(liveSize.map(LiveTransform.remainder) ?? 1)
+                    .scaleEffect(liveSize.map { $0 / drawnSize } ?? 1)
                     .rotationEffect(.degrees(r.rotation))
                     .overlay(alignment: .top) {
                         if twoFingers { sizeBadge(style).offset(y: -30) }
@@ -260,6 +263,41 @@ struct SubtitleOverlay: View {
         .frame(width: size.width, height: size.height)
         .onChange(of: touching) { _, now in
             if !now { commit() }
+        }
+    }
+
+    private var canvas: CGSize { CGSize(width: size.width * scale, height: size.height * scale) }
+
+    /// The picture to show and the size it was drawn at; while resizing, never drawn here (see `drawSharp`).
+    private func picture(_ current: (text: String, active: Int), style: StyleSettings) -> (SubtitleRenderer.Result, Double)? {
+        let cache = SubtitleImageCache.shared
+        guard liveSize != nil else {
+            return cache.render(current.text, style: style, canvas: canvas, active: current.active).map { ($0, style.sizePct) }
+        }
+        if let s = sharp, s.text == current.text, s.active == current.active {
+            return (SubtitleImageCache.place(s.picture, style: style, canvas: canvas), s.size)
+        }
+        var start = style
+        start.sizePct = ed.style.sizePct
+        return cache.render(current.text, style: start, canvas: canvas, active: current.active).map { ($0, start.sizePct) }
+    }
+
+    /// Draws the picture of the size under the fingers in the background, one at a time, until it catches up.
+    private func drawSharp() {
+        guard !drawing, let live = liveSize, let current = currentText() else { return }
+        var s = ed.style
+        s.sizePct = LiveTransform.rounded(live)
+        if let done = sharp, done.size == s.sizePct, done.text == current.text, done.active == current.active { return }
+        drawing = true
+        let canvas = self.canvas
+        Task.detached(priority: .userInitiated) {
+            let r = SubtitleRenderer.render(current.text, style: s, canvas: canvas, active: current.active)
+            await MainActor.run {
+                drawing = false
+                guard liveSize != nil else { return }
+                if let r { sharp = (s.sizePct, current.text, current.active, r) }
+                drawSharp()
+            }
         }
     }
 
@@ -307,6 +345,7 @@ struct SubtitleOverlay: View {
                 if let m = v.first?.magnification {
                     if pinchStart == nil { pinchStart = ed.style.sizePct }
                     liveSize = LiveTransform.size(from: pinchStart ?? ed.style.sizePct, magnification: Double(m), in: 2...16)
+                    drawSharp()
                 }
                 if let r = v.second?.rotation {
                     if rotateStart == nil { rotateStart = ed.style.rotDeg }
@@ -318,6 +357,10 @@ struct SubtitleOverlay: View {
 
     private func commit() {
         let s = shownStyle
+        // The sharp picture of the final size is kept, so lifting the fingers draws nothing.
+        if let done = sharp, done.size == s.sizePct {
+            SubtitleImageCache.shared.store(done.picture, text: done.text, style: s, canvas: canvas, active: done.active)
+        }
         if s != ed.style { ed.style = s }
         dragStart = nil
         livePos = nil
@@ -325,6 +368,7 @@ struct SubtitleOverlay: View {
         liveSize = nil
         rotateStart = nil
         liveAngle = nil
+        sharp = nil
         twoFingers = false
         dragLocked = false
     }
@@ -348,6 +392,26 @@ final class SubtitleImageCache {
         active = -2
     }
 
+    /// Keeps a picture drawn elsewhere (in the background) as the current one.
+    func store(_ picture: SubtitleRenderer.Result, text: String, style: StyleSettings, canvas: CGSize, active: Int) {
+        var look = style
+        look.posXPct = 0
+        look.posPct = 0
+        look.rotDeg = 0
+        self.text = text
+        self.active = active
+        self.style = look
+        self.canvas = canvas
+        result = picture
+    }
+
+    /// A picture placed as the renderer places it: the block center at the position, never outside the frame.
+    nonisolated static func place(_ r: SubtitleRenderer.Result, style: StyleSettings, canvas: CGSize) -> SubtitleRenderer.Result {
+        let cx = max(0, min(canvas.width, canvas.width * CGFloat(style.posXPct) / 100))
+        let cy = max(0, min(canvas.height, canvas.height * CGFloat(style.posPct) / 100))
+        return SubtitleRenderer.Result(image: r.image, size: r.size, center: CGPoint(x: cx, y: cy), rotation: style.rotDeg)
+    }
+
     func render(_ text: String, style: StyleSettings, canvas: CGSize, active: Int) -> SubtitleRenderer.Result? {
         var look = style
         look.posXPct = 0
@@ -361,9 +425,6 @@ final class SubtitleImageCache {
             self.canvas = canvas
         }
         guard let r = result else { return nil }
-        // Placed as the renderer places it: the block center at the position, never outside the frame.
-        let cx = max(0, min(canvas.width, canvas.width * CGFloat(style.posXPct) / 100))
-        let cy = max(0, min(canvas.height, canvas.height * CGFloat(style.posPct) / 100))
-        return SubtitleRenderer.Result(image: r.image, size: r.size, center: CGPoint(x: cx, y: cy), rotation: style.rotDeg)
+        return Self.place(r, style: style, canvas: canvas)
     }
 }
