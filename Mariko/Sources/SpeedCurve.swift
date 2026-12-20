@@ -133,7 +133,7 @@ extension Clip {
         if isPhoto { return }
         let old = timeMap
         let span = srcSpan
-        let b = max(0.25, min(4, base))
+        let b = SpeedFmt.clamped(base)
         let c = curve.count >= 2 && !SpeedCurve.isConstant(curve) ? curve.map { max(0.1, min(10, $0)) } : []
         let newDuration = span / b * (c.isEmpty ? 1 : SpeedCurve.lengthFactor(c))
         duration = max(0.05, newDuration)

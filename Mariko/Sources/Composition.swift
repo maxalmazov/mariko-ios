@@ -589,7 +589,7 @@ enum CompositionBuilder {
         var overlayAudio: [(item: OverlayItem, audio: AVMutableCompositionTrack)] = []
         for (index, o) in project.overlays.enumerated() {
             let start = max(0, o.start)
-            let speed = max(0.25, min(4, o.speed))
+            let speed = SpeedFmt.clamped(o.speed)
             let len = min(o.duration, total.seconds - start, (o.srcDuration - o.srcStart) / speed)
             guard len > 0.05 else { continue }
             let asset = AVURLAsset(url: o.url)

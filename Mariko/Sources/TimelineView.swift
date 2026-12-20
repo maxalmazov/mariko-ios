@@ -1092,7 +1092,11 @@ struct TimelineView: View {
 }
 
 enum SpeedFmt {
-    static let values: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
+    static let values: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 8, 10]
+    /// Slowest and fastest speed of a part or a window.
+    static let range: ClosedRange<Double> = 0.25...10
+
+    static func clamped(_ v: Double) -> Double { min(range.upperBound, max(range.lowerBound, v)) }
 
     static func label(_ v: Double) -> String {
         let s = abs(v - v.rounded()) < 0.01 ? String(Int(v.rounded())) : String(v).replacingOccurrences(of: ".", with: ",")

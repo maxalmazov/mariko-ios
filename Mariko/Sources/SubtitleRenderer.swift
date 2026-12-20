@@ -72,12 +72,67 @@ enum SubtitleRenderer {
         let activeRange: CFRange?
     }
 
+    /// Whether the text fits the frame at the style's size: no word wider than the text width and the block
+    /// not taller than the frame. Text that does not fit is drawn at `fittingSize` instead, so it is never
+    /// cut by the frame edges.
+    static func fits(_ text: String, style s: StyleSettings, canvas: CGSize) -> Bool {
+        let words = Cue.words(in: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !words.isEmpty, canvas.width > 0, canvas.height > 0 else { return true }
+        let W = canvas.width, H = canvas.height
+        let ts = max(10, H * CGFloat(s.sizePct) / 100)
+        let base = font(s, size: ts)
+        let stroke: CGFloat = s.outline ? ts * 0.14 : 0
+        let pad = ts * 0.35
+        let maxTextW = max(60, W * CGFloat(s.maxWidthPct) / 100 - 2 * pad - stroke)
+        func width(_ w: String) -> CGFloat {
+            CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: w, attributes: [.font: base])), nil, nil, nil))
+        }
+        let widths = words.map(width)
+        // The spoken word may be drawn 1.22 times larger.
+        let grow: CGFloat = s.hlMode == 3 ? 1.22 : 1
+        if (widths.max() ?? 0) * grow > maxTextW + 0.5 { return false }
+        var lines = 1
+        if s.hlMode != 7 {
+            let space = width(" ")
+            var x: CGFloat = 0
+            for w in widths {
+                if x > 0 && x + space + w > maxTextW {
+                    lines += 1
+                    x = w
+                } else {
+                    x += (x > 0 ? space : 0) + w
+                }
+            }
+        }
+        let lineH = (base.ascender - base.descender) * grow
+        let blockH = CGFloat(lines) * lineH + CGFloat(lines - 1) * base.leading + 2 * pad + stroke
+        return blockH <= H + 0.5
+    }
+
+    /// The largest size, in tenths and at most `limit`, at which the text fits the frame (see `fits`).
+    static func fittingSize(_ text: String, style s: StyleSettings, canvas: CGSize, upTo limit: Double) -> Double {
+        var t = s
+        t.sizePct = limit
+        if fits(text, style: t, canvas: canvas) { return limit }
+        var lo = 0.1, hi = limit
+        for _ in 0..<16 {
+            let mid = (lo + hi) / 2
+            t.sizePct = mid
+            if fits(text, style: t, canvas: canvas) { lo = mid } else { hi = mid }
+        }
+        return max(0.1, (lo * 10).rounded(.down) / 10)
+    }
+
     /// - Parameters:
     ///   - canvas: frame size in pixels.
     ///   - active: index of the spoken word for highlighting, or -1.
-    static func render(_ text: String, style s: StyleSettings, canvas: CGSize, active: Int) -> Result? {
+    static func render(_ text: String, style: StyleSettings, canvas: CGSize, active: Int) -> Result? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return nil }
+        var s = style
+        if !fits(trimmed, style: s, canvas: canvas) {
+            s.sizePct = fittingSize(trimmed, style: s, canvas: canvas, upTo: s.sizePct)
+        }
         let W = canvas.width, H = canvas.height
         let ts = max(10, H * CGFloat(s.sizePct) / 100)
         let base = font(s, size: ts)

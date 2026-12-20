@@ -212,6 +212,8 @@ struct SubtitleOverlay: View {
     @State private var dragStart: (x: Double, y: Double)?
     @State private var livePos: (x: Double, y: Double)?
     @State private var pinchStart: Double?
+    /// The largest size at which the current subtitle fits the frame, found when the pinch starts.
+    @State private var pinchMax: Double = 16
     @State private var liveSize: Double?
     @State private var rotateStart: Double?
     @State private var liveAngle: Double?
@@ -279,7 +281,7 @@ struct SubtitleOverlay: View {
         }
         var start = style
         start.sizePct = ed.style.sizePct
-        return cache.render(current.text, style: start, canvas: canvas, active: current.active).map { ($0, start.sizePct) }
+        return cache.render(current.text, style: start, canvas: canvas, active: current.active).map { ($0, pinchStart ?? start.sizePct) }
     }
 
     /// Draws the picture of the size under the fingers in the background, one at a time, until it catches up.
@@ -343,8 +345,12 @@ struct SubtitleOverlay: View {
                     twoFingers = true
                 }
                 if let m = v.first?.magnification {
-                    if pinchStart == nil { pinchStart = ed.style.sizePct }
-                    liveSize = LiveTransform.size(from: pinchStart ?? ed.style.sizePct, magnification: Double(m), in: 2...16)
+                    if pinchStart == nil {
+                        let text = currentText()?.text ?? ""
+                        pinchMax = max(2, SubtitleRenderer.fittingSize(text, style: ed.style, canvas: canvas, upTo: 16))
+                        pinchStart = min(ed.style.sizePct, pinchMax)
+                    }
+                    liveSize = LiveTransform.size(from: pinchStart ?? ed.style.sizePct, magnification: Double(m), in: 2...pinchMax)
                     drawSharp()
                 }
                 if let r = v.second?.rotation {

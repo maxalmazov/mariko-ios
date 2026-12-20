@@ -261,6 +261,14 @@ final class Editor: ObservableObject {
         return OutputSpec.aspect(dispW: f.effW, dispH: f.effH, index: project.aspectIdx)
     }
 
+    /// A frame of the video's shape, for checking how large a text can be (only the shape matters).
+    var fitCanvas: CGSize { CGSize(width: 1920 * canvasAspect, height: 1920) }
+
+    /// The largest title size (2...30) at which the title still fits the frame.
+    func largestSize(of title: TextTitle) -> Double {
+        max(2, SubtitleRenderer.fittingSize(title.text, style: title.style, canvas: fitCanvas, upTo: 30))
+    }
+
     // MARK: - Playback
 
     func togglePlay() {

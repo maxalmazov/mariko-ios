@@ -258,6 +258,8 @@ struct TitleOverlay: View {
     @State private var dragStart: (x: Double, y: Double)?
     @State private var livePos: (x: Double, y: Double)?
     @State private var pinchStart: Double?
+    /// The largest size at which the title fits the frame, found when the pinch starts.
+    @State private var pinchMax: Double = 30
     @State private var liveSize: Double?
     @State private var rotateStart: Double?
     @State private var liveAngle: Double?
@@ -354,7 +356,7 @@ struct TitleOverlay: View {
         if let s = sharp { return (TitleImages.placed(s.picture, title, canvas), s.size) }
         var start = title
         start.style.sizePct = original.style.sizePct
-        return TitleImages.render(start, canvas: canvas).map { ($0, original.style.sizePct) }
+        return TitleImages.render(start, canvas: canvas).map { ($0, pinchStart ?? original.style.sizePct) }
     }
 
     /// Draws the picture of the size under the fingers in the background, one at a time, until it catches up.
@@ -422,8 +424,11 @@ struct TitleOverlay: View {
                 begin(title)
                 twoFingers = true
                 if let m = v.first?.magnification {
-                    if pinchStart == nil { pinchStart = title.style.sizePct }
-                    liveSize = LiveTransform.size(from: pinchStart ?? title.style.sizePct, magnification: Double(m), in: 2...30)
+                    if pinchStart == nil {
+                        pinchMax = ed.largestSize(of: title)
+                        pinchStart = min(title.style.sizePct, pinchMax)
+                    }
+                    liveSize = LiveTransform.size(from: pinchStart ?? title.style.sizePct, magnification: Double(m), in: 2...pinchMax)
                     drawSharp(title)
                 }
                 if let r = v.second?.rotation {
@@ -548,7 +553,9 @@ struct TitlesPanel: View {
                 }
             }
         }
-        FineSliderRow(title: localized("Size"), range: 2...30, step: 0.1, value: t.style.sizePct,
+        // The slider ends where the text stops fitting the frame: further numbers would not change it.
+        let largest = max(2.1, ed.largestSize(of: t))
+        FineSliderRow(title: localized("Size"), range: 2...largest, step: 0.1, value: min(t.style.sizePct, largest),
                       onBegin: { ed.pushUndo() },
                       onChange: { v in ed.updateTitle(undo: false) { $0.style.sizePct = v } },
                       onStep: { v in ed.updateTitle { $0.style.sizePct = v } })

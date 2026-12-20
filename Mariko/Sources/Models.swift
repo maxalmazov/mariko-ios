@@ -124,7 +124,7 @@ struct Clip: Codable, Identifiable, Equatable {
     var dispW: Double
     var dispH: Double
     var hasAudio: Bool
-    /// 0.25...4: timeline length = source length / speed.
+    /// 0.25...10: timeline length = source length / speed.
     var speed: Double = 1
     var cues: [Cue] = []
     /// Color or style filter (see Filters) and its strength 0...100.
@@ -265,7 +265,7 @@ struct Clip: Codable, Identifiable, Equatable {
     mutating func setSpeed(_ newSpeed: Double) {
         // A photo has no speed: its length is set directly.
         if isPhoto { return }
-        let ns = max(0.25, min(4, newSpeed))
+        let ns = SpeedFmt.clamped(newSpeed)
         if speedCurve.count >= 2 {
             // With a curve, the speed is its base: the shape stays.
             setSpeedCurve(speedCurve, base: ns)
@@ -517,7 +517,7 @@ struct OverlayItem: Codable, Identifiable, Equatable {
     var muteVideo = false
     var filter = 0
     var filterPct: Double = 100
-    /// 0.25...4: timeline length = source length / speed.
+    /// 0.25...10: timeline length = source length / speed.
     var speed: Double = 1
     /// Visible part of the window video, fractions of the rotated frame (left, top, right, bottom).
     var cropL: Double = 0, cropT: Double = 0, cropR: Double = 1, cropB: Double = 1
@@ -622,7 +622,7 @@ struct OverlayItem: Codable, Identifiable, Equatable {
 
     /// Changes the speed: the covered source stays, so the window gets longer or shorter (within the timeline).
     mutating func setSpeed(_ newSpeed: Double, timelineLength: Double) {
-        let ns = max(0.25, min(4, newSpeed))
+        let ns = SpeedFmt.clamped(newSpeed)
         let span = srcSpan
         let k = speed / ns
         speed = ns

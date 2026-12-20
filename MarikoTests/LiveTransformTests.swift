@@ -105,3 +105,58 @@ struct SubtitlePreviewTests {
         cache.clear()
     }
 }
+
+@Suite("Text fits the frame")
+struct TextFitTests {
+    private let canvas = CGSize(width: 1080, height: 1920)
+
+    private func style(_ size: Double) -> StyleSettings {
+        var s = StyleSettings()
+        s.sizePct = size
+        s.hlMode = 0
+        return s
+    }
+
+    @Test func smallTextFits() {
+        #expect(SubtitleRenderer.fits("Hello world", style: style(6), canvas: canvas))
+        #expect(SubtitleRenderer.fittingSize("Hello world", style: style(6), canvas: canvas, upTo: 16) == 16)
+    }
+
+    @Test func aLongWordStopsTheSize() throws {
+        let text = "Extraordinarily"
+        #expect(!SubtitleRenderer.fits(text, style: style(30), canvas: canvas))
+        let largest = SubtitleRenderer.fittingSize(text, style: style(30), canvas: canvas, upTo: 30)
+        #expect(largest < 30)
+        #expect(largest >= 2)
+        #expect(SubtitleRenderer.fits(text, style: style(largest), canvas: canvas))
+        #expect(!SubtitleRenderer.fits(text, style: style(largest + 0.2), canvas: canvas))
+        // Tenths, so the saved size matches what is drawn.
+        #expect(abs(largest * 10 - (largest * 10).rounded()) < 1e-9)
+    }
+
+    @Test func tooLargeTextIsDrawnAtTheLargestSizeThatFits() throws {
+        let text = "Extraordinarily long words everywhere"
+        let largest = SubtitleRenderer.fittingSize(text, style: style(30), canvas: canvas, upTo: 30)
+        let big = try #require(SubtitleRenderer.render(text, style: style(30), canvas: canvas, active: -1))
+        let fitted = try #require(SubtitleRenderer.render(text, style: style(largest), canvas: canvas, active: -1))
+        #expect(big.size == fitted.size)
+        #expect(big.size.width <= canvas.width)
+        #expect(big.size.height <= canvas.height)
+    }
+
+    @Test func manyLinesStopTheSizeByHeight() {
+        let text = Array(repeating: "word", count: 40).joined(separator: " ")
+        let largest = SubtitleRenderer.fittingSize(text, style: style(16), canvas: canvas, upTo: 16)
+        #expect(largest < 16)
+        #expect(SubtitleRenderer.fits(text, style: style(largest), canvas: canvas))
+    }
+
+    @MainActor
+    @Test func titleSizeIsLimitedToTheFrame() {
+        let ed = Editor()
+        let short = TextTitle(text: "Hi", start: 0, end: 3)
+        let long = TextTitle(text: "Supercalifragilistic", start: 0, end: 3)
+        #expect(ed.largestSize(of: long) < 30)
+        #expect(ed.largestSize(of: long) < ed.largestSize(of: short))
+    }
+}

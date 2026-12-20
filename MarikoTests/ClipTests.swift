@@ -47,9 +47,20 @@ struct ClipTests {
     @Test func setSpeedIsClamped() {
         var clip = makeClip()
         clip.setSpeed(100)
-        #expect(clip.speed == 4)
+        #expect(clip.speed == 10)
         clip.setSpeed(0.01)
         #expect(clip.speed == 0.25)
+    }
+
+    @Test func eightAndTenTimesAreOffered() {
+        #expect(SpeedFmt.values.contains(8))
+        #expect(SpeedFmt.values.contains(10))
+        #expect(SpeedFmt.label(10) == "10×")
+        var clip = makeClip()
+        clip.setSpeed(10)
+        #expect(clip.speed == 10)
+        #expect(abs(clip.duration - 1) < 0.0001)
+        #expect(clip.srcSpan == 10)
     }
 
     @Test func trimMovesCuesWithTheStart() {

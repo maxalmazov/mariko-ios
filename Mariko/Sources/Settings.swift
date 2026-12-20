@@ -82,7 +82,6 @@ struct SettingsView: View {
                 header(localized("Settings"), back: false)
                 ScrollView {
                     VStack(spacing: 8) {
-                        row(.guide, localized("How to use"), localized("A detailed guide for every tab"))
                         row(.speech, localized("Speech recognition"), ed.prefs.engine == .giga
                             ? (ed.modelInstalled ? localized("GigaAM, accurate model") : localized("GigaAM is not downloaded, Apple recognition works"))
                             : localized("Apple (built-in)"))
@@ -90,7 +89,7 @@ struct SettingsView: View {
                         row(.look, localized("App appearance"), localized(Theme.themeNames[Theme.index]))
                         row(.style, localized("Subtitle style"), localized("Reset the style to the standard one"))
                         row(.storage, localized("Memory and project"), localized("Temporary files: %@", AppInfo.mb(AppInfo.size(of: FileManager.default.temporaryDirectory))))
-                        row(.about, localized("About"), localized("Version, license"))
+                        row(.about, localized("About"), localized("Version, how to use, license"))
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
@@ -429,8 +428,12 @@ struct SettingsPage: View {
             }
             MText(localized("Voice subtitles, editing and music. Everything works on the phone, without internet."), size: 13, color: Theme.text2)
             MText(localized("© 1917–%d Mariko. Property of the author.", Calendar.current.component(.year, from: Date())) + "\n" + localized("Do what I want."), size: 14)
-            ActionChip(icon: "ic_list", label: localized("License")) { path.append(.license) }
-                .fixedSize()
+            HStack(spacing: 8) {
+                ActionChip(icon: "ic_text", label: localized("How to use")) { path.append(.guide) }
+                    .fixedSize()
+                ActionChip(icon: "ic_list", label: localized("License")) { path.append(.license) }
+                    .fixedSize()
+            }
         }
     }
 }
