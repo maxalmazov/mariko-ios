@@ -206,29 +206,71 @@ struct SubtitleOverlay: View {
         self.size = size
     }
     @Environment(\.displayScale) private var scale
+
+    /// Values of the gesture in progress, saved to the style once all fingers are lifted. Writing the style
+    /// on every step saved it to disk and redrew the editor each time, which made the subtitle stutter.
     @State private var dragStart: (x: Double, y: Double)?
+    @State private var livePos: (x: Double, y: Double)?
+    @State private var pinchStart: Double?
+    @State private var liveSize: Double?
+    @State private var rotateStart: Double?
+    @State private var liveAngle: Double?
+    @State private var twoFingers = false
     /// Once a second finger joins, moving stops until all fingers are lifted (no sliding while resizing).
     @State private var dragLocked = false
-    @State private var pinchStart: Double?
-    @State private var rotateStart: Double?
+    @GestureState private var touching = false
+
+    /// The style with the values of the gesture in progress.
+    private var shownStyle: StyleSettings {
+        var s = ed.style
+        if let p = livePos {
+            s.posXPct = p.x
+            s.posPct = p.y
+        }
+        if let v = liveSize { s.sizePct = LiveTransform.rounded(v) }
+        if let a = liveAngle { s.rotDeg = a }
+        return s
+    }
 
     var body: some View {
         let current = currentText()
-        if let current,
-           let r = SubtitleImageCache.shared.render(current.text, style: ed.style,
-                                                    canvas: CGSize(width: size.width * scale, height: size.height * scale),
-                                                    active: current.active) {
-            Image(decorative: r.image, scale: scale)
-                .rotationEffect(.degrees(r.rotation))
-                .contentShape(Rectangle())
-                .gesture(dragGesture.simultaneously(with: pinchGesture).simultaneously(with: rotateGesture))
-                .onTapGesture {
-                    ed.pause()
-                    if ed.panel != .captions && ed.panel != .style { ed.panel = .captions }
-                }
-                .position(x: r.center.x / scale, y: r.center.y / scale)
-                .frame(width: size.width, height: size.height)
+        let style = shownStyle
+        ZStack {
+            if let current,
+               let r = SubtitleImageCache.shared.render(current.text, style: style,
+                                                        canvas: CGSize(width: size.width * scale, height: size.height * scale),
+                                                        active: current.active) {
+                Image(decorative: r.image, scale: scale)
+                    .scaleEffect(liveSize.map(LiveTransform.remainder) ?? 1)
+                    .rotationEffect(.degrees(r.rotation))
+                    .overlay(alignment: .top) {
+                        if twoFingers { sizeBadge(style).offset(y: -30) }
+                    }
+                    // A larger touch area, so the second finger lands on the subtitle too.
+                    .padding(24)
+                    .contentShape(Rectangle())
+                    .gesture(dragGesture.simultaneously(with: resizeGesture).updating($touching) { _, state, _ in state = true })
+                    .onTapGesture {
+                        ed.pause()
+                        if ed.panel != .captions && ed.panel != .style { ed.panel = .captions }
+                    }
+                    .position(x: r.center.x / scale, y: r.center.y / scale)
+            }
         }
+        .frame(width: size.width, height: size.height)
+        .onChange(of: touching) { _, now in
+            if !now { commit() }
+        }
+    }
+
+    private func sizeBadge(_ s: StyleSettings) -> some View {
+        Text(verbatim: localized("Size %@", String(format: "%.1f", s.sizePct)) + (s.rotDeg != 0 ? " · \(Int(s.rotDeg))°" : ""))
+            .font(AppFont.semibold(12))
+            .foregroundStyle(Theme.onAccent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Theme.accent))
+            .fixedSize()
     }
 
     private func currentText() -> (text: String, active: Int)? {
@@ -242,49 +284,54 @@ struct SubtitleOverlay: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
-                if pinchStart != nil || rotateStart != nil { dragLocked = true }
+                if twoFingers { dragLocked = true }
                 guard !dragLocked else { return }
                 if dragStart == nil {
                     ed.pause()
                     dragStart = (ed.style.posXPct, ed.style.posPct)
                 }
                 guard let s = dragStart else { return }
-                let dx = Double(v.translation.width / size.width) * 100
-                let dy = Double(v.translation.height / size.height) * 100
-                ed.style.posXPct = max(0, min(100, s.x + dx))
-                ed.style.posPct = max(0, min(100, s.y + dy))
-            }
-            .onEnded { _ in
-                dragStart = nil
-                dragLocked = false
+                livePos = (LiveTransform.position(from: s.x, moved: Double(v.translation.width), length: Double(size.width)),
+                           LiveTransform.position(from: s.y, moved: Double(v.translation.height), length: Double(size.height)))
             }
     }
 
-    private var pinchGesture: some Gesture {
-        MagnifyGesture()
+    /// Pinch and turn as one gesture, so ending one of them does not restart the other.
+    private var resizeGesture: some Gesture {
+        MagnifyGesture().simultaneously(with: RotateGesture())
             .onChanged { v in
-                if pinchStart == nil { pinchStart = ed.style.sizePct }
-                ed.style.sizePct = (max(2, min(16, (pinchStart ?? 6) * v.magnification)) * 10).rounded() / 10
+                if !twoFingers {
+                    ed.pause()
+                    twoFingers = true
+                }
+                if let m = v.first?.magnification {
+                    if pinchStart == nil { pinchStart = ed.style.sizePct }
+                    liveSize = LiveTransform.size(from: pinchStart ?? ed.style.sizePct, magnification: Double(m), in: 2...16)
+                }
+                if let r = v.second?.rotation {
+                    if rotateStart == nil { rotateStart = ed.style.rotDeg }
+                    liveAngle = LiveTransform.angle(from: rotateStart ?? ed.style.rotDeg, turn: r.degrees)
+                }
             }
-            .onEnded { _ in pinchStart = nil }
+            .onEnded { _ in twoFingers = false }
     }
 
-    private var rotateGesture: some Gesture {
-        RotateGesture()
-            .onChanged { v in
-                if rotateStart == nil { rotateStart = ed.style.rotDeg }
-                var r = (rotateStart ?? 0) + v.rotation.degrees
-                if r > 180 { r -= 360 }
-                if r < -180 { r += 360 }
-                // Snap to straight.
-                if abs(r) < 4 { r = 0 }
-                ed.style.rotDeg = r.rounded()
-            }
-            .onEnded { _ in rotateStart = nil }
+    private func commit() {
+        let s = shownStyle
+        if s != ed.style { ed.style = s }
+        dragStart = nil
+        livePos = nil
+        pinchStart = nil
+        liveSize = nil
+        rotateStart = nil
+        liveAngle = nil
+        twoFingers = false
+        dragLocked = false
     }
 }
 
-/// The last subtitle image of the preview: redrawn only when the text, the word, the style or the size changes.
+/// The last subtitle picture of the preview. The picture does not depend on where the subtitle is or how it
+/// is turned, so moving it reuses the picture and only text, word, look or frame size changes redraw it.
 @MainActor
 final class SubtitleImageCache {
     static let shared = SubtitleImageCache()
@@ -302,13 +349,21 @@ final class SubtitleImageCache {
     }
 
     func render(_ text: String, style: StyleSettings, canvas: CGSize, active: Int) -> SubtitleRenderer.Result? {
-        if text == self.text, active == self.active, canvas == self.canvas, style == self.style, let result { return result }
-        let r = SubtitleRenderer.render(text, style: style, canvas: canvas, active: active)
-        self.text = text
-        self.active = active
-        self.style = style
-        self.canvas = canvas
-        result = r
-        return r
+        var look = style
+        look.posXPct = 0
+        look.posPct = 0
+        look.rotDeg = 0
+        if !(text == self.text && active == self.active && canvas == self.canvas && look == self.style && result != nil) {
+            result = SubtitleRenderer.render(text, style: look, canvas: canvas, active: active)
+            self.text = text
+            self.active = active
+            self.style = look
+            self.canvas = canvas
+        }
+        guard let r = result else { return nil }
+        // Placed as the renderer places it: the block center at the position, never outside the frame.
+        let cx = max(0, min(canvas.width, canvas.width * CGFloat(style.posXPct) / 100))
+        let cy = max(0, min(canvas.height, canvas.height * CGFloat(style.posPct) / 100))
+        return SubtitleRenderer.Result(image: r.image, size: r.size, center: CGPoint(x: cx, y: cy), rotation: style.rotDeg)
     }
 }

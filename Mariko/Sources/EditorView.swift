@@ -128,6 +128,7 @@ struct EditorView: View {
                 // Inactive (Control Center, a call banner): pause and save, but let work continue.
                 ed.pause()
                 ed.saveNow()
+                ed.saveStyleNow()
             }
         }
     }

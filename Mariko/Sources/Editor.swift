@@ -53,7 +53,9 @@ struct WorkProgress: Equatable {
 @MainActor
 final class Editor: ObservableObject {
     @Published var project: Project
-    @Published var style: StyleSettings { didSet { if style != oldValue { style.save() } } }
+    /// Saved shortly after the last change: a slider or a gesture changes it many times a second.
+    @Published var style: StyleSettings { didSet { if style != oldValue { scheduleStyleSave() } } }
+    private var styleSaveTask: Task<Void, Never>?
     @Published var prefs: AppPrefs { didSet { if prefs != oldValue { prefs.save() } } }
     let clock = Clock()
     /// Playhead time. Views that read it outside the clock are refreshed at most a few times a second.
@@ -414,6 +416,21 @@ final class Editor: ObservableObject {
     func clipsChanged(rebuildPlayer: Bool = true) {
         if rebuildPlayer { rebuild() }
         scheduleAutosave()
+    }
+
+    private func scheduleStyleSave() {
+        styleSaveTask?.cancel()
+        styleSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            self.style.save()
+        }
+    }
+
+    /// Writes pending settings at once (the app goes to the background).
+    func saveStyleNow() {
+        styleSaveTask?.cancel()
+        style.save()
     }
 
     func scheduleAutosave() {
@@ -1358,6 +1375,7 @@ extension Editor {
     func enterBackground() {
         pause()
         saveNow()
+        saveStyleNow()
         // Give the save the time it needs to reach the disk before the app is suspended.
         let saving = UIApplication.shared.beginBackgroundTask(withName: "Save project", expirationHandler: nil)
         Task {

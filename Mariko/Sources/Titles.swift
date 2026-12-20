@@ -238,17 +238,23 @@ struct TitleOverlay: View {
     @ObservedObject private var clock: Clock
     let size: CGSize
     @Environment(\.displayScale) private var scale
+
+    /// Values of the gesture in progress. The title is drawn from them and saved once, when every finger
+    /// is lifted; saving on every step re-laid the whole editor and made the title jump.
     @State private var dragStart: (x: Double, y: Double)?
+    @State private var livePos: (x: Double, y: Double)?
     @State private var pinchStart: Double?
+    @State private var liveSize: Double?
     @State private var rotateStart: Double?
-    /// While two fingers resize or turn the title, the picture is only scaled and turned on screen;
-    /// the new size and angle are written once, when the fingers are lifted. Re-drawing the text on every
-    /// step made it jump.
-    @State private var liveScale: CGFloat = 1
-    @State private var liveTurn: Double = 0
+    @State private var liveAngle: Double?
+    @State private var twoFingers = false
+    /// True while any finger is on a title; it also turns false when the system cancels the touch, which
+    /// does not call `onEnded`, so the gesture is always saved and cleared.
+    @GestureState private var touching = false
     /// Moving stops for the rest of a touch once a second finger joined, so the title does not slide
     /// while it is being resized.
     @State private var dragLocked = false
+    @State private var editedID: UUID?
 
     init(ed: Editor, size: CGSize) {
         _ed = ObservedObject(wrappedValue: ed)
@@ -264,27 +270,45 @@ struct TitleOverlay: View {
             }
         }
         .frame(width: size.width, height: size.height)
+        .onChange(of: touching) { _, now in
+            if !now { commit() }
+        }
+    }
+
+    /// The title with the values of the gesture in progress.
+    private func shown(_ title: TextTitle) -> TextTitle {
+        guard title.id == editedID else { return title }
+        var t = title
+        if let p = livePos {
+            t.style.posXPct = p.x
+            t.style.posPct = p.y
+        }
+        if let s = liveSize { t.style.sizePct = LiveTransform.rounded(s) }
+        if let a = liveAngle { t.style.rotDeg = a }
+        return t
     }
 
     @ViewBuilder
-    private func titleView(_ title: TextTitle, at t: Double) -> some View {
+    private func titleView(_ original: TextTitle, at t: Double) -> some View {
         let canvas = CGSize(width: size.width * scale, height: size.height * scale)
+        let title = shown(original)
         if let r = TitleImages.render(title, canvas: canvas) {
             let look = TitleAnimation.look(title, at: t - title.start)
-            let selected = ed.selectedTitle == title.id && (ed.panel == .titles || dragStart != nil || pinchStart != nil || rotateStart != nil)
-            let active = ed.selectedTitle == title.id && (pinchStart != nil || rotateStart != nil)
+            let editing = editedID == title.id
+            let selected = ed.selectedTitle == title.id && (ed.panel == .titles || editing)
+            let rest = editing ? liveSize.map(LiveTransform.remainder) ?? 1 : 1
             Image(decorative: r.image, scale: scale)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5 / max(0.3, active ? liveScale : 1)))
-                .scaleEffect(look.scale * (active ? liveScale : 1))
-                .rotationEffect(.degrees(r.rotation + (active ? liveTurn : 0)))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
+                .scaleEffect(look.scale * rest)
+                .rotationEffect(.degrees(r.rotation))
                 .opacity(look.alpha)
                 .overlay(alignment: .top) {
-                    if active { sizeBadge(title).offset(y: -30) }
+                    if editing && twoFingers { sizeBadge(title).offset(y: -30) }
                 }
                 // A larger touch area, so small titles can be caught with two fingers.
                 .padding(28)
                 .contentShape(Rectangle())
-                .gesture(drag(title).simultaneously(with: pinch(title)).simultaneously(with: turn(title)))
+                .gesture(drag(original).simultaneously(with: resize(original)).updating($touching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
                     ed.selectedTitle = title.id
@@ -297,17 +321,10 @@ struct TitleOverlay: View {
         }
     }
 
-    /// Gestures only select the title: the panel opens on a tap. Opening it mid-drag would resize the preview
-    /// under the finger and make the title jump.
-    private func select(_ title: TextTitle) {
-        if ed.selectedTitle != title.id { ed.selectedTitle = title.id }
-    }
-
     /// The size and angle being set, shown above the title while two fingers are on it.
     private func sizeBadge(_ title: TextTitle) -> some View {
-        let size = liveSize(title)
-        let deg = liveAngle(title)
-        return Text(verbatim: localized("Size %@", String(format: "%.1f", size)) + (abs(deg) > 0.5 ? " · \(Int(deg))°" : ""))
+        let deg = title.style.rotDeg
+        return Text(verbatim: localized("Size %@", String(format: "%.1f", title.style.sizePct)) + (deg != 0 ? " · \(Int(deg))°" : ""))
             .font(AppFont.semibold(12))
             .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 8)
@@ -316,88 +333,64 @@ struct TitleOverlay: View {
             .fixedSize()
     }
 
-    private func liveSize(_ title: TextTitle) -> Double {
-        // Steps of 0.1 so a size can be set exactly.
-        (max(2, min(30, (pinchStart ?? title.style.sizePct) * Double(liveScale))) * 10).rounded() / 10
-    }
-
-    private func liveAngle(_ title: TextTitle) -> Double {
-        var r = (rotateStart ?? title.style.rotDeg) + liveTurn
-        if r > 180 { r -= 360 }
-        if r < -180 { r += 360 }
-        if abs(r) < 4 { r = 0 }
-        return r.rounded()
+    /// Gestures only select the title: the panel opens on a tap. Opening it mid-drag would resize the preview
+    /// under the finger and make the title jump.
+    private func begin(_ title: TextTitle) {
+        guard editedID != title.id else { return }
+        ed.pause()
+        if ed.selectedTitle != title.id { ed.selectedTitle = title.id }
+        editedID = title.id
     }
 
     private func drag(_ title: TextTitle) -> some Gesture {
         // Global coordinates: the title moves with the finger, so its own coordinates would shift under it.
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
-                if pinchStart != nil || rotateStart != nil { dragLocked = true }
+                if twoFingers { dragLocked = true }
                 guard !dragLocked else { return }
-                if dragStart == nil {
-                    ed.pause()
-                    select(title)
-                    ed.pushUndo()
-                    dragStart = (title.style.posXPct, title.style.posPct)
-                }
+                begin(title)
+                if dragStart == nil { dragStart = (title.style.posXPct, title.style.posPct) }
                 guard let s = dragStart else { return }
-                let dx = Double(v.translation.width / size.width) * 100
-                let dy = Double(v.translation.height / size.height) * 100
-                ed.updateTitle(undo: false) { t in
-                    t.style.posXPct = max(0, min(100, s.x + dx))
-                    t.style.posPct = max(0, min(100, s.y + dy))
-                }
-            }
-            .onEnded { _ in
-                dragStart = nil
-                dragLocked = false
+                livePos = (LiveTransform.position(from: s.x, moved: Double(v.translation.width), length: Double(size.width)),
+                           LiveTransform.position(from: s.y, moved: Double(v.translation.height), length: Double(size.height)))
             }
     }
 
-    private func pinch(_ title: TextTitle) -> some Gesture {
-        MagnifyGesture()
+    /// Pinch and turn as one gesture, so lifting the turn does not restart the resize (that was the jump).
+    private func resize(_ title: TextTitle) -> some Gesture {
+        MagnifyGesture().simultaneously(with: RotateGesture())
             .onChanged { v in
-                if pinchStart == nil {
-                    ed.pause()
-                    select(title)
-                    pinchStart = title.style.sizePct
+                begin(title)
+                twoFingers = true
+                if let m = v.first?.magnification {
+                    if pinchStart == nil { pinchStart = title.style.sizePct }
+                    liveSize = LiveTransform.size(from: pinchStart ?? title.style.sizePct, magnification: Double(m), in: 2...30)
                 }
-                // Limits of the size, as a screen scale.
-                let base = pinchStart ?? title.style.sizePct
-                liveScale = CGFloat(max(2 / base, min(30 / base, Double(v.magnification))))
+                if let r = v.second?.rotation {
+                    if rotateStart == nil { rotateStart = title.style.rotDeg }
+                    liveAngle = LiveTransform.angle(from: rotateStart ?? title.style.rotDeg, turn: r.degrees)
+                }
             }
-            .onEnded { _ in commitTwoFingers(title) }
+            .onEnded { _ in twoFingers = false }
     }
 
-    private func turn(_ title: TextTitle) -> some Gesture {
-        RotateGesture()
-            .onChanged { v in
-                if rotateStart == nil {
-                    ed.pause()
-                    select(title)
-                    rotateStart = title.style.rotDeg
-                }
-                liveTurn = v.rotation.degrees
-            }
-            .onEnded { _ in commitTwoFingers(title) }
-    }
-
-    /// Writes the size and angle set with two fingers, as one undo step.
-    private func commitTwoFingers(_ title: TextTitle) {
-        guard pinchStart != nil || rotateStart != nil else { return }
-        let size = liveSize(title), angle = liveAngle(title)
-        let changed = (pinchStart != nil && abs(size - (pinchStart ?? size)) > 0.05) || (rotateStart != nil && abs(angle - (rotateStart ?? angle)) > 0.5)
-        if changed {
-            ed.updateTitle { t in
-                if pinchStart != nil { t.style.sizePct = size }
-                if rotateStart != nil { t.style.rotDeg = angle }
+    /// Saves what the gesture set, as one undo step, and clears the gesture.
+    private func commit() {
+        if let id = editedID, let old = ed.project.titles.first(where: { $0.id == id }) {
+            let new = shown(old)
+            if new.style != old.style {
+                ed.updateTitle { $0.style = new.style }
             }
         }
+        dragStart = nil
+        livePos = nil
         pinchStart = nil
+        liveSize = nil
         rotateStart = nil
-        liveScale = 1
-        liveTurn = 0
+        liveAngle = nil
+        dragLocked = false
+        twoFingers = false
+        editedID = nil
     }
 }
 
