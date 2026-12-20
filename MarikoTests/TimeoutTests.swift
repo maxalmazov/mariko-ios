@@ -102,15 +102,25 @@ struct TimeoutTests {
 
 @Suite("Timeout race")
 struct TimeoutRaceTests {
-    @Test func manyConcurrentFinishesResumeOnce() async throws {
+    @Test func manyConcurrentFinishesResumeOnce() async {
         let race = TimeoutRace<Int>()
-        let value: Int = try await withCheckedThrowingContinuation { c in
-            race.install(c)
-            DispatchQueue.concurrentPerform(iterations: 100) { i in
-                race.finish(i % 2 == 0 ? .success(i) : .failure(Boom()))
+        // Any of the racing finishes may win; exactly one is delivered, as a value or as an error.
+        let outcome: Result<Int, Error>
+        do {
+            let value: Int = try await withCheckedThrowingContinuation { c in
+                race.install(c)
+                DispatchQueue.concurrentPerform(iterations: 100) { i in
+                    race.finish(i % 2 == 0 ? .success(i) : .failure(Boom()))
+                }
             }
+            outcome = .success(value)
+        } catch {
+            outcome = .failure(error)
         }
-        #expect(value % 2 == 0)
+        switch outcome {
+        case .success(let value): #expect(value % 2 == 0)
+        case .failure(let error): #expect(error is Boom)
+        }
         #expect(race.deliveries == 1)
         #expect(race.lateFinishes == 99)
     }
