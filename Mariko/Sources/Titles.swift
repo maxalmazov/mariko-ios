@@ -329,12 +329,6 @@ struct TitleOverlay: View {
         return r.rounded()
     }
 
-    /// Gestures only select the title: the panel opens on a tap. Opening it mid-drag would resize the preview
-    /// under the finger and make the title jump.
-    private func select(_ title: TextTitle) {
-        if ed.selectedTitle != title.id { ed.selectedTitle = title.id }
-    }
-
     private func drag(_ title: TextTitle) -> some Gesture {
         // Global coordinates: the title moves with the finger, so its own coordinates would shift under it.
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
