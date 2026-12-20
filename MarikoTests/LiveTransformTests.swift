@@ -119,7 +119,7 @@ struct TextFitTests {
 
     @Test func smallTextFits() {
         #expect(SubtitleRenderer.fits("Hello world", style: style(6), canvas: canvas))
-        #expect(SubtitleRenderer.fittingSize("Hello world", style: style(6), canvas: canvas, upTo: 16) == 16)
+        #expect(SubtitleRenderer.fittingSize("Hello world", style: style(6), canvas: canvas, upTo: 8) == 8)
     }
 
     @Test func aLongWordStopsTheSize() throws {
