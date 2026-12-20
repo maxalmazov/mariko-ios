@@ -490,6 +490,87 @@ struct SliderRow: View {
     }
 }
 
+/// A slider for values that need precision (text size): the picture follows the finger at once, without
+/// steps, and the −/+ buttons change the value by one fine step.
+struct FineSliderRow: View {
+    let title: String
+    let range: ClosedRange<Double>
+    /// Step of the −/+ buttons; the shown value is rounded to it.
+    var step: Double = 0.1
+    let value: Double
+    var format: (Double) -> String = { String(format: "%.1f", $0) }
+    /// Before the first change of a slider move (for one undo step).
+    var onBegin: () -> Void = {}
+    /// Every change, live.
+    let onChange: (Double) -> Void
+    /// One −/+ press (its own undo step).
+    var onStep: ((Double) -> Void)? = nil
+
+    @State private var moving = false
+    @State private var live: Double = 0
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack {
+                MText(title, size: 13, color: Theme.text2)
+                Spacer()
+                MText(format(moving ? live : value), size: 13, color: Theme.text, bold: true)
+                    .monospacedDigit()
+            }
+            HStack(spacing: 4) {
+                stepButton(-1)
+                Slider(value: Binding(get: { moving ? live : value }, set: { v in
+                    let r = Self.snapped(v, step: step, in: range)
+                    if !moving {
+                        moving = true
+                        live = value
+                        onBegin()
+                    }
+                    if abs(r - live) >= step / 2 {
+                        live = r
+                        onChange(r)
+                    }
+                }), in: range) { editing in
+                    if !editing { moving = false }
+                }
+                .tint(Theme.accent)
+                .accessibilityLabel(title)
+                .accessibilityValue(format(value))
+                stepButton(1)
+            }
+            .frame(minHeight: Metrics.touch)
+        }
+    }
+
+    /// `value` rounded to the nearest multiple of `step` and kept inside `range`.
+    static func snapped(_ value: Double, step: Double, in range: ClosedRange<Double>) -> Double {
+        let r = ((value / step).rounded() * step * 1000).rounded() / 1000
+        return min(range.upperBound, max(range.lowerBound, r))
+    }
+
+    /// The value one −/+ press away from `value`.
+    static func stepped(_ value: Double, by direction: Double, step: Double, in range: ClosedRange<Double>) -> Double {
+        snapped(value + direction * step, step: step, in: range)
+    }
+
+    private func stepButton(_ dir: Double) -> some View {
+        Button {
+            (onStep ?? onChange)(Self.stepped(value, by: dir, step: step, in: range))
+        } label: {
+            Text(verbatim: dir < 0 ? "−" : "+")
+                .font(AppFont.semibold(20))
+                .foregroundStyle(Theme.text)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(Theme.surface2))
+                .frame(width: Metrics.touch, height: Metrics.touch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(dir < 0 ? value <= range.lowerBound : value >= range.upperBound)
+        .accessibilityLabel(dir < 0 ? localized("Smaller") : localized("Bigger"))
+    }
+}
+
 struct SwitchRow: View {
     let title: String
     var subtitle: String? = nil

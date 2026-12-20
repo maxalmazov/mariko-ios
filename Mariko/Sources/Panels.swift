@@ -531,9 +531,8 @@ struct StylePanel: View {
             Tile(glyph: localized("I"), glyphFont: .system(size: 22).italic(), label: localized("Italic"), selected: ed.style.italic) { ed.style.italic.toggle() }
         }
         .padding(.top, 2)
-        SliderRow(title: localized("Text size (% of frame height)"), range: 2...16, step: 0.5,
-                  value: Binding(get: { ed.style.sizePct }, set: { ed.style.sizePct = $0 }),
-                  format: { String(format: "%.1f%%", $0) })
+        FineSliderRow(title: localized("Text size (% of frame height)"), range: 2...16, step: 0.1, value: ed.style.sizePct,
+                      format: { String(format: "%.1f%%", $0) }) { ed.style.sizePct = $0 }
     }
 
     @ViewBuilder private var color: some View {

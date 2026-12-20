@@ -294,6 +294,8 @@ struct StickerOverlay: View {
         self.size = size
     }
     @State private var start: Sticker.State?
+    /// Once a second finger joins, moving stops until all fingers are lifted.
+    @State private var dragLocked = false
     /// Bumped when a GIF finishes decoding in the background, so it appears without waiting for playback.
     @State private var gifsReady = 0
     @State private var pinch: Double?
@@ -359,6 +361,8 @@ struct StickerOverlay: View {
     private func drag(_ i: Int, _ s: Sticker) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { v in
+                if pinch != nil || turn != nil { dragLocked = true }
+                guard !dragLocked else { return }
                 if start == nil {
                     begin(s)
                     start = s.eval(ed.pos - s.start)
@@ -372,6 +376,7 @@ struct StickerOverlay: View {
             }
             .onEnded { _ in
                 start = nil
+                dragLocked = false
                 ed.scheduleAutosave()
             }
     }

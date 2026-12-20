@@ -207,6 +207,8 @@ struct SubtitleOverlay: View {
     }
     @Environment(\.displayScale) private var scale
     @State private var dragStart: (x: Double, y: Double)?
+    /// Once a second finger joins, moving stops until all fingers are lifted (no sliding while resizing).
+    @State private var dragLocked = false
     @State private var pinchStart: Double?
     @State private var rotateStart: Double?
 
@@ -240,6 +242,8 @@ struct SubtitleOverlay: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
+                if pinchStart != nil || rotateStart != nil { dragLocked = true }
+                guard !dragLocked else { return }
                 if dragStart == nil {
                     ed.pause()
                     dragStart = (ed.style.posXPct, ed.style.posPct)
@@ -250,14 +254,17 @@ struct SubtitleOverlay: View {
                 ed.style.posXPct = max(0, min(100, s.x + dx))
                 ed.style.posPct = max(0, min(100, s.y + dy))
             }
-            .onEnded { _ in dragStart = nil }
+            .onEnded { _ in
+                dragStart = nil
+                dragLocked = false
+            }
     }
 
     private var pinchGesture: some Gesture {
         MagnifyGesture()
             .onChanged { v in
                 if pinchStart == nil { pinchStart = ed.style.sizePct }
-                ed.style.sizePct = max(2, min(16, (pinchStart ?? 6) * v.magnification))
+                ed.style.sizePct = (max(2, min(16, (pinchStart ?? 6) * v.magnification)) * 10).rounded() / 10
             }
             .onEnded { _ in pinchStart = nil }
     }

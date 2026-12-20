@@ -17,8 +17,8 @@ workflows:
         script: python3 tools/check_strings.py
       - name: Generate Xcode project
         script: |
-          brew install xcodegen
-          xcodegen generate
+          tools/install_xcodegen.sh
+          ~/.xcodegen/bin/xcodegen generate
       # Same version as the GitHub Actions build of this commit: v<MAJOR.MINOR>.<last patch + 1>.
       # Tags and releases are created by GitHub Actions only.
       - name: Build, package and verify

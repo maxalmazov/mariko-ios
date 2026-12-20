@@ -5,3 +5,6 @@ DerivedData/
 Payload/
 *.ipa
 xcuserdata/
+
+# Swift packages cloned by CI
+.spm/
