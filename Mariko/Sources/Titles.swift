@@ -93,7 +93,7 @@ enum TitleImages {
     private static let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     /// The picture does not depend on where the title is or how it is turned, so moving it reuses the picture.
-    private static func key(_ title: TextTitle, _ canvas: CGSize) -> String? {
+    static func key(_ title: TextTitle, _ canvas: CGSize) -> String? {
         var s = title.style
         s.posXPct = 0
         s.posPct = 0

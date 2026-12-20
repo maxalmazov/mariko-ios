@@ -15,7 +15,7 @@ concurrency:
 
 # Tests and the release build run side by side on separate runners; the release is published only
 # when both succeed. Apple Silicon runners build several times faster than Intel ones, XcodeGen comes
-# as a prebuilt binary and Swift packages (FFmpeg, onnxruntime, sherpa-onnx) are cached between runs.
+# as a prebuilt binary and the simulator boots while the project is generated.
 jobs:
   test:
     runs-on: macos-15
@@ -30,28 +30,26 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Pick and boot a simulator
-        id: sim
+      - name: Pick and boot a simulator (in the background)
         run: |
-          # The newest available iPhone simulator of the selected Xcode; booting starts now and goes on
-          # in the background while the project is generated and compiled.
-          udid=$(xcrun simctl list devices available -j | python3 -c '
+          # The first simctl call starts CoreSimulator and takes about a minute, so the simulator is picked
+          # and booted while the project is generated; the test step waits for its id.
+          nohup bash -c '
+            udid=$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          phones = [d for runtime, items in sorted(devices.items()) if "iOS" in runtime for d in items if d["name"].startswith("iPhone")]
-          print(phones[-1]["udid"])
-          ')
-          echo "udid=${udid}" >> "$GITHUB_OUTPUT"
-          echo "Simulator ${udid}"
-          (xcrun simctl boot "$udid" >/dev/null 2>&1 || true) &
+          devices = json.load(sys.stdin)[\"devices\"]
+          phones = [d for runtime, items in sorted(devices.items()) if \"iOS\" in runtime for d in items if d[\"name\"].startswith(\"iPhone\")]
+          print(phones[-1][\"udid\"])
+          ")
+            xcrun simctl boot "$udid" || true
+            echo "$udid" > sim.udid
+          ' > sim.log 2>&1 < /dev/null &
 
       - uses: actions/cache@v4
         with:
-          path: |
-            ~/.xcodegen
-            .spm
-          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', 'tools/install_xcodegen.sh') }}
-          restore-keys: spm-${{ runner.os }}-${{ runner.arch }}-
+          # Only XcodeGen: restoring the Swift packages (120 MB) took longer than fetching them.
+          path: ~/.xcodegen
+          key: xcodegen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install_xcodegen.sh') }}
 
       - name: Generate Xcode project
         run: |
@@ -60,13 +58,17 @@ jobs:
 
       - name: Run unit tests
         run: |
+          for i in $(seq 1 120); do [ -s sim.udid ] && break; sleep 1; done
+          cat sim.log
+          udid=$(cat sim.udid)
+          echo "Simulator ${udid}"
           mkdir -p screens
           export TEST_RUNNER_SCREENS_DIR="$PWD/screens"
           set -o pipefail
           xcodebuild \
             -project Mariko.xcodeproj \
             -scheme Mariko \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -destination "id=${udid}" \
             -derivedDataPath build-tests \
             -clonedSourcePackagesDirPath .spm \
             -skipPackagePluginValidation \
@@ -116,11 +118,9 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: |
-            ~/.xcodegen
-            .spm
-          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', 'tools/install_xcodegen.sh') }}
-          restore-keys: spm-${{ runner.os }}-${{ runner.arch }}-
+          # Only XcodeGen: restoring the Swift packages (120 MB) took longer than fetching them.
+          path: ~/.xcodegen
+          key: xcodegen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install_xcodegen.sh') }}
 
       - name: Generate Xcode project
         run: |
