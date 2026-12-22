@@ -257,18 +257,15 @@ struct TitleOverlay: View {
     /// is lifted; saving on every step re-laid the whole editor and made the title jump.
     @State private var dragStart: (x: Double, y: Double)?
     @State private var livePos: (x: Double, y: Double)?
-    @State private var pinchStart: Double?
-    /// The largest size at which the title fits the frame, found when the pinch starts.
-    @State private var pinchMax: Double = 30
-    @State private var liveSize: Double?
+    /// Zoom under the fingers. Like in Instagram stories, two fingers zoom the laid-out text as a whole:
+    /// line breaks stay, nothing is redrawn while the fingers move, and the sharp picture is drawn once
+    /// on release. The font size (and so the line breaks) is set with the slider in the panel.
+    @State private var zoomStart: Double?
+    @State private var zoomMax: Double = 8
+    @State private var liveZoom: Double?
     @State private var rotateStart: Double?
     @State private var liveAngle: Double?
     @State private var twoFingers = false
-    /// The latest sharp picture drawn in the background while the size changes, and its size. Drawing text
-    /// takes longer than a frame, so during a pinch the last picture is scaled on screen and the sharp one
-    /// replaces it when ready; drawing on every step dropped frames and made the title jump and flicker.
-    @State private var sharp: (size: Double, picture: SubtitleRenderer.Result)?
-    @State private var drawing = false
     /// True while any finger is on a title; it also turns false when the system cancels the touch, which
     /// does not call `onEnded`, so the gesture is always saved and cleared.
     @GestureState private var touching = false
@@ -304,7 +301,7 @@ struct TitleOverlay: View {
             t.style.posXPct = p.x
             t.style.posPct = p.y
         }
-        if let s = liveSize { t.style.sizePct = LiveTransform.rounded(s) }
+        if let z = liveZoom { t.style.scale = z }
         if let a = liveAngle { t.style.rotDeg = a }
         return t
     }
@@ -314,13 +311,10 @@ struct TitleOverlay: View {
         let canvas = CGSize(width: size.width * scale, height: size.height * scale)
         let title = shown(original)
         let editing = editedID == title.id
-        let picture = self.picture(original, shown: title, canvas: canvas, resizing: editing && liveSize != nil)
-        if let picture {
-            let r = picture.0
-            let drawnSize = picture.1
+        if let r = TitleImages.render(drawn(title, editing: editing), canvas: canvas) {
             let look = TitleAnimation.look(title, at: t - title.start)
             let selected = ed.selectedTitle == title.id && (ed.panel == .titles || editing)
-            let rest = editing ? liveSize.map { $0 / drawnSize } ?? 1 : 1
+            let rest = editing && liveZoom != nil ? (liveZoom ?? 1) / max(0.01, zoomStart ?? 1) : 1
             Image(decorative: r.image, scale: scale)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
                 .scaleEffect(look.scale * rest)
@@ -345,47 +339,18 @@ struct TitleOverlay: View {
         }
     }
 
-    /// The picture to show and the size it was drawn at. While resizing it is the sharp picture of the size
-    /// under the fingers if it is ready, otherwise the latest one (scaled on screen) and never drawn here.
-    private func picture(_ original: TextTitle, shown title: TextTitle, canvas: CGSize,
-                         resizing: Bool) -> (SubtitleRenderer.Result, Double)? {
-        guard resizing else {
-            return TitleImages.render(title, canvas: canvas).map { ($0, title.style.sizePct) }
-        }
-        if let r = TitleImages.cached(title, canvas: canvas) { return (r, title.style.sizePct) }
-        if let s = sharp { return (TitleImages.placed(s.picture, title, canvas), s.size) }
-        var start = title
-        start.style.sizePct = original.style.sizePct
-        return TitleImages.render(start, canvas: canvas).map { ($0, pinchStart ?? original.style.sizePct) }
+    /// The title as drawn: while zooming, at the zoom from before the gesture, enlarged on screen.
+    private func drawn(_ title: TextTitle, editing: Bool) -> TextTitle {
+        guard editing, let z = zoomStart else { return title }
+        var t = title
+        t.style.scale = z
+        return t
     }
 
-    /// Draws the picture of the size under the fingers in the background, one at a time, until it catches up.
-    private func drawSharp(_ original: TextTitle) {
-        guard !drawing, let live = liveSize else { return }
-        var t = original
-        t.style.sizePct = LiveTransform.rounded(live)
-        let canvas = CGSize(width: size.width * scale, height: size.height * scale)
-        if let s = sharp, s.size == t.style.sizePct { return }
-        if let r = TitleImages.cached(t, canvas: canvas) {
-            sharp = (t.style.sizePct, r)
-            return
-        }
-        drawing = true
-        Task.detached(priority: .userInitiated) {
-            let r = TitleImages.render(t, canvas: canvas)
-            await MainActor.run {
-                drawing = false
-                guard liveSize != nil else { return }
-                if let r { sharp = (t.style.sizePct, r) }
-                drawSharp(original)
-            }
-        }
-    }
-
-    /// The size and angle being set, shown above the title while two fingers are on it.
+    /// The zoom and angle being set, shown above the title while two fingers are on it.
     private func sizeBadge(_ title: TextTitle) -> some View {
         let deg = title.style.rotDeg
-        return Text(verbatim: localized("Size %@", String(format: "%.1f", title.style.sizePct)) + (deg != 0 ? " · \(Int(deg))°" : ""))
+        return Text(verbatim: localized("Scale %d%%", Int((title.style.scale * 100).rounded())) + (deg != 0 ? " · \(Int(deg))°" : ""))
             .font(AppFont.semibold(12))
             .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 8)
@@ -424,12 +389,13 @@ struct TitleOverlay: View {
                 begin(title)
                 twoFingers = true
                 if let m = v.first?.magnification {
-                    if pinchStart == nil {
-                        pinchMax = ed.largestSize(of: title)
-                        pinchStart = min(title.style.sizePct, pinchMax)
+                    if zoomStart == nil {
+                        let canvas = CGSize(width: size.width * scale, height: size.height * scale)
+                        zoomMax = SubtitleRenderer.maxScale(title.text, style: title.style, canvas: canvas)
+                        // The picture is drawn at most at the largest zoom, so the gesture starts from there.
+                        zoomStart = min(title.style.scale, zoomMax)
                     }
-                    liveSize = LiveTransform.size(from: pinchStart ?? title.style.sizePct, magnification: Double(m), in: 2...pinchMax)
-                    drawSharp(title)
+                    liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: Double(m), upTo: zoomMax)
                 }
                 if let r = v.second?.rotation {
                     if rotateStart == nil { rotateStart = title.style.rotDeg }
@@ -449,11 +415,10 @@ struct TitleOverlay: View {
         }
         dragStart = nil
         livePos = nil
-        pinchStart = nil
-        liveSize = nil
+        zoomStart = nil
+        liveZoom = nil
         rotateStart = nil
         liveAngle = nil
-        sharp = nil
         dragLocked = false
         twoFingers = false
         editedID = nil
@@ -559,6 +524,12 @@ struct TitlesPanel: View {
                       onBegin: { ed.pushUndo() },
                       onChange: { v in ed.updateTitle(undo: false) { $0.style.sizePct = v } },
                       onStep: { v in ed.updateTitle { $0.style.sizePct = v } })
+        // Scale enlarges the laid-out text without changing its line breaks, like two fingers on the video.
+        FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: t.style.scale * 100,
+                      format: { String(format: "%.0f%%", $0) },
+                      onBegin: { ed.pushUndo() },
+                      onChange: { v in ed.updateTitle(undo: false) { $0.style.scale = v / 100 } },
+                      onStep: { v in ed.updateTitle { $0.style.scale = v / 100 } })
         MText(localized("Color"), size: 13, color: Theme.text2)
         colorRow(selected: t.style.textColor, label: localized("Text color")) { c in ed.updateTitle { $0.style.textColor = c } }
         HStack(spacing: 8) {

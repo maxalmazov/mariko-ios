@@ -160,3 +160,68 @@ struct TextFitTests {
         #expect(ed.largestSize(of: long) < ed.largestSize(of: short))
     }
 }
+
+@Suite("Zoom like Instagram stories")
+struct ZoomTests {
+    private let canvas = CGSize(width: 1080, height: 1920)
+
+    @Test func zoomFollowsTheFingersInWholePercent() {
+        #expect(LiveTransform.zoom(from: 1, magnification: 1.5, upTo: 8) == 1.5)
+        #expect(LiveTransform.zoom(from: 1, magnification: 1.23456, upTo: 8) == 1.23)
+        #expect(LiveTransform.zoom(from: 2, magnification: 10, upTo: 3) == 3)
+        #expect(LiveTransform.zoom(from: 1, magnification: 0.01, upTo: 8) == 0.2)
+    }
+
+    @Test func zoomKeepsTheLineBreaks() throws {
+        var s = StyleSettings()
+        s.hlMode = 0
+        s.sizePct = 5
+        let text = "One two three four five six seven eight nine ten"
+        let one = try #require(SubtitleRenderer.render(text, style: s, canvas: canvas, active: -1))
+        s.scale = 2
+        let two = try #require(SubtitleRenderer.render(text, style: s, canvas: canvas, active: -1))
+        // Twice as large in both directions: the same lines, only enlarged.
+        #expect(abs(two.size.width / one.size.width - 2) < 0.05)
+        #expect(abs(two.size.height / one.size.height - 2) < 0.05)
+        // The same number of lines as at the base size.
+        s.scale = 1
+        let lines = SubtitleRenderer.lineCount(text, style: s, canvas: canvas)
+        #expect(lines >= 2)
+    }
+
+    @Test func zoomedTextMayBeWiderThanTheFrame() throws {
+        var s = StyleSettings()
+        s.hlMode = 0
+        s.sizePct = 6
+        s.scale = 3
+        let r = try #require(SubtitleRenderer.render("Wide subtitle text here", style: s, canvas: canvas, active: -1))
+        #expect(r.size.width > canvas.width)
+    }
+
+    @Test func zoomIsCappedToKeepThePictureReasonable() throws {
+        var s = StyleSettings()
+        s.hlMode = 0
+        s.sizePct = 6
+        let cap = SubtitleRenderer.maxScale("Some words", style: s, canvas: canvas)
+        #expect(cap > 1)
+        #expect(cap <= 8)
+        s.scale = 100
+        let r = try #require(SubtitleRenderer.render("Some words", style: s, canvas: canvas, active: -1))
+        #expect(r.size.width <= 2 * canvas.height + 2)
+    }
+
+    @Test func olderStylesWithoutZoomOpenAtOneHundredPercent() throws {
+        var s = StyleSettings()
+        s.sizePct = 9
+        var json = try #require(String(data: JSONEncoder().encode(s), encoding: .utf8))
+        json = json.replacingOccurrences(of: #","scale":1"#, with: "").replacingOccurrences(of: #""scale":1,"#, with: "")
+        #expect(!json.contains("scale"))
+        let decoded = try JSONDecoder().decode(StyleSettings.self, from: Data(json.utf8))
+        #expect(decoded.scale == 1)
+        #expect(decoded.sizePct == 9)
+        // A style missing several fields still opens with defaults.
+        let partial = try JSONDecoder().decode(StyleSettings.self, from: Data(#"{"sizePct":7}"#.utf8))
+        #expect(partial.sizePct == 7)
+        #expect(partial == { var d = StyleSettings(); d.sizePct = 7; return d }())
+    }
+}

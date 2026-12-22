@@ -72,6 +72,45 @@ enum SubtitleRenderer {
         let activeRange: CFRange?
     }
 
+    /// The largest zoom: the block stays within about twice the frame's longer side, which keeps the picture
+    /// in memory reasonable. The zoom itself is 0.2...8.
+    static func maxScale(lines: Int, style s: StyleSettings, canvas: CGSize) -> Double {
+        let W = canvas.width, H = canvas.height
+        guard W > 0, H > 0 else { return 8 }
+        let ts = max(10, H * CGFloat(s.sizePct) / 100)
+        let pad = ts * 0.35
+        let blockW = W * CGFloat(s.maxWidthPct) / 100
+        let blockH = CGFloat(max(1, lines)) * ts * 1.35 + 2 * pad
+        let cap = 2 * max(W, H) / max(blockW, blockH, 1)
+        return max(0.2, min(8, Double(cap)))
+    }
+
+    /// The largest zoom of a text (see `maxScale(lines:style:canvas:)`), counting its lines as the renderer does.
+    static func maxScale(_ text: String, style s: StyleSettings, canvas: CGSize) -> Double {
+        maxScale(lines: lineCount(text, style: s, canvas: canvas), style: s, canvas: canvas)
+    }
+
+    /// Number of lines the text takes at the style's size (before zoom).
+    static func lineCount(_ text: String, style s: StyleSettings, canvas: CGSize) -> Int {
+        let words = Cue.words(in: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !words.isEmpty else { return 1 }
+        if s.hlMode == 7 { return 1 }
+        let ts = max(10, canvas.height * CGFloat(s.sizePct) / 100)
+        let f = font(s, size: ts)
+        let maxTextW = max(60, canvas.width * CGFloat(s.maxWidthPct) / 100 - 2 * ts * 0.35 - (s.outline ? ts * 0.14 : 0))
+        let joined = words.joined(separator: " ")
+        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: joined, attributes: [.font: f]))
+        let length = (joined as NSString).length
+        var start = 0, lines = 0
+        while start < length {
+            var n = CTTypesetterSuggestLineBreak(typesetter, start, Double(maxTextW))
+            if n <= 0 { n = length - start }
+            start += n
+            lines += 1
+        }
+        return max(1, lines)
+    }
+
     /// Whether the text fits the frame at the style's size: no word wider than the text width and the block
     /// not taller than the frame. Text that does not fit is drawn at `fittingSize` instead, so it is never
     /// cut by the frame edges.
@@ -134,11 +173,11 @@ enum SubtitleRenderer {
             s.sizePct = fittingSize(trimmed, style: s, canvas: canvas, upTo: s.sizePct)
         }
         let W = canvas.width, H = canvas.height
-        let ts = max(10, H * CGFloat(s.sizePct) / 100)
-        let base = font(s, size: ts)
-        let stroke: CGFloat = s.outline ? ts * 0.14 : 0
-        let pad = ts * 0.35
-        let maxTextW = max(60, W * CGFloat(s.maxWidthPct) / 100 - 2 * pad - stroke)
+        // Line breaks come from the size; the zoom enlarges the laid-out block without changing them.
+        let layoutTs = max(10, H * CGFloat(s.sizePct) / 100)
+        let layoutFont = font(s, size: layoutTs)
+        let layoutPad = layoutTs * 0.35
+        let maxTextW = max(60, W * CGFloat(s.maxWidthPct) / 100 - 2 * layoutPad - (s.outline ? layoutTs * 0.14 : 0))
         let words = Cue.words(in: trimmed)
         let mode = s.hlMode
         let hl = mode > 0 && active >= 0 && !words.isEmpty
@@ -152,7 +191,7 @@ enum SubtitleRenderer {
             lineWords = [[act]]
         } else {
             let joined = words.joined(separator: " ")
-            let plain = NSAttributedString(string: joined, attributes: [.font: base])
+            let plain = NSAttributedString(string: joined, attributes: [.font: layoutFont])
             let typesetter = CTTypesetterCreateWithAttributedString(plain)
             let ns = joined as NSString
             var wordStarts: [Int] = []
@@ -175,6 +214,12 @@ enum SubtitleRenderer {
             for i in words.indices { lineWords[wordLine[i]].append(i) }
             lineWords.removeAll { $0.isEmpty }
         }
+
+        let zoom = CGFloat(min(s.scale, maxScale(lines: lineWords.count, style: s, canvas: canvas)))
+        let ts = layoutTs * zoom
+        let base = font(s, size: ts)
+        let stroke: CGFloat = s.outline ? ts * 0.14 : 0
+        let pad = ts * 0.35
 
         func attrs(_ i: Int, strokeOnly: Bool) -> [NSAttributedString.Key: Any] {
             var f = base
@@ -230,7 +275,8 @@ enum SubtitleRenderer {
         for l in plain { tw = max(tw, l.width) }
         let heights = fill.indices.map { i in max(fill[i].ascent + fill[i].descent, plain[i].ascent + plain[i].descent) }
         let textH = heights.reduce(0, +) + lineGap * CGFloat(max(0, fill.count - 1))
-        let bw = max(2, min(W, ceil(tw + 2 * pad + stroke)))
+        // Wider than the frame only when zoomed in on purpose; the frame cuts it like any large text.
+        let bw = max(2, ceil(tw + 2 * pad + stroke))
         let bh = max(2, ceil(textH + 2 * pad + stroke))
 
         guard let ctx = CGContext(data: nil, width: Int(bw), height: Int(bh), bitsPerComponent: 8, bytesPerRow: 0,

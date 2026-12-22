@@ -211,17 +211,14 @@ struct SubtitleOverlay: View {
     /// on every step saved it to disk and redrew the editor each time, which made the subtitle stutter.
     @State private var dragStart: (x: Double, y: Double)?
     @State private var livePos: (x: Double, y: Double)?
-    @State private var pinchStart: Double?
-    /// The largest size at which the current subtitle fits the frame, found when the pinch starts.
-    @State private var pinchMax: Double = 16
-    @State private var liveSize: Double?
+    /// Zoom under the fingers: the laid-out subtitle is enlarged as a whole (see `TitleOverlay`), nothing is
+    /// redrawn while the fingers move and line breaks stay.
+    @State private var zoomStart: Double?
+    @State private var zoomMax: Double = 8
+    @State private var liveZoom: Double?
     @State private var rotateStart: Double?
     @State private var liveAngle: Double?
     @State private var twoFingers = false
-    /// The latest sharp picture drawn in the background during a pinch (see `TitleOverlay`): drawing on every
-    /// step took longer than a frame and made the subtitle jump and flicker.
-    @State private var sharp: (size: Double, text: String, active: Int, picture: SubtitleRenderer.Result)?
-    @State private var drawing = false
     /// Once a second finger joins, moving stops until all fingers are lifted (no sliding while resizing).
     @State private var dragLocked = false
     @GestureState private var touching = false
@@ -233,7 +230,7 @@ struct SubtitleOverlay: View {
             s.posXPct = p.x
             s.posPct = p.y
         }
-        if let v = liveSize { s.sizePct = LiveTransform.rounded(v) }
+        if let z = liveZoom { s.scale = z }
         if let a = liveAngle { s.rotDeg = a }
         return s
     }
@@ -242,11 +239,9 @@ struct SubtitleOverlay: View {
         let current = currentText()
         let style = shownStyle
         ZStack {
-            if let current, let drawn = picture(current, style: style) {
-                let r = drawn.0
-                let drawnSize = drawn.1
+            if let current, let r = picture(current, style: style) {
                 Image(decorative: r.image, scale: scale)
-                    .scaleEffect(liveSize.map { $0 / drawnSize } ?? 1)
+                    .scaleEffect(liveZoom.map { $0 / max(0.01, zoomStart ?? 1) } ?? 1)
                     .rotationEffect(.degrees(r.rotation))
                     .overlay(alignment: .top) {
                         if twoFingers { sizeBadge(style).offset(y: -30) }
@@ -270,41 +265,15 @@ struct SubtitleOverlay: View {
 
     private var canvas: CGSize { CGSize(width: size.width * scale, height: size.height * scale) }
 
-    /// The picture to show and the size it was drawn at; while resizing, never drawn here (see `drawSharp`).
-    private func picture(_ current: (text: String, active: Int), style: StyleSettings) -> (SubtitleRenderer.Result, Double)? {
-        let cache = SubtitleImageCache.shared
-        guard liveSize != nil else {
-            return cache.render(current.text, style: style, canvas: canvas, active: current.active).map { ($0, style.sizePct) }
-        }
-        if let s = sharp, s.text == current.text, s.active == current.active {
-            return (SubtitleImageCache.place(s.picture, style: style, canvas: canvas), s.size)
-        }
-        var start = style
-        start.sizePct = ed.style.sizePct
-        return cache.render(current.text, style: start, canvas: canvas, active: current.active).map { ($0, pinchStart ?? start.sizePct) }
-    }
-
-    /// Draws the picture of the size under the fingers in the background, one at a time, until it catches up.
-    private func drawSharp() {
-        guard !drawing, let live = liveSize, let current = currentText() else { return }
-        var s = ed.style
-        s.sizePct = LiveTransform.rounded(live)
-        if let done = sharp, done.size == s.sizePct, done.text == current.text, done.active == current.active { return }
-        drawing = true
-        let canvas = self.canvas
-        Task.detached(priority: .userInitiated) {
-            let r = SubtitleRenderer.render(current.text, style: s, canvas: canvas, active: current.active)
-            await MainActor.run {
-                drawing = false
-                guard liveSize != nil else { return }
-                if let r { sharp = (s.sizePct, current.text, current.active, r) }
-                drawSharp()
-            }
-        }
+    /// The picture to show; while zooming, the one of the zoom before the gesture (enlarged on screen).
+    private func picture(_ current: (text: String, active: Int), style: StyleSettings) -> SubtitleRenderer.Result? {
+        var drawn = style
+        if let z = zoomStart { drawn.scale = z }
+        return SubtitleImageCache.shared.render(current.text, style: drawn, canvas: canvas, active: current.active)
     }
 
     private func sizeBadge(_ s: StyleSettings) -> some View {
-        Text(verbatim: localized("Size %@", String(format: "%.1f", s.sizePct)) + (s.rotDeg != 0 ? " · \(Int(s.rotDeg))°" : ""))
+        Text(verbatim: localized("Scale %d%%", Int((s.scale * 100).rounded())) + (s.rotDeg != 0 ? " · \(Int(s.rotDeg))°" : ""))
             .font(AppFont.semibold(12))
             .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 8)
@@ -345,13 +314,12 @@ struct SubtitleOverlay: View {
                     twoFingers = true
                 }
                 if let m = v.first?.magnification {
-                    if pinchStart == nil {
+                    if zoomStart == nil {
                         let text = currentText()?.text ?? ""
-                        pinchMax = max(2, SubtitleRenderer.fittingSize(text, style: ed.style, canvas: canvas, upTo: 16))
-                        pinchStart = min(ed.style.sizePct, pinchMax)
+                        zoomMax = SubtitleRenderer.maxScale(text, style: ed.style, canvas: canvas)
+                        zoomStart = min(ed.style.scale, zoomMax)
                     }
-                    liveSize = LiveTransform.size(from: pinchStart ?? ed.style.sizePct, magnification: Double(m), in: 2...pinchMax)
-                    drawSharp()
+                    liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: Double(m), upTo: zoomMax)
                 }
                 if let r = v.second?.rotation {
                     if rotateStart == nil { rotateStart = ed.style.rotDeg }
@@ -363,18 +331,13 @@ struct SubtitleOverlay: View {
 
     private func commit() {
         let s = shownStyle
-        // The sharp picture of the final size is kept, so lifting the fingers draws nothing.
-        if let done = sharp, done.size == s.sizePct {
-            SubtitleImageCache.shared.store(done.picture, text: done.text, style: s, canvas: canvas, active: done.active)
-        }
         if s != ed.style { ed.style = s }
         dragStart = nil
         livePos = nil
-        pinchStart = nil
-        liveSize = nil
+        zoomStart = nil
+        liveZoom = nil
         rotateStart = nil
         liveAngle = nil
-        sharp = nil
         twoFingers = false
         dragLocked = false
     }

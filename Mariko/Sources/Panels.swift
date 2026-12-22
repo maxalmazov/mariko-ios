@@ -533,6 +533,9 @@ struct StylePanel: View {
         .padding(.top, 2)
         FineSliderRow(title: localized("Text size (% of frame height)"), range: 2...16, step: 0.1, value: ed.style.sizePct,
                       format: { String(format: "%.1f%%", $0) }) { ed.style.sizePct = $0 }
+        // Scale enlarges the laid-out subtitle without changing its line breaks, like two fingers on the video.
+        FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: ed.style.scale * 100,
+                      format: { String(format: "%.0f%%", $0) }) { ed.style.scale = $0 / 100 }
     }
 
     @ViewBuilder private var color: some View {

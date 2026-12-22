@@ -1,10 +1,7 @@
 import Foundation
 
-/// Size and angle set with two fingers on a text (title or subtitle).
-///
-/// The text is drawn at the size rounded to 0.1, so the preview shows the real line breaks and stays sharp,
-/// and the small remainder is applied as a screen scale, so the text grows smoothly with the fingers and
-/// nothing changes when they are lifted.
+/// Position, zoom and angle set with fingers on a text (title or subtitle), and the size steps of the
+/// size slider.
 enum LiveTransform {
     /// The size under the fingers, before rounding.
     static func size(from start: Double, magnification: Double, in range: ClosedRange<Double>) -> Double {
@@ -20,6 +17,12 @@ enum LiveTransform {
     static func remainder(of size: Double) -> Double {
         let r = rounded(size)
         return r > 0 ? size / r : 1
+    }
+
+    /// The zoom under the fingers: in hundredths (whole percent), within 0.2...`limit`.
+    static func zoom(from start: Double, magnification: Double, upTo limit: Double) -> Double {
+        let z = min(max(0.2, limit), max(0.2, start * magnification))
+        return (z * 100).rounded() / 100
     }
 
     /// The angle after turning by `turn` degrees: within -180...180, whole degrees, snapped to straight near 0.

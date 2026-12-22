@@ -958,6 +958,9 @@ struct StyleSettings: Codable, Equatable {
     var hlColor: UInt32 = 0xFFFFE600
     var outline = true
     var outlineColor: UInt32 = 0xFF000000
+    /// Zoom of the laid-out block, set with two fingers: it enlarges the text without changing its line
+    /// breaks (the size above sets the font and where lines break).
+    var scale: Double = 1
 
     private static let key = "style.current"
     private static let mineKey = "style.mine"
@@ -1001,6 +1004,30 @@ struct StyleSettings: Codable, Equatable {
         family = p.family; bold = p.bold; italic = p.italic
         textColor = p.textColor; boxColor = p.boxColor; boxOpacity = p.boxOpacity
         outline = p.outline; outlineColor = p.outlineColor
+    }
+}
+
+extension StyleSettings {
+    /// Fields missing in older projects and saved styles take their defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = StyleSettings()
+        family = try c.decodeIfPresent(String.self, forKey: .family) ?? d.family
+        bold = try c.decodeIfPresent(Bool.self, forKey: .bold) ?? d.bold
+        italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? d.italic
+        sizePct = try c.decodeIfPresent(Double.self, forKey: .sizePct) ?? d.sizePct
+        posPct = try c.decodeIfPresent(Double.self, forKey: .posPct) ?? d.posPct
+        posXPct = try c.decodeIfPresent(Double.self, forKey: .posXPct) ?? d.posXPct
+        rotDeg = try c.decodeIfPresent(Double.self, forKey: .rotDeg) ?? d.rotDeg
+        maxWidthPct = try c.decodeIfPresent(Double.self, forKey: .maxWidthPct) ?? d.maxWidthPct
+        textColor = try c.decodeIfPresent(UInt32.self, forKey: .textColor) ?? d.textColor
+        boxColor = try c.decodeIfPresent(UInt32.self, forKey: .boxColor) ?? d.boxColor
+        boxOpacity = try c.decodeIfPresent(Double.self, forKey: .boxOpacity) ?? d.boxOpacity
+        hlMode = try c.decodeIfPresent(Int.self, forKey: .hlMode) ?? d.hlMode
+        hlColor = try c.decodeIfPresent(UInt32.self, forKey: .hlColor) ?? d.hlColor
+        outline = try c.decodeIfPresent(Bool.self, forKey: .outline) ?? d.outline
+        outlineColor = try c.decodeIfPresent(UInt32.self, forKey: .outlineColor) ?? d.outlineColor
+        scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? d.scale
     }
 }
 
