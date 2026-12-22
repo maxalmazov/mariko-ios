@@ -56,12 +56,38 @@ jobs:
           tools/install_xcodegen.sh
           ~/.xcodegen/bin/xcodegen generate
 
+      # Building and running are separate steps, so the log shows how long each takes.
+      - name: Build for tests
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          xcodebuild \
+            -project Mariko.xcodeproj \
+            -scheme Mariko \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-tests \
+            -clonedSourcePackagesDirPath .spm \
+            -skipPackagePluginValidation \
+            -showBuildTimingSummary \
+            ONLY_ACTIVE_ARCH=YES \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build-for-testing 2>&1 | tee build-tests.log | grep -E "(error:|\*\* TEST BUILD)" || true
+          echo "Build for tests: $(( $(date +%s) - start )) s"
+          # The slowest build phases, for finding what to speed up next.
+          sed -n '/Build Timing Summary/,$p' build-tests.log | head -40
+          grep -q "\*\* TEST BUILD SUCCEEDED \*\*" build-tests.log
+
       - name: Run unit tests
         run: |
-          for i in $(seq 1 120); do [ -s sim.udid ] && break; sleep 1; done
+          start=$(date +%s)
+          for i in $(seq 1 180); do [ -s sim.udid ] && break; sleep 1; done
+          echo "Waited for the simulator: $(( $(date +%s) - start )) s"
           cat sim.log
           udid=$(cat sim.udid)
-          echo "Simulator ${udid}"
+          xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
+          echo "Simulator ${udid} ready after $(( $(date +%s) - start )) s"
           mkdir -p screens
           export TEST_RUNNER_SCREENS_DIR="$PWD/screens"
           set -o pipefail
@@ -72,10 +98,18 @@ jobs:
             -derivedDataPath build-tests \
             -clonedSourcePackagesDirPath .spm \
             -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            test 2>&1 | tee test.log | grep -E "(✔ Test run|✘|Test run|error:|\*\* TEST)" || true
-          grep -q "\*\* TEST SUCCEEDED \*\*" test.log
+            test-without-building 2>&1 | tee test.log | grep -E "(✔ Test run|✘|Test run|error:|\*\* TEST)" || true
+          echo "Tests: $(( $(date +%s) - start )) s"
+          grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*\|\*\* TEST SUCCEEDED \*\*" test.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-logs
+          path: |
+            build-tests.log
+            test.log
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         if: always()
