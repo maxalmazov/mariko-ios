@@ -30,11 +30,11 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Pick a simulator (in the background)
+      - name: Pick and boot a simulator (in the background)
         run: |
-          # The first simctl call starts CoreSimulator and takes about a minute, so the simulator is picked
-          # while the project is built. It boots after the build: booting during the build made the asset
-          # catalog compiler (which also uses CoreSimulator) wait for the boot.
+          # The first boot of a simulator on a fresh runner takes about five minutes, so it runs during the
+          # build. The asset catalog compiler waits for it (it uses CoreSimulator too), but booting after the
+          # build was slower overall: 9.5 instead of 7.4 minutes.
           nohup bash -c '
             udid=$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
@@ -42,6 +42,7 @@ jobs:
           phones = [d for runtime, items in sorted(devices.items()) if \"iOS\" in runtime for d in items if d[\"name\"].startswith(\"iPhone\")]
           print(phones[-1][\"udid\"])
           ")
+            xcrun simctl boot "$udid" || true
             echo "$udid" > sim.udid
           ' > sim.log 2>&1 < /dev/null &
 
@@ -89,7 +90,6 @@ jobs:
           echo "Waited for the simulator: $(( $(date +%s) - start )) s"
           cat sim.log
           udid=$(cat sim.udid)
-          xcrun simctl boot "$udid" 2>/dev/null || true
           xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
           echo "Simulator ${udid} ready after $(( $(date +%s) - start )) s"
           mkdir -p screens
