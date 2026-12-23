@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 extension Editor {
-    /// "Start over": removes videos, sounds, windows and stickers from the current project (can be undone).
+    /// "Start over": removes videos, sounds, windows, stickers and titles from the current project (can be
+    /// undone). The empty project is saved over the old one, so the old edit does not come back on the next
+    /// launch.
     func clearProjectContent() {
         pause()
         pushUndo()
@@ -10,6 +12,9 @@ extension Editor {
         project.audios = []
         project.overlays = []
         project.stickers = []
+        project.titles = []
+        // The cover shows the old first video; a new one is made when a video is added again.
+        ProjectStore.removeThumbnail(of: project.id)
         resetSelection()
         pos = 0
         clipsChanged()
@@ -20,6 +25,7 @@ extension Editor {
         selectedAudio = nil
         selectedOverlay = nil
         selectedSticker = nil
+        selectedTitle = nil
     }
 }
 

@@ -145,6 +145,10 @@ enum ProjectStore {
     private static func folder(_ id: String) -> URL { dir.appendingPathComponent(id, isDirectory: true) }
     static func thumbURL(_ id: String) -> URL { folder(id).appendingPathComponent("thumb.jpg") }
 
+    static func removeThumbnail(of id: String) {
+        try? FileManager.default.removeItem(at: thumbURL(id))
+    }
+
     /// The project's cover picture, made once in the background.
     static func makeThumbnailIfNeeded(_ p: Project) {
         if !FileManager.default.fileExists(atPath: thumbURL(p.id).path), let c = p.clips.first {
@@ -249,7 +253,7 @@ actor ProjectSaver {
         case written
         /// A newer revision is already on disk.
         case stale
-        /// Projects without video are not saved.
+        /// A project without video that is not on disk yet (a new project with nothing added) is not saved.
         case empty
     }
 
@@ -262,12 +266,17 @@ actor ProjectSaver {
 
     @discardableResult
     func save(_ project: Project, revision: Int) throws -> Outcome {
-        guard !project.clips.isEmpty else { return .empty }
-        if let last = written[project.id], revision <= last { return .stale }
         let folder = directory.appendingPathComponent(project.id, isDirectory: true)
+        let file = folder.appendingPathComponent("project.json")
+        // An emptied project that is already saved is written too: otherwise its old content would open
+        // on the next launch.
+        guard !project.clips.isEmpty || FileManager.default.fileExists(atPath: file.path) else {
+            return .empty
+        }
+        if let last = written[project.id], revision <= last { return .stale }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(project)
-        try data.write(to: folder.appendingPathComponent("project.json"), options: .atomic)
+        try data.write(to: file, options: .atomic)
         written[project.id] = revision
         return .written
     }

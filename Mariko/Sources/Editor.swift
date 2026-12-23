@@ -451,20 +451,25 @@ final class Editor: ObservableObject {
     }
 
     /// Saves the project in the background (see `ProjectSaver`); returns at once.
+    /// A project without video is saved only if it is already on disk (it was emptied with "Start over");
+    /// a new project with nothing added stays out of the list.
     func saveNow() {
-        guard !project.clips.isEmpty else { return }
         saveRevision += 1
         var snapshot = project
         snapshot.position = pos
         snapshot.savedAt = Date()
         let revision = saveRevision
-        ProjectStore.currentID = project.id
+        if !project.clips.isEmpty { ProjectStore.currentID = project.id }
         let previous = pendingSave
         pendingSave = Task { [weak self] in
             await previous?.value
             do {
                 if try await ProjectSaver.shared.save(snapshot, revision: revision) == .written {
-                    ProjectStore.makeThumbnailIfNeeded(snapshot)
+                    if snapshot.clips.isEmpty {
+                        ProjectStore.removeThumbnail(of: snapshot.id)
+                    } else {
+                        ProjectStore.makeThumbnailIfNeeded(snapshot)
+                    }
                 }
             } catch {
                 self?.reportSaveFailure(error)
