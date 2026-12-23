@@ -232,24 +232,24 @@ struct ExportJobTests {
     @Test func theFingerprintFollowsContentAndSettings() {
         let p = TestMedia.project(file: "a.mov", duration: 30)
         let o = ExportOptions(quality: 1080, fps: 30)
-        func print(_ p: Project, _ s: StyleSettings = StyleSettings(), _ o: ExportOptions, version: String = "1") -> String {
+        func hash(_ p: Project, _ o: ExportOptions, style s: StyleSettings = StyleSettings(), version: String = "1") -> String {
             ExportJob.fingerprint(project: p, style: s, options: o, appVersion: version)
         }
-        let base = print(p, o)
-        #expect(print(p, o) == base)
+        let base = hash(p, o)
+        #expect(hash(p, o) == base)
         var same = p
         same.name = "Renamed"
         same.position = 12
         same.savedAt = Date(timeIntervalSince1970: 5)
-        #expect(print(same, o) == base)
+        #expect(hash(same, o) == base)
         var edited = p
         edited.clips[0].volPct = 50
-        #expect(print(edited, o) != base)
+        #expect(hash(edited, o) != base)
         var style = StyleSettings()
         style.sizePct += 1
-        #expect(print(p, style, o) != base)
-        #expect(print(p, ExportOptions(quality: 720, fps: 30)) != base)
-        #expect(print(p, o, version: "2") != base)
+        #expect(hash(p, o, style: style) != base)
+        #expect(hash(p, ExportOptions(quality: 720, fps: 30)) != base)
+        #expect(hash(p, o, version: "2") != base)
     }
 
     @Test func theFingerprintSurvivesSavingAndLoading() throws {
