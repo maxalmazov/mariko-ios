@@ -139,6 +139,33 @@ struct PersistenceTests {
         #expect(try await saver.save(p, revision: 1) == .empty)
     }
 
+    @Test func aClearedProjectAlreadyOnDiskIsSaved() async throws {
+        let (saver, dir) = try makeSaver()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(try await saver.save(project(named: "full"), revision: 1) == .written)
+        var cleared = project(named: "cleared")
+        cleared.clips = []
+        #expect(try await saver.save(cleared, revision: 2) == .written)
+        let data = try Data(contentsOf: dir.appendingPathComponent("p1").appendingPathComponent("project.json"))
+        let saved = try JSONDecoder().decode(Project.self, from: data)
+        #expect(saved.clips.isEmpty)
+        #expect(saved.name == "cleared")
+        // Revision order still holds for empty saves.
+        #expect(try await saver.save(project(named: "late"), revision: 1) == .stale)
+    }
+
+    @Test func aClearedProjectFromAnEarlierLaunchIsSaved() async throws {
+        let (first, dir) = try makeSaver()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await first.save(project(named: "full"), revision: 1)
+        // After a restart the saver knows nothing, but the project is on disk.
+        let second = ProjectSaver(directory: dir)
+        var cleared = project(named: "cleared")
+        cleared.clips = []
+        #expect(try await second.save(cleared, revision: 1) == .written)
+        #expect(try savedName(dir) == "cleared")
+    }
+
     @Test func mediaInUseIncludesSoundAndWindows() {
         var p = TestMedia.project(file: "video.mov", duration: 2)
         p.audios = [AudioTrack(file: "music.m4a", name: "M", duration: 3)]
@@ -223,5 +250,72 @@ struct AudioFxTests {
         abl[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: 32, mData: data)
         fx.process(abl, frames: 4, interleaved: true, channels: 2)
         #expect((0..<8).allSatisfy { data[$0] == 0.5 })
+    }
+}
+
+@Suite("Starting over", .serialized)
+@MainActor
+struct StartOverTests {
+    private func fullProject() -> Project {
+        var p = TestMedia.project(file: "a.mov", duration: 4)
+        p.audios = [AudioTrack(file: "m.m4a", name: "M", duration: 3)]
+        p.stickers = [Sticker(key: "v:star", start: 0, end: 1)]
+        p.titles = [TextTitle(text: "Title", start: 0, end: 2)]
+        return p
+    }
+
+    @Test func startingOverClearsTitlesAndUndoBringsEverythingBack() {
+        let ed = Editor()
+        let p = fullProject()
+        ed.project = p
+        ed.selectedTitle = p.titles[0].id
+        ed.clearProjectContent()
+        #expect(ed.project.clips.isEmpty && ed.project.audios.isEmpty && ed.project.stickers.isEmpty)
+        #expect(ed.project.titles.isEmpty)
+        #expect(ed.selectedTitle == nil)
+        ed.undo()
+        #expect(ed.project.clips.count == 1)
+        #expect(ed.project.audios.count == 1)
+        #expect(ed.project.stickers.count == 1)
+        #expect(ed.project.titles.map(\.text) == ["Title"])
+    }
+
+    @Test func aClearedProjectStaysEmptyAfterARestart() async throws {
+        let ed = Editor()
+        let p = fullProject()
+        defer { ProjectStore.remove(p.id) }
+        ed.project = p
+        ed.saveNow()
+        await ed.waitForSaves()
+        #expect(ProjectStore.load(p.id)?.clips.count == 1)
+        // An old cover must not stay on the empty project.
+        try Data("jpg".utf8).write(to: ProjectStore.thumbURL(p.id))
+
+        ed.clearProjectContent()
+        ed.saveNow()
+        await ed.waitForSaves()
+        let saved = try #require(ProjectStore.load(p.id))
+        #expect(saved.clips.isEmpty && saved.titles.isEmpty && saved.audios.isEmpty && saved.stickers.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: ProjectStore.thumbURL(p.id).path))
+        #expect(ProjectStore.list().contains { $0.id == p.id && $0.clips == 0 && $0.total == 0 })
+
+        // Undo before the restart brings the content back, and it is saved again.
+        ed.undo()
+        ed.saveNow()
+        await ed.waitForSaves()
+        let restored = try #require(ProjectStore.load(p.id))
+        #expect(restored.clips.count == 1)
+        #expect(restored.titles.map(\.text) == ["Title"])
+    }
+
+    @Test func aNewProjectWithNothingAddedIsNotSaved() async {
+        let ed = Editor()
+        let p = Project(name: "New")
+        defer { ProjectStore.remove(p.id) }
+        ed.project = p
+        ed.saveNow()
+        await ed.waitForSaves()
+        #expect(ProjectStore.load(p.id) == nil)
+        #expect(!ProjectStore.list().contains { $0.id == p.id })
     }
 }
