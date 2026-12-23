@@ -125,6 +125,9 @@ struct SegmentedExportTests {
         #expect(n > 48000 * 2)
         let error = (0..<n).reduce(0.0) { $0 + pow(Double(a.sound[$1] - b.sound[$1]), 2) }
         #expect((error / Double(n)).squareRoot() < 0.01)
+        let seams = [20, 40, 60].flatMap { [own[$0 - 1], own[$0]] }.max() ?? 0
+        print("SEGMENTS \(codec.rawValue): \(b.frames.count)/\(a.frames.count) frames, picture difference (of 255) typical \(typical), "
+              + "at seams \(seams), sound samples \(b.sound.count)/\(a.sound.count), sound error \((error / Double(n)).squareRoot())")
 
         // One picture format in the file, so players do not restart the decoder at a joint.
         let track = try #require(try await AVURLAsset(url: joined).loadTracks(withMediaType: .video).first)

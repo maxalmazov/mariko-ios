@@ -110,6 +110,8 @@ jobs:
             -skipPackagePluginValidation \
             test-without-building 2>&1 | tee test.log | grep -E "(✔ Test run|✘|Test run|error:|\*\* TEST)" || true
           echo "Tests: $(( $(date +%s) - start )) s"
+          # Results of the segment experiment (see docs/ease-of-use.md).
+          grep -E "^SEGMENTS|✔ Test (joinedSegments|aSeparateSubtitleTrack)" test.log || true
           grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*\|\*\* TEST SUCCEEDED \*\*" test.log
 
       - uses: actions/upload-artifact@v4

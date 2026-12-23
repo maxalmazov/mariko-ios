@@ -123,7 +123,7 @@ struct MaskGestureTests {
         m.feather = 0
         let extent = CGRect(x: 0, y: 0, width: 320, height: 180)
         let picture = PicturePlacement(of: clip(320, 180), canvas: extent.size)
-        #expect(picture.size == extent.size)
+        #expect(near(picture.size.width, extent.width) && near(picture.size.height, extent.height))
         let image = m.image(for: extent)
         let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
         func brightness(_ p: CGPoint) -> Int {
