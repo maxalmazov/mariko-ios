@@ -69,16 +69,48 @@ struct PhotoModelTests {
         #expect(c.duration == PhotoImporter.defaultDuration)
     }
 
-    @Test func splittingKeepsTheMotionInPlace() {
+    /// Both halves of a split photo must show exactly what the whole photo showed at the same moment.
+    @Test(arguments: [1, 2, 3], [0.7, 2.0, 3.6])
+    func splittingInsideAMotionContinuesIt(kind: Int, cut: Double) {
         var c = PhotoImporter.makeClip(file: "p.jpg", name: "P", size: CGSize(width: 400, height: 300))
-        let before = PhotoMotion.state(of: c.keys, at: 3).scale
-        let tail = c.split(at: 2)
-        #expect(c.keys.allSatisfy { $0.t <= 2.001 })
-        #expect(tail.keys.allSatisfy { $0.t >= -0.001 })
+        c.photoMotion = kind
+        c.keys = PhotoMotion.keys(kind: kind, duration: 4)
+        let whole = c.keys
+        let tail = c.split(at: cut)
         #expect(tail.isPhoto)
-        // The key at the end of the head and the start of the tail come from the original path.
-        #expect(PhotoMotion.state(of: tail.keys, at: 1).scale > 1)
-        #expect(before > 1)
+        for t in stride(from: 0.0, through: 4.0, by: 0.05) {
+            let expected = PhotoMotion.state(of: whole, at: t)
+            let shown = t <= cut ? PhotoMotion.state(of: c.keys, at: t) : PhotoMotion.state(of: tail.keys, at: t - cut)
+            #expect(abs(shown.scale - expected.scale) < 1e-9)
+            #expect(abs(shown.cx - expected.cx) < 1e-9)
+        }
+    }
+
+    @Test func splittingAfterTheMotionKeepsTheReachedView() {
+        var c = PhotoImporter.makeClip(file: "p.jpg", name: "P", size: CGSize(width: 400, height: 300))
+        c.keys = PhotoMotion.keys(kind: 1, duration: 1.5)
+        let tail = c.split(at: 2)
+        #expect(abs(PhotoMotion.state(of: tail.keys, at: 0.5).scale - PhotoMotion.maxZoom) < 1e-9)
+    }
+
+    @Test func splittingTwiceStillContinuesTheMotion() {
+        var c = PhotoImporter.makeClip(file: "p.jpg", name: "P", size: CGSize(width: 400, height: 300))
+        let whole = c.keys
+        var second = c.split(at: 1)
+        let third = second.split(at: 1.5)
+        #expect(abs(PhotoMotion.state(of: second.keys, at: 1).scale - PhotoMotion.state(of: whole, at: 2).scale) < 1e-9)
+        #expect(abs(PhotoMotion.state(of: third.keys, at: 1).scale - PhotoMotion.state(of: whole, at: 3.5).scale) < 1e-9)
+    }
+
+    @MainActor
+    @Test func trimmingASplitPhotoDoesNotRestartItsMotion() {
+        let ed = Editor()
+        var c = PhotoImporter.makeClip(file: "p.jpg", name: "P", size: CGSize(width: 400, height: 300))
+        let whole = c.keys
+        let tail = c.split(at: 2)
+        ed.project.clips = [c, tail]
+        ed.trimClip(1, original: tail, srcStart: tail.srcStart + 0.5, duration: 1.5)
+        #expect(abs(PhotoMotion.state(of: ed.project.clips[1].keys, at: 0.5).scale - PhotoMotion.state(of: whole, at: 3).scale) < 1e-9)
     }
 
     @Test(arguments: 0..<4)

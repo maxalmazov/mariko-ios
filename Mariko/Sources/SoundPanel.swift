@@ -25,6 +25,8 @@ struct SoundPanel: View {
             syncTrackVol()
         }
         .onChange(of: ed.selectedAudio) { _, _ in syncTrackVol() }
+        // Undo moves the slider back too.
+        .onChange(of: ed.project.origVolPct) { _, v in origVol = v }
         .sheet(isPresented: $trackSoundOpen) {
             if let i = ed.selectedAudio { TrackSoundSheet(ed: ed, index: i) }
         }

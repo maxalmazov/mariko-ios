@@ -35,6 +35,7 @@ Select your team under **Signing & Capabilities**, connect your iPhone and press
 ## How it works
 Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same design, fonts and behavior.
 
+- `SegmentedExport.swift`, `ExportJob.swift`: long exports in segments that survive minimizing the app. See `docs/ease-of-use.md` for this, the Video tab layout, volume points, noise reduction and the model download.
 - `Recognizer.swift`: speech recognition. The default engine is GigaAM v3 (Russian, with punctuation) through sherpa-onnx, the same as on Android: the model (about 225 MB) is downloaded once inside the app, then recognition works offline. Silero VAD finds speech, long pieces are cut at their quietest point, and subword tokens are joined into timed words. Apple's built-in recognizer is the fallback and is used for other languages.
 - `Packages/SherpaOnnxKit`: a local Swift package with the prebuilt sherpa-onnx and onnxruntime iOS xcframeworks and the sherpa-onnx Swift API (Apache-2.0).
 - `Composition.swift`: the timeline as an AVFoundation composition with a custom compositor that fits clips into the output frame and draws subtitles with word highlight; audio tracks, volume and ducking through an audio mix.

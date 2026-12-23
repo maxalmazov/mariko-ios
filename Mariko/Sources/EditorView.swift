@@ -68,7 +68,8 @@ struct EditorView: View {
             SoundCheckSheet(ed: ed, issues: $0.issues)
         }
         .fullScreenCover(isPresented: $showProjects) { ProjectsView(ed: ed) }
-        .sheet(isPresented: $showSettings) { SettingsView(ed: ed) }
+        .sheet(isPresented: $showSettings, onDismiss: { ed.startRequestedTour() }) { SettingsView(ed: ed) }
+        .onChange(of: ed.tourRequested) { _, asked in if asked { showSettings = false } }
         .sheet(isPresented: $showTimelineOptions) { TimelineOptionsSheet(ed: ed) }
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
         .sheet(item: $ed.sheet) { ActionSheetView(content: $0) }
@@ -84,7 +85,8 @@ struct EditorView: View {
                 ed.checkURL = nil
             }
         }
-        .overlay { if let w = ed.work { WorkOverlay(work: w) { ed.cancelWork() } } }
+        .overlay { if let w = ed.work { WorkOverlay(work: w) { ed.cancelWorkByUser() } } }
+        .overlay { if let s = ed.tourStep { TourCard(ed: ed, index: s) } }
         .overlay(alignment: .bottom) {
             if let t = ed.toast {
                 MText(t, size: 14)
@@ -119,6 +121,19 @@ struct EditorView: View {
             Button(localized("Cancel"), role: .cancel) { ed.modelOffer = nil }
         } message: {
             Text(verbatim: localized("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."))
+        }
+        .alert(localized("The export was interrupted"), isPresented: Binding(get: { ed.interruptedExport != nil }, set: { if !$0 { ed.interruptedExport = nil } }),
+               presenting: ed.interruptedExport) { job in
+            Button(localized("Continue")) { ed.resumeExport(job) }
+            Button(localized("Later"), role: .cancel) { ed.interruptedExport = nil }
+            Button(localized("Delete the finished part"), role: .destructive) { ed.discardInterruptedExport() }
+        } message: { job in
+            Text(verbatim: localized("%d%% is ready. Go on from this place?", Int((job.progress * 100).rounded(.down))))
+        }
+        // The app was closed while a long export was running.
+        .task {
+            ed.checkInterruptedExport()
+            ed.offerTourIfNew()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -159,13 +174,12 @@ struct EditorView: View {
             .accessibilityLabel(localized("Project: %@", ed.project.name))
             .accessibilityHint(localized("Opens the list of projects"))
             .accessibilityIdentifier("editor.projects")
-            // Same size and weight for every action; the two accent ones are the result actions, as on Android.
+            // Same size and weight for every action; the accent one is the result.
             HStack(spacing: 0) {
                 IconButton(icon: "ic_undo") { ed.undo() }
                     .disabled(!ed.canUndo)
                 IconButton(icon: "ic_redo") { ed.redo() }
                     .disabled(!ed.canRedo)
-                IconButton(icon: "ic_video", tint: Theme.accent) { ed.checkResult() }
                 IconButton(icon: "ic_settings") { showSettings = true }
                 IconButton(icon: "ic_download", tint: Theme.accent, label: localized("Export video")) {
                     guard !ed.project.clips.isEmpty else {
@@ -287,7 +301,9 @@ struct WorkOverlay: View {
                 if work.keepsScreenOn {
                     HStack(alignment: .top, spacing: 8) {
                         MIcon(name: "ic_video", size: 18, tint: Theme.coral)
-                        MText(localized("Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background."),
+                        MText(work.background == .keepProgress
+                              ? localized("Better stay in the app: iOS stops video work in the background. If you leave, the finished part is kept and you can continue.")
+                              : localized("Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background."),
                               size: 12, color: Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                     }

@@ -22,13 +22,16 @@ extension Editor {
     }
 
     func setColor(_ c: ColorAdjust, of target: EffectTarget) {
+        guard c != color(of: target) else { return }
         switch target {
         case .clip: updateClip { $0.color = c }
         case .overlay(let i): updateOverlay(i) { $0.color = c }
         }
     }
 
+    /// Nothing is recorded when the mask stays the same.
     func setMask(_ m: VideoMask, of target: EffectTarget) {
+        guard m != mask(of: target) else { return }
         switch target {
         case .clip: updateClip { $0.mask = m }
         case .overlay(let i): updateOverlay(i) { $0.mask = m }
@@ -81,7 +84,8 @@ struct ColorSheet: View {
     }
 }
 
-/// Mask: shape first, then position, size, rotation, soft edge.
+/// Mask: shape first, then position, size, rotation, soft edge. While it is open the mask can also be
+/// moved, resized and turned with fingers on the video (`MaskHandles`).
 struct MaskSheet: View {
     @ObservedObject var ed: Editor
     let target: EffectTarget
@@ -107,6 +111,7 @@ struct MaskSheet: View {
                     }
                 }
                 if m.isOn {
+                    MText(localized("Move the mask with a finger on the video; resize and turn it with two fingers."), size: 12, color: Theme.text2)
                     slider(localized("Left – right"), \.cx, 0...1)
                     slider(localized("Up – down"), \.cy, 0...1)
                     if m.kind != 3 {
@@ -125,10 +130,19 @@ struct MaskSheet: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
+        // Low enough to leave the video above it free for fingers.
+        .presentationDetents([Self.low, .medium, .large])
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        .onAppear { m = ed.mask(of: target) }
+        .onAppear {
+            m = ed.mask(of: target)
+            ed.maskTarget = target
+        }
+        .onDisappear { ed.maskTarget = nil }
+        // Fingers on the video and Undo change the mask too.
+        .onChange(of: ed.mask(of: target)) { _, now in m = now }
     }
+
+    private static let low = PresentationDetent.height(300)
 
     private func slider(_ title: String, _ key: WritableKeyPath<VideoMask, Double>, _ range: ClosedRange<Double>) -> some View {
         SliderRow(title: title, range: range, step: 0.01, value: Binding(get: { m[keyPath: key] }, set: { m[keyPath: key] = $0 }),

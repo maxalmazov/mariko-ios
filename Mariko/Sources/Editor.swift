@@ -3,6 +3,7 @@ import Combine
 import PhotosUI
 import SwiftUI
 import UIKit
+import os
 
 enum Panel: Hashable {
     case video, captions, style, sound, overlay, filters, stickers, titles
@@ -27,6 +28,8 @@ struct WorkProgress: Equatable {
     enum BackgroundPolicy: Equatable {
         /// GPU / video encoder work that iOS stops in the background: cancel it cleanly.
         case cancel
+        /// Like `cancel`, but the finished part is kept and offered again on return (a long export).
+        case keepProgress
         /// CPU or network work: keep going within the background time iOS allows.
         case finishIfPossible
     }
@@ -48,6 +51,8 @@ struct WorkProgress: Equatable {
         self.background = background ?? (keepsScreenOn ? .cancel : .finishIfPossible)
     }
 }
+
+private let exportLog = Logger(subsystem: "com.mtarasyuk.mariko", category: "export")
 
 /// Editor state: the project, playback, selection and every editing action.
 @MainActor
@@ -92,6 +97,12 @@ final class Editor: ObservableObject {
     /// Changes when the composition is rebuilt (forces the stage to refresh).
     @Published var compositionVersion = 0
     @Published var checkURL: URL?
+    /// The step of the introduction on screen, if any.
+    @Published var tourStep: Int?
+    /// The user asked for the introduction in the settings.
+    @Published var tourRequested = false
+    /// A long export that was interrupted and can go on from where it stopped.
+    @Published var interruptedExport: ExportJob?
     /// A finished export, offered for sharing or saving to Files.
     @Published var exported: ExportedVideo? { didSet { if let exported { exportedFile = exported.url } } }
     /// Kept apart from `exported`: the sheet clears that binding before its dismiss handler runs.
@@ -103,6 +114,8 @@ final class Editor: ObservableObject {
     /// Selected sticker id, and the stickers panel tab (0 settings, 1 library) and pack.
     @Published var selectedSticker: UUID?
     @Published var selectedTitle: UUID?
+    /// The picture whose mask is being edited: its outline is shown over the preview.
+    @Published var maskTarget: EffectTarget?
     @Published var stickerTab = 1
     @Published var stickerPack = 1
     /// Filters panel: color or style tab, and "apply to all parts".
@@ -576,11 +589,13 @@ final class Editor: ObservableObject {
         resetState()
         pos = min(p.position, p.total)
         rebuild()
+        checkInterruptedExport()
     }
 
     func deleteProject(_ id: String) {
         let wasCurrent = id == project.id
         ProjectStore.remove(id)
+        if ExportJobStore.shared.load()?.projectID == id { discardInterruptedExport() }
         if wasCurrent {
             project = Project(name: ProjectStore.defaultName(), aspectIdx: prefs.aspectIdx, quality: prefs.quality, fps: prefs.fps)
             resetState()
@@ -823,6 +838,8 @@ final class Editor: ObservableObject {
     }
 
     func setAspect(_ idx: Int) {
+        guard idx != project.aspectIdx else { return }
+        pushUndo()
         project.aspectIdx = idx
         clipsChanged()
     }
@@ -832,7 +849,11 @@ final class Editor: ObservableObject {
         guard project.clips.indices.contains(index) else { return }
         var c = original
         c.trim(srcStart: srcStart, duration: duration)
-        if c.isPhoto {
+        if original.continuesPhotoMotion {
+            // A piece of a longer motion stays where it was in time.
+            let shift = srcStart - original.srcStart
+            c.keys = original.keys.map { var k = $0; k.t -= shift; return k }
+        } else if c.isPhoto {
             // The motion keeps its preset over the new length.
             c.keys = PhotoMotion.keys(kind: c.photoMotion, duration: min(c.photoMotionDuration ?? c.duration, c.duration))
         }
@@ -1113,11 +1134,14 @@ final class Editor: ObservableObject {
     // MARK: - Sound
 
     func setOrigVolume(_ v: Double) {
+        guard v != project.origVolPct else { return }
+        pushUndo()
         project.origVolPct = v
         scheduleAutosave()
     }
 
     func setVideoFx(_ k: Int) {
+        guard k != project.videoFx else { return }
         pushUndo()
         project.videoFx = k
         clipsChanged()
@@ -1163,8 +1187,12 @@ final class Editor: ObservableObject {
 
     func updateTrack(_ i: Int, rebuildPlayer: Bool = true, undo: Bool = true, _ change: (inout AudioTrack) -> Void) {
         guard project.audios.indices.contains(i) else { return }
+        // A slider put back where it was changes nothing and makes no Undo step.
+        var changed = project.audios[i]
+        change(&changed)
+        guard changed != project.audios[i] else { return }
         if undo { pushUndo() }
-        change(&project.audios[i])
+        project.audios[i] = changed
         clipsChanged(rebuildPlayer: rebuildPlayer)
     }
 
@@ -1313,6 +1341,8 @@ final class Editor: ObservableObject {
     func export(options: ExportOptions, aspect: Int) {
         let quality = options.quality, fps = options.fps, compression = options.compression
         pause()
+        // The format is the only choice of this window that changes the edit itself.
+        if project.aspectIdx != aspect { pushUndo() }
         project.quality = quality
         project.fps = fps
         project.subtitleExport = options.subtitles
@@ -1323,11 +1353,33 @@ final class Editor: ObservableObject {
         }
         saveNow()
         prefs.compression = compression
+        startExport(options)
+    }
+
+    /// Renders the project as it is now. A long video is made in segments that survive an interruption.
+    private func startExport(_ options: ExportOptions) {
         let p = project
         let st = style
-        runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true)) { [weak self] report in
-            let url = try await Exporter.export(project: p, style: st, options: options) { f in
-                report.fraction(f)
+        let long = SegmentedExporter.isUseful(for: p)
+        interruptedExport = nil
+        // What an interrupted export of this project left is of no use once it is exported in one go.
+        if !long, ExportJobStore.shared.load()?.projectID == p.id { ExportJobStore.shared.clear() }
+        runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true,
+                             background: long ? .keepProgress : .cancel)) { [weak self] report in
+            var made: URL?
+            if long {
+                do {
+                    made = try await SegmentedExporter.export(project: p, style: st, options: options) { report.fraction($0) }
+                } catch Exporter.ExportError.joinFailed(let reason) {
+                    // The user still gets the video, only without the safety of segments.
+                    exportLog.error("Segments could not be joined: \(reason, privacy: .public)")
+                }
+            }
+            let url: URL
+            if let made {
+                url = made
+            } else {
+                url = try await Exporter.export(project: p, style: st, options: options) { report.fraction($0) }
             }
             report.message(localized("Saving to Photos…"))
             var saved = true
@@ -1341,6 +1393,40 @@ final class Editor: ObservableObject {
         }
     }
 
+    /// Offers to go on with an export that was interrupted, if it still fits the open project. An export of a
+    /// project that changed since then is deleted: its finished part shows the old content.
+    func checkInterruptedExport() {
+        guard work == nil, exported == nil, let job = ExportJobStore.shared.load(), job.projectID == project.id else { return }
+        guard job.fingerprint == ExportJob.fingerprint(project: project, style: style, options: job.options) else {
+            ExportJobStore.shared.clear()
+            interruptedExport = nil
+            showToast(localized("The project changed after the export was interrupted. Start the export again."))
+            return
+        }
+        guard !job.finished.isEmpty else {
+            ExportJobStore.shared.clear()
+            return
+        }
+        interruptedExport = job
+    }
+
+    func resumeExport(_ job: ExportJob) {
+        pause()
+        startExport(job.options)
+    }
+
+    func discardInterruptedExport() {
+        interruptedExport = nil
+        ExportJobStore.shared.clear()
+    }
+
+    /// The user pressed "Cancel": unlike an interruption, nothing is kept.
+    func cancelWorkByUser() {
+        let keeps = work?.background == .keepProgress
+        cancelWork()
+        if keeps { discardInterruptedExport() }
+    }
+
     /// Deletes the exported file once the result window is closed (it is in Photos or was shared).
     func discardExport() {
         if let url = exportedFile { try? FileManager.default.removeItem(at: url) }
@@ -1348,14 +1434,18 @@ final class Editor: ObservableObject {
         exported = nil
     }
 
-    /// Quick 480p draft render with the export code, then playback.
-    func checkResult() {
+    /// Quick 480p draft render with the export code and the choices of the export window, then playback.
+    /// The project itself is not changed.
+    func checkResult(aspect: Int, burnsSubtitles: Bool) {
         guard !project.clips.isEmpty else {
             showToast(localized("Add a video first"))
             return
         }
         pause()
-        let p = project
+        var draft = project
+        draft.aspectIdx = aspect
+        draft.burn = burnsSubtitles
+        let p = draft
         let st = style
         runWork(WorkProgress(title: localized("Check: draft preview"), fraction: 0, background: .cancel)) { [weak self] report in
             let url = try await Exporter.export(project: p, style: st, quality: 480, fps: 24) { f in
@@ -1444,6 +1534,10 @@ extension Editor {
         case .cancel:
             backgroundInterruption = localized("\"%@\" stopped because the app was minimized. Start it again.", w.title)
             cancelWork()
+        case .keepProgress:
+            exportLog.info("Export interrupted; background GPU supported: \(BackgroundGPU.isSupported, privacy: .public)")
+            backgroundInterruption = localized("\"%@\" stopped because the app was minimized. Start it again.", w.title)
+            cancelWork()
         case .finishIfPossible:
             guard backgroundTask == .invalid else { return }
             backgroundTask = UIApplication.shared.beginBackgroundTask(withName: w.title) { [weak self] in
@@ -1461,9 +1555,11 @@ extension Editor {
 
     func enterForeground() {
         endBackgroundTask()
+        checkInterruptedExport()
         if let message = backgroundInterruption {
             backgroundInterruption = nil
-            showToast(message)
+            // The offer to go on says it already.
+            if interruptedExport == nil { showToast(message) }
         }
     }
 

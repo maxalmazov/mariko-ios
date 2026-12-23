@@ -209,7 +209,6 @@ struct IconButton: View {
         case "ic_redo": return localized("Redo")
         case "ic_download": return localized("Export video")
         case "ic_more": return localized("Actions")
-        case "ic_video": return localized("Check: draft preview")
         case "ic_play": return localized("Play")
         case "ic_pause": return localized("Pause")
         default: return icon.replacingOccurrences(of: "ic_", with: "")

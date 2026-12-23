@@ -25,6 +25,16 @@ struct SpeechSource: Sendable {
         map = clip.timeMap
     }
 
+    /// A plain range of a file at its own speed.
+    init(url: URL, srcStart: Double, srcSpan: Double) {
+        self.url = url
+        self.srcStart = srcStart
+        self.srcSpan = srcSpan
+        speed = 1
+        length = srcSpan
+        map = TimeMap(srcStart: srcStart, span: srcSpan, duration: srcSpan, speed: 1, curve: [])
+    }
+
     init(track: AudioTrack) {
         url = track.url
         srcStart = track.srcStart
@@ -106,13 +116,18 @@ enum Recognizer {
 
     /// Loudness in dB of every 20 ms window of the whole source, read in a stream (for finding pauses).
     static func energy20ms(_ src: SpeechSource) throws -> (db: [Float], samples: Int) {
+        try energy20ms(src, from: src.srcStart, span: src.srcSpan)
+    }
+
+    /// Loudness in dB of every 20 ms window of a piece of the source.
+    static func energy20ms(_ src: SpeechSource, from: Double, span: Double) throws -> (db: [Float], samples: Int) {
         let win = 320
         var db: [Float] = []
-        db.reserveCapacity(Int(src.srcSpan * 50) + 50)
+        db.reserveCapacity(Int(max(0, span) * 50) + 50)
         var sum: Float = 0
         var k = 0
         var total = 0
-        try stream16k(src, from: src.srcStart, span: src.srcSpan) { b in
+        try stream16k(src, from: from, span: span) { b in
             total += b.count
             for v in b {
                 sum += v * v

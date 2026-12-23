@@ -36,10 +36,10 @@ struct LocalizationTests {
         #expect(!allRussianTexts.contains { $0.contains(old) })
     }
 
-    @Test func noGenericMoreLabels() {
-        // "Ещё" as a menu label: at the start of a text or as «Ещё».
+    /// The Video tab has one "Ещё" button with titled groups behind it; no other label may be so vague.
+    @Test func onlyTheVideoTabHasAMoreButton() {
         let more = "\u{415}\u{449}\u{451}"
-        #expect(!allRussianTexts.contains { $0.hasPrefix(more) || $0.contains("\u{AB}" + more + "\u{BB}") })
-        #expect(!allRussianTexts.isEmpty)
+        #expect(localized("More") == more)
+        #expect(allRussianTexts.filter { $0.hasPrefix(more) } == [more])
     }
 }

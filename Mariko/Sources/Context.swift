@@ -54,41 +54,16 @@ struct ContextBar: View {
     }
 }
 
-/// A titled group of actions shown as a grid of equal tiles. Used in panels instead of a generic
-/// overflow menu: every action stays visible under a heading that says what it is about.
+/// A titled group of actions as a grid of equal tiles.
 struct ToolGroup: View {
     let title: String
     let actions: [ContextAction]
-
-    private let columns = [GridItem(.adaptive(minimum: 76, maximum: 120), spacing: 6)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             SectionLabel(text: title)
                 .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                ForEach(actions) { a in
-                    Button(action: a.perform) {
-                        VStack(spacing: 4) {
-                            MIcon(name: a.icon, size: 22, tint: a.danger ? Theme.danger : Theme.text)
-                            Text(verbatim: a.label)
-                                .font(AppFont.regular(12))
-                                .foregroundStyle(a.danger ? Theme.danger : Theme.text)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 62)
-                        .padding(.horizontal, 4)
-                        .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
-                        .opacity(a.enabled ? 1 : Metrics.disabledOpacity)
-                    }
-                    .buttonStyle(PressStyle())
-                    .disabled(!a.enabled)
-                    .accessibilityLabel(a.label)
-                    .accessibilityIdentifier("action.\(a.id)")
-                }
-            }
+            ActionGrid(actions: actions)
         }
     }
 }
@@ -230,6 +205,7 @@ extension AudioTrack {
         tail.srcStart = srcStart + local
         tail.duration = duration - local
         tail.loop = false
+        tail.volumeKeys = volumeKeys.map { VolumeKey(t: $0.t - local, pct: $0.pct) }
         tail.cues = cues.filter { $0.end > local }.map { q in
             var t = q.shifted(by: -local)
             t.start = max(0, t.start)

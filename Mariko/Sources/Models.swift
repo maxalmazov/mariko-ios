@@ -157,6 +157,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var reframe: [ReframeKey] = []
     var reframeOn = false
     var reframeOffset: Double = 0
+    /// Volume points of the part's sound, in seconds of the source file (see `ClipVolume.swift`).
+    var volumeKeys: [VolumeKey] = []
 
     init(file: String, name: String, duration: Double, srcStart: Double, srcDuration: Double,
          dispW: Double, dispH: Double, hasAudio: Bool) {
@@ -205,6 +207,7 @@ struct Clip: Codable, Identifiable, Equatable {
         mask = try c.decodeIfPresent(VideoMask.self, forKey: .mask) ?? VideoMask()
         stabilization = try c.decodeIfPresent([StabKey].self, forKey: .stabilization) ?? []
         stabStrength = try c.decodeIfPresent(Double.self, forKey: .stabStrength) ?? 0.8
+        volumeKeys = try c.decodeIfPresent([VolumeKey].self, forKey: .volumeKeys) ?? []
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -252,9 +255,10 @@ struct Clip: Codable, Identifiable, Equatable {
         }
         cues = head
         n.cues = tail
-        // Motion keys follow their moment: the tail's start becomes its time zero.
-        n.keys = keys.filter { $0.t >= local - 0.001 }.map { var k = $0; k.t -= local; return k }
-        keys = keys.filter { $0.t <= local + 0.001 }
+        // Both halves keep the keys around the cut, even those now outside their length: the eased curve
+        // between two keys then stays the same curve, so the motion goes on without a jump or a stop.
+        n.keys = Motion.keys(keys, in: local...Double.infinity).map { var k = $0; k.t -= local; return k }
+        keys = Motion.keys(keys, in: -Double.infinity...local)
         // The transition stays before the first part only.
         n.trans = 0
         duration = local
@@ -397,6 +401,8 @@ struct AudioTrack: Codable, Identifiable, Equatable {
         start += d
         srcStart += d
         duration -= d
+        // The points stay on the sound; those before the new start still shape the volume after it.
+        volumeKeys = volumeKeys.map { VolumeKey(t: $0.t - d, pct: $0.pct) }
         cues = cues.compactMap { cue in
             var q = cue.shifted(by: -d)
             q.id = cue.id
@@ -450,6 +456,13 @@ enum Motion {
             }
         }
         return state(last)
+    }
+
+    /// The keys that decide the state during `range`: those inside it and the nearest one on each side.
+    static func keys(_ keys: [MotionKey], in range: ClosedRange<Double>) -> [MotionKey] {
+        let first = keys.lastIndex { $0.t <= range.lowerBound } ?? 0
+        let last = keys.firstIndex { $0.t >= range.upperBound } ?? keys.count - 1
+        return first <= last ? Array(keys[first...last]) : []
     }
 
     /// Writes `state` as a key at `t` (clamped to 0...length); a key closer than 0.1 s is updated instead.
@@ -1178,6 +1191,8 @@ struct AppPrefs: Codable, Equatable {
     var workspace = Workspace.normal
     /// Moved and trimmed edges stick to nearby edges, subtitles and the playhead.
     var snapping = true
+    /// The introduction was shown or skipped.
+    var tourSeen = false
 
     init() {}
 
@@ -1198,6 +1213,8 @@ struct AppPrefs: Codable, Equatable {
         collapsedLanes = try c.decodeIfPresent(Set<TimelineLane>.self, forKey: .collapsedLanes) ?? d.collapsedLanes
         workspace = try c.decodeIfPresent(Workspace.self, forKey: .workspace) ?? d.workspace
         snapping = try c.decodeIfPresent(Bool.self, forKey: .snapping) ?? d.snapping
+        // Settings saved before the introduction existed belong to somebody who knows the app.
+        tourSeen = try c.decodeIfPresent(Bool.self, forKey: .tourSeen) ?? true
     }
 
     private static let key = "app.prefs"

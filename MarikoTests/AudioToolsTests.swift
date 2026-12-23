@@ -57,7 +57,8 @@ struct AudioEnvelopeTests {
     }
 
     @Test func videoPartsGetTheirOwnVolume() {
-        let ramps = AudioEnvelope.videoRamps(parts: [(0, 2, 1), (2, 4, 0.5), (4, 6, 0.5)], muted: [(4.5, 5)], base: 0.8)
+        let ramps = AudioEnvelope.videoRamps(parts: [(0.0, 2.0, 1.0), (2, 4, 0.5), (4, 6, 0.5)].map { VideoSoundPart(start: $0.0, end: $0.1, volume: $0.2) },
+                                             muted: [(4.5, 5)], base: 0.8)
         #expect(ramps.first?.from == 0.8)
         #expect(ramps.contains { $0.start == 2 && abs($0.to - 0.4) < 1e-9 && $0.end - $0.start < 0.05 })
         #expect(ramps.contains { $0.start == 4.5 && $0.to == 0 })

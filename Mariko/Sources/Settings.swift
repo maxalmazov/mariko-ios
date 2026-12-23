@@ -70,6 +70,12 @@ enum AppInfo {
         for u in (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? [] {
             try? FileManager.default.removeItem(at: u)
         }
+        ExportJobStore.shared.clear()
+    }
+
+    /// Temporary files and the finished part of an interrupted export.
+    static var temporaryBytes: Int64 {
+        size(of: FileManager.default.temporaryDirectory) + size(of: ExportJobStore.shared.directory)
     }
 }
 
@@ -94,7 +100,7 @@ struct SettingsView: View {
                         row(.export, localized("Video export"), "\(qualityName(ed.prefs.quality)) · " + localized("%d fps", ed.prefs.fps))
                         row(.look, localized("App appearance"), localized(Theme.themeNames[Theme.index]))
                         row(.style, localized("Subtitle style"), localized("Reset the style to the standard one"))
-                        row(.storage, localized("Memory and project"), localized("Temporary files: %@", AppInfo.mb(AppInfo.size(of: FileManager.default.temporaryDirectory))))
+                        row(.storage, localized("Memory and project"), localized("Temporary files: %@", AppInfo.mb(AppInfo.temporaryBytes)))
                         row(.about, localized("About"), localized("Version, how to use, license"))
                     }
                     .padding(.horizontal, 16)
@@ -417,7 +423,7 @@ struct SettingsPage: View {
     }
 
     private func measure() {
-        tempSize = AppInfo.size(of: FileManager.default.temporaryDirectory)
+        tempSize = AppInfo.temporaryBytes
         mediaSize = AppInfo.size(of: MediaStore.dir)
     }
 
@@ -440,6 +446,8 @@ struct SettingsPage: View {
                 ActionChip(icon: "ic_list", label: localized("License")) { path.append(.license) }
                     .fixedSize()
             }
+            ActionChip(icon: "ic_play", label: localized("Show the introduction")) { ed.tourRequested = true }
+            .fixedSize()
         }
     }
 }

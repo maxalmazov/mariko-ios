@@ -16,6 +16,8 @@ struct VideoPanel: View {
     @State private var clipVolumeOpen = false
     @State private var speedCurveOpen = false
     @State private var effect: ClipEffect?
+    @State private var moreOpen = false
+    @State private var transcriptOpen = false
 
     private enum ClipEffect: String, Identifiable {
         case color, mask, stabilize
@@ -24,36 +26,22 @@ struct VideoPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let i = ed.selectedClipIndex, ed.project.clips[i].isPhoto {
+            if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
-                let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
-                PhotoControls(ed: ed, clip: c, index: i, cropOpen: $cropOpen, onEffect: { effect = ClipEffect(rawValue: $0) }) {
-                    transitionSheet(c, title: transTitle)
+                MText(partTitle(c, i), size: 12, color: Theme.text2)
+                    .lineLimit(1)
+                    .accessibilityLabel(localized("Selected: %@", partTitle(c, i)))
+                ActionGrid(actions: PartActionLayout.main(isPhoto: c.isPhoto).map { contextAction($0, c, i) } + [
+                    ContextAction(id: "more", icon: "ic_list", label: localized("More")) { moreOpen = true },
+                ])
+                if c.isPhoto {
+                    PhotoControls(ed: ed, clip: c)
+                } else {
+                    MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
+                        .padding(.top, 4)
                 }
-                addPhotoRow
-            } else if let i = ed.selectedClipIndex {
-                let c = ed.project.clips[i]
-                ContextBar(title: localized("Part %d of %d", i + 1, ed.project.clips.count) + " · " + TimeFmt.clock(c.duration)
-                           + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + localized("(frame cropped)") : "")
-                           + (c.hasAudio ? "" : " · " + localized("no sound")),
-                           actions: videoActions(c, i))
-                // Everything that used to sit behind a generic menu, grouped by what it changes.
-                ToolGroup(title: localized("Picture"), actions: pictureActions(c))
-                ToolGroup(title: localized("Speech"), actions: [
-                    ContextAction(id: "pauses", icon: "ic_cut", label: localized("Cut pauses")) { pausesSheet() },
-                    ContextAction(id: "fillers", icon: "ic_text", label: localized("Remove filler words")) { fillers = ed.fillerChoice() },
-                ])
-                ToolGroup(title: localized("Order"), actions: [
-                    ContextAction(id: "left", icon: "ic_back", label: localized("Move left"), enabled: i > 0) { ed.moveClip(-1) },
-                    ContextAction(id: "right", icon: "ic_forward", label: localized("Move right"), enabled: i < ed.project.clips.count - 1) {
-                        ed.moveClip(1)
-                    },
-                    ContextAction(id: "freeze", icon: "ic_pause", label: localized("Freeze frame")) { ed.freezeFrame() },
-                ])
                 ActionChip(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
                     .padding(.top, 6)
-                MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
-                    .padding(.top, 4)
                 addPhotoRow
             } else {
                 MText(localized("No video yet."), size: 14, color: Theme.text2)
@@ -61,6 +49,15 @@ struct VideoPanel: View {
                 addPhotoRow
             }
         }
+        .sheet(isPresented: $moreOpen) {
+            if let i = ed.selectedClipIndex {
+                let c = ed.project.clips[i]
+                MoreActionsSheet(groups: PartActionLayout.more(isPhoto: c.isPhoto).map { g in
+                    (title: g.group.title, actions: g.actions.map { contextAction($0, c, i) })
+                })
+            }
+        }
+        .sheet(isPresented: $transcriptOpen) { TranscriptSheet(ed: ed) }
         .sheet(isPresented: $reframeOpen) { ReframeSheet(ed: ed) }
         .sheet(isPresented: $clipVolumeOpen) { ClipVolumeSheet(ed: ed) }
         .sheet(isPresented: $speedCurveOpen) { SpeedCurveSheet(ed: ed) }
@@ -113,36 +110,41 @@ struct VideoPanel: View {
         ])
     }
 
-    /// The contextual actions of a video part: the everyday ones.
-    private func videoActions(_ c: Clip, _ i: Int) -> [ContextAction] {
-        let transTitle = i == 0 ? localized("Appearance") : localized("Transition before the part")
-        return [
-            ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitClip() },
-            ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", c.speedCurve.count >= 2 ? "∿" : SpeedFmt.label(c.speed))) {
-                speedSheet(c.speed)
-            },
-            ContextAction(id: "volume", icon: "ic_volume", label: localized("Volume %d%%", Int(c.volPct)), enabled: c.hasAudio) {
-                clipVolumeOpen = true
-            },
-            ContextAction(id: "frame", icon: "ic_crop", label: localized(c.hasCrop ? "Frame: changed" : "Frame")) { cropOpen = true },
-            ContextAction(id: "transition", icon: "ic_video",
-                          label: c.trans == 0 ? localized("Transition") : localized(Transitions.names[c.trans])) { transitionSheet(c, title: transTitle) },
-            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
-            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteClip() },
-        ]
+    private func partTitle(_ c: Clip, _ i: Int) -> String {
+        let size = TimeFmt.clock(c.duration) + " · \(Int(c.effW))×\(Int(c.effH))" + (c.hasCrop ? " " + localized("(frame cropped)") : "")
+        if c.isPhoto { return localized("Photo, part %d of %d", i + 1, ed.project.clips.count) + " · " + size }
+        return localized("Part %d of %d", i + 1, ed.project.clips.count) + " · " + size + (c.hasAudio ? "" : " · " + localized("no sound"))
     }
 
-    /// Picture tools of a video part.
-    private func pictureActions(_ c: Clip) -> [ContextAction] {
-        [
-            ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
-            ContextAction(id: "color", icon: "ic_filter", label: localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color },
-            ContextAction(id: "mask", icon: "ic_crop", label: localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask },
-            ContextAction(id: "stabilize", icon: "ic_video", label: localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) {
-                effect = .stabilize
-            },
-            ContextAction(id: "reframe", icon: "ic_crop", label: localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true },
-        ]
+    /// The button of one action for part `i`.
+    private func contextAction(_ action: PartAction, _ c: Clip, _ i: Int) -> ContextAction {
+        func make(_ icon: String, _ label: String, danger: Bool = false, enabled: Bool = true, _ run: @escaping () -> Void) -> ContextAction {
+            ContextAction(id: action.rawValue, icon: icon, label: label, danger: danger, enabled: enabled, perform: run)
+        }
+        switch action {
+        case .split: return make("ic_cut", localized("Split")) { ed.splitClip() }
+        case .speed:
+            return make("ic_speed", localized("Speed %@", c.speedCurve.count >= 2 ? "∿" : SpeedFmt.label(c.speed))) { speedSheet(c.speed) }
+        case .volume: return make("ic_volume", localized("Volume %d%%", Int(c.volPct)), enabled: c.hasAudio) { clipVolumeOpen = true }
+        case .frame: return make("ic_crop", localized(c.hasCrop ? "Frame: changed" : "Frame")) { cropOpen = true }
+        case .filters: return make("ic_filter", localized("Filters")) { ed.panel = .filters }
+        case .duplicate: return make("ic_overlay", localized("Duplicate")) { ed.duplicateClip() }
+        case .delete: return make("ic_delete", localized("Delete"), danger: true) { ed.deleteClip() }
+        case .color: return make("ic_filter", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color }
+        case .mask: return make("ic_crop", localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask }
+        case .stabilize: return make("ic_video", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { effect = .stabilize }
+        case .reframe: return make("ic_crop", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true }
+        case .pauses: return make("ic_cut", localized("Cut pauses")) { pausesSheet() }
+        case .fillers: return make("ic_text", localized("Remove filler words")) { fillers = ed.fillerChoice() }
+        case .transcript: return make("ic_text", localized("Edit by text"), enabled: ed.cueCount > 0) { transcriptOpen = true }
+        case .soundCheck: return make("ic_check", localized("Check the sound")) { ed.checkSound() }
+        case .left: return make("ic_back", localized("Move left"), enabled: i > 0) { ed.moveClip(-1) }
+        case .right: return make("ic_forward", localized("Move right"), enabled: i < ed.project.clips.count - 1) { ed.moveClip(1) }
+        case .freeze: return make("ic_pause", localized("Freeze frame")) { ed.freezeFrame() }
+        case .transition:
+            let title = i == 0 ? localized("Appearance") : localized("Transition before the part")
+            return make("ic_video", c.trans == 0 ? localized("Transition") : localized(Transitions.names[c.trans])) { transitionSheet(c, title: title) }
+        }
     }
 
     private func transitionSheet(_ c: Clip, title: String) {
@@ -714,24 +716,9 @@ struct OverlayPanel: View {
 struct PhotoControls: View {
     @ObservedObject var ed: Editor
     let clip: Clip
-    let index: Int
-    @Binding var cropOpen: Bool
-    var onEffect: (String) -> Void = { _ in }
-    let onTransition: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MText(localized("Photo, part %d of %d", index + 1, ed.project.clips.count) + " · " + TimeFmt.clock(clip.duration)
-                  + " · \(Int(clip.effW))×\(Int(clip.effH))", size: 13, color: Theme.text2)
-            ContextBar(title: localized("Photo"), actions: [
-                ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitClip() },
-                ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateClip() },
-                ContextAction(id: "frame", icon: "ic_crop", label: localized("Frame")) { cropOpen = true },
-                ContextAction(id: "filters", icon: "ic_filter", label: localized("Filters")) { ed.panel = .filters },
-                ContextAction(id: "color", icon: "ic_filter", label: localized("Adjust")) { onEffect("color") },
-                ContextAction(id: "mask", icon: "ic_crop", label: localized("Mask")) { onEffect("mask") },
-                ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteClip() },
-            ])
             PhotoLengthSliders(ed: ed, clip: clip).id(clip.id)
             MText(localized("Fit"), size: 13, color: Theme.text2)
             HStack(spacing: 8) {
@@ -747,11 +734,6 @@ struct PhotoControls: View {
                         }
                     }
                 }
-            }
-            HStack(spacing: 8) {
-                ActionChip(icon: "ic_video", label: localized("Transition: %@", localized(Transitions.names[clip.trans])), action: onTransition)
-                IconButton(icon: "ic_back", label: localized("Move left")) { ed.moveClip(-1) }
-                IconButton(icon: "ic_forward", label: localized("Move right")) { ed.moveClip(1) }
             }
         }
     }

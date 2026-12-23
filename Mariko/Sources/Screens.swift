@@ -340,6 +340,13 @@ struct ExportSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            ActionChip(icon: "ic_play", label: localized("Quick check in 480p")) {
+                dismiss()
+                let aspect = a, burned = subtitles.burns
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ed.checkResult(aspect: aspect, burnsSubtitles: burned) }
+            }
+            .accessibilityHint(localized("Makes a small draft to watch before saving"))
+            .accessibilityIdentifier("export.check")
             PrimaryButton(label: localized("Save"), fullWidth: true) {
                 dismiss()
                 ed.export(options: ExportOptions(quality: qualities[q], fps: fpsValues[f], compression: c, codec: codec,

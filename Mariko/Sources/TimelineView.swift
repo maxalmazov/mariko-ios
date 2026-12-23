@@ -316,6 +316,26 @@ struct TimelineView: View {
                         map.source(local: Double(x - x0) / pxPerSec)
                     }
                 }
+                if !c.volumeKeys.isEmpty {
+                    // Volume line of the points, over the lower half where the sound is drawn.
+                    let band = CGRect(x: r.minX, y: r.maxY - r.height * 0.55, width: r.width, height: r.height * 0.55 - 14)
+                    func level(_ gain: Double) -> CGFloat { band.maxY - CGFloat(gain) * band.height }
+                    var line = Path()
+                    var lx = max(r.minX, 0)
+                    var first = true
+                    while lx <= min(r.maxX, w) {
+                        let g = AudioEnvelope.keyGain(c.volumeKeys, at: map.source(local: Double(lx - x0) / pxPerSec))
+                        let p = CGPoint(x: lx, y: level(g))
+                        if first { line.move(to: p) } else { line.addLine(to: p) }
+                        first = false
+                        lx += 4
+                    }
+                    layer.stroke(line, with: .color(Self.filler), lineWidth: 1.5)
+                    for k in c.visibleVolumeKeys {
+                        let kx = x0 + CGFloat(k.t * pxPerSec)
+                        layer.fill(Path(ellipseIn: CGRect(x: kx - 3.5, y: level(k.pct / 100) - 3.5, width: 7, height: 7)), with: .color(Self.filler))
+                    }
+                }
                 var tag = (c.isPhoto ? "\(n + 1) · " + localized("photo") : "\(n + 1)") + "  \(TimeFmt.clock(c.duration))"
                 if c.speedCurve.count >= 2 { tag += "  ∿" } else if abs(c.speed - 1) > 0.01 { tag += "  " + SpeedFmt.label(c.speed) }
                 layer.draw(Text(verbatim: tag).font(AppFont.semibold(11)).foregroundColor(.white),

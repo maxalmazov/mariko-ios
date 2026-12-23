@@ -56,8 +56,13 @@ final class FxProcessor {
     let eq: EQ
     /// 0...1: depth of the adaptive noise gate.
     let noiseReduction: Double
+    /// Measured noise levels by time on the track (see `NoiseFloor`); empty: start from the fixed level.
+    private let noiseStarts: [NoiseStart]
+    private var noisePart = -1
     private var filters: [[Biquad]] = []
-    private var noiseFloor = 0.001
+    private var noiseFloor = NoiseFloor.fallback
+    /// The floor never climbs above this, so long loud sound cannot turn into "noise".
+    private var noiseCeiling = NoiseFloor.fallbackCeiling
     private var floorUp = 0.0, floorDown = 0.0
     private var nrGain = 1.0
     private var env = 0.0
@@ -65,7 +70,8 @@ final class FxProcessor {
     private var attack = 0.0, release = 0.0, gateCoef = 0.0
     private var scratch = [Double](repeating: 0, count: 8)
 
-    init(kind: Int, gain: Double, eq: EQ = EQ(), noiseReduction: Double = 0) {
+    init(kind: Int, gain: Double, eq: EQ = EQ(), noiseReduction: Double = 0, noiseStarts: [NoiseStart] = []) {
+        self.noiseStarts = noiseStarts
         self.kind = kind
         self.gain = gain
         self.eq = eq
@@ -98,10 +104,23 @@ final class FxProcessor {
         // The noise floor follows quiet levels slowly up and quickly down.
         floorUp = exp(-1 / (5.0 * sr))
         floorDown = exp(-1 / (0.05 * sr))
-        noiseFloor = 0.001
+        noisePart = -1
+        move(to: 0)
         nrGain = 1
         env = 0
         gateGain = 1
+    }
+
+    /// Tells the noise gate which second of the track comes next: a part from another recording starts from
+    /// its own noise level. Called on the audio thread, so it only reads the prepared list.
+    func move(to time: Double) {
+        var part = 0
+        for i in noiseStarts.indices where noiseStarts[i].time <= time + 0.001 { part = i }
+        guard part != noisePart else { return }
+        noisePart = part
+        let measured = noiseStarts.isEmpty ? nil : noiseStarts[part].level
+        noiseFloor = measured ?? NoiseFloor.fallback
+        noiseCeiling = measured ?? NoiseFloor.fallbackCeiling
     }
 
     /// Gain for the current envelope level (linear amplitude).
@@ -165,7 +184,7 @@ final class FxProcessor {
                 if env < noiseFloor {
                     noiseFloor = max(1e-5, floorDown * noiseFloor + (1 - floorDown) * env)
                 } else if env < noiseFloor * 4 {
-                    noiseFloor = floorUp * noiseFloor + (1 - floorUp) * env
+                    noiseFloor = min(max(noiseFloor, noiseCeiling), floorUp * noiseFloor + (1 - floorUp) * env)
                 }
                 let open = env > noiseFloor * 3.0
                 let depth = pow(10, -24 * noiseReduction / 20)
@@ -196,8 +215,9 @@ private final class TapContext {
 
 enum AudioTap {
     /// A tap that applies `kind` processing and `gain` (linear) to the track, or nil when nothing is needed.
-    static func make(kind: Int, gain: Double, eq: EQ = EQ(), noiseReduction: Double = 0) -> MTAudioProcessingTap? {
-        let fx = FxProcessor(kind: kind, gain: gain, eq: eq, noiseReduction: noiseReduction)
+    static func make(kind: Int, gain: Double, eq: EQ = EQ(), noiseReduction: Double = 0,
+                     noiseStarts: [NoiseStart] = []) -> MTAudioProcessingTap? {
+        let fx = FxProcessor(kind: kind, gain: gain, eq: eq, noiseReduction: noiseReduction, noiseStarts: noiseStarts)
         if fx.isNeutral { return nil }
         let ctx = TapContext(fx: fx)
         var callbacks = MTAudioProcessingTapCallbacks(
@@ -219,10 +239,12 @@ enum AudioTap {
             },
             unprepare: nil,
             process: { tap, numberFrames, _, bufferList, numberFramesOut, flagsOut in
-                let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferList, flagsOut, nil, numberFramesOut)
+                var range = CMTimeRange.invalid
+                let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferList, flagsOut, &range, numberFramesOut)
                 guard status == noErr else { return }
                 let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
                 guard ctx.supported else { return }
+                if range.start.isNumeric { ctx.fx.move(to: range.start.seconds) }
                 ctx.fx.process(UnsafeMutableAudioBufferListPointer(bufferList), frames: Int(numberFramesOut.pointee),
                                interleaved: ctx.interleaved, channels: ctx.channels)
             })
