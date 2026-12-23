@@ -159,13 +159,12 @@ struct EditorView: View {
             .accessibilityLabel(localized("Project: %@", ed.project.name))
             .accessibilityHint(localized("Opens the list of projects"))
             .accessibilityIdentifier("editor.projects")
-            // Same size and weight for every action; the two accent ones are the result actions, as on Android.
+            // Same size and weight for every action; the accent one is the result.
             HStack(spacing: 0) {
                 IconButton(icon: "ic_undo") { ed.undo() }
                     .disabled(!ed.canUndo)
                 IconButton(icon: "ic_redo") { ed.redo() }
                     .disabled(!ed.canRedo)
-                IconButton(icon: "ic_video", tint: Theme.accent) { ed.checkResult() }
                 IconButton(icon: "ic_settings") { showSettings = true }
                 IconButton(icon: "ic_download", tint: Theme.accent, label: localized("Export video")) {
                     guard !ed.project.clips.isEmpty else {

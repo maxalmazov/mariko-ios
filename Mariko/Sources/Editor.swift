@@ -1356,14 +1356,18 @@ final class Editor: ObservableObject {
         exported = nil
     }
 
-    /// Quick 480p draft render with the export code, then playback.
-    func checkResult() {
+    /// Quick 480p draft render with the export code and the choices of the export window, then playback.
+    /// The project itself is not changed.
+    func checkResult(aspect: Int, burnsSubtitles: Bool) {
         guard !project.clips.isEmpty else {
             showToast(localized("Add a video first"))
             return
         }
         pause()
-        let p = project
+        var draft = project
+        draft.aspectIdx = aspect
+        draft.burn = burnsSubtitles
+        let p = draft
         let st = style
         runWork(WorkProgress(title: localized("Check: draft preview"), fraction: 0, background: .cancel)) { [weak self] report in
             let url = try await Exporter.export(project: p, style: st, quality: 480, fps: 24) { f in
