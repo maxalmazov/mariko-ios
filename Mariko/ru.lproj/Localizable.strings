@@ -885,3 +885,5 @@
 "Makes a small draft to watch before saving" = "Делает небольшой черновик, чтобы посмотреть перед сохранением";
 "Move the mask with a finger on the video; resize and turn it with two fingers." = "Двигайте маску пальцем по видео, двумя пальцами меняйте размер и поворот.";
 "Drag to move, use two fingers to resize and turn. The sliders below set exact values." = "Перетащите, чтобы сдвинуть; двумя пальцами меняйте размер и поворот. Точные значения задают ползунки ниже.";
+"The volume here still follows the keys that stayed in the cut-off sound." = "Громкость здесь ещё следует ключам, которые остались в отрезанном звуке.";
+"The keys stay on their sound when you cut, trim, move or speed up the part." = "Ключи остаются на своём звуке, когда вы режете, обрезаете, двигаете или ускоряете часть.";

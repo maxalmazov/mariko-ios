@@ -1121,6 +1121,8 @@ final class Editor: ObservableObject {
     // MARK: - Sound
 
     func setOrigVolume(_ v: Double) {
+        guard v != project.origVolPct else { return }
+        pushUndo()
         project.origVolPct = v
         scheduleAutosave()
     }

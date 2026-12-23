@@ -157,6 +157,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var reframe: [ReframeKey] = []
     var reframeOn = false
     var reframeOffset: Double = 0
+    /// Volume points of the part's sound, in seconds of the source file (see `ClipVolume.swift`).
+    var volumeKeys: [VolumeKey] = []
 
     init(file: String, name: String, duration: Double, srcStart: Double, srcDuration: Double,
          dispW: Double, dispH: Double, hasAudio: Bool) {
@@ -205,6 +207,7 @@ struct Clip: Codable, Identifiable, Equatable {
         mask = try c.decodeIfPresent(VideoMask.self, forKey: .mask) ?? VideoMask()
         stabilization = try c.decodeIfPresent([StabKey].self, forKey: .stabilization) ?? []
         stabStrength = try c.decodeIfPresent(Double.self, forKey: .stabStrength) ?? 0.8
+        volumeKeys = try c.decodeIfPresent([VolumeKey].self, forKey: .volumeKeys) ?? []
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -398,6 +401,8 @@ struct AudioTrack: Codable, Identifiable, Equatable {
         start += d
         srcStart += d
         duration -= d
+        // The points stay on the sound; those before the new start still shape the volume after it.
+        volumeKeys = volumeKeys.map { VolumeKey(t: $0.t - d, pct: $0.pct) }
         cues = cues.compactMap { cue in
             var q = cue.shifted(by: -d)
             q.id = cue.id

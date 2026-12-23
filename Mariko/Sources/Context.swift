@@ -205,6 +205,7 @@ extension AudioTrack {
         tail.srcStart = srcStart + local
         tail.duration = duration - local
         tail.loop = false
+        tail.volumeKeys = volumeKeys.map { VolumeKey(t: $0.t - local, pct: $0.pct) }
         tail.cues = cues.filter { $0.end > local }.map { q in
             var t = q.shifted(by: -local)
             t.start = max(0, t.start)

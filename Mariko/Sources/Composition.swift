@@ -624,9 +624,9 @@ enum CompositionBuilder {
             for r in ducks.filter({ $0.1 > $0.0 }).sorted(by: { $0.0 < $1.0 }) {
                 if let l = merged.last, r.0 <= l.1 { merged[merged.count - 1].1 = max(l.1, r.1) } else { merged.append(r) }
             }
-            // Each part's own volume, and silence where tracks or windows mute the video.
+            // Each part's own volume and points, and silence where tracks or windows mute the video.
             let parts = layout.mains.map { m in
-                (start: m.range.start.seconds, end: m.range.end.seconds, volume: clips[m.clipIndex].volPct / 100)
+                VideoSoundPart(clip: clips[m.clipIndex], start: m.range.start.seconds, end: m.range.end.seconds)
             }
             for r in AudioEnvelope.videoRamps(parts: parts, muted: merged, base: Double(base)) {
                 apply(r, to: p)

@@ -2,7 +2,8 @@ import AVFoundation
 import Accelerate
 import Foundation
 
-/// A volume keyframe: `t` seconds from the start of the track, `pct` % of the track volume (0...100).
+/// A volume keyframe: `t` seconds from the start of the track (for a video part: seconds of its source
+/// file), `pct` % of the volume (0...100).
 struct VolumeKey: Codable, Equatable, Sendable {
     var t: Double
     var pct: Double
@@ -122,33 +123,6 @@ enum AudioEnvelope {
                 out[out.count - 1].end = y
             } else {
                 out.append(Ducking.Ramp(start: x, end: y, from: g0, to: g1))
-            }
-        }
-        return out
-    }
-
-    /// Volume steps of the video's own sound: each part's volume, muted where tracks or windows ask.
-    /// Changes take 20 ms so there are no clicks.
-    static func videoRamps(parts: [(start: Double, end: Double, volume: Double)], muted: [(Double, Double)],
-                           base: Double) -> [Ducking.Ramp] {
-        func gain(_ t: Double) -> Double {
-            if muted.contains(where: { t >= $0.0 && t < $0.1 }) { return 0 }
-            let v = parts.first { t >= $0.start && t < $0.end }?.volume ?? 1
-            return max(0, min(1, base * v))
-        }
-        var cuts = Set<Double>()
-        for p in parts { cuts.insert(p.start); cuts.insert(p.end) }
-        for m in muted { cuts.insert(m.0); cuts.insert(m.1) }
-        let edges = cuts.sorted()
-        guard let first = edges.first, let last = edges.last, last > first else { return [] }
-        var out: [Ducking.Ramp] = []
-        var current = gain(first)
-        out.append(Ducking.Ramp(start: first, end: first, from: current, to: current))
-        for e in edges.dropFirst() where e < last {
-            let next = gain(e + 1e-6)
-            if abs(next - current) > 1e-4 {
-                out.append(Ducking.Ramp(start: e, end: e + 0.02, from: current, to: next))
-                current = next
             }
         }
         return out

@@ -27,10 +27,7 @@ extension Editor {
 
     /// Volume of the part under the playhead, % of the video sound.
     func setClipVolume(_ pct: Double) {
-        guard let i = selectedClipIndex else { return }
-        pushUndo()
-        project.clips[i].volPct = max(0, min(100, pct))
-        clipsChanged()
+        updateClip { $0.volPct = max(0, min(100, pct)) }
     }
 }
 
@@ -151,7 +148,6 @@ struct TrackSoundSheet: View {
     @ObservedObject var ed: Editor
     let index: Int
     @Environment(\.dismiss) private var dismiss
-    @State private var keyPct: Double = 100
 
     var body: some View {
         ScrollView {
@@ -167,20 +163,12 @@ struct TrackSoundSheet: View {
                     EQControls(eq: a.eq) { e in ed.updateTrack(index) { $0.eq = e } }
                     SectionLabel(text: localized("Noise"))
                     NoiseControl(value: a.noiseReduction) { v in ed.updateTrack(index) { $0.noiseReduction = v } }
-                    SectionLabel(text: localized("Volume keys"))
-                    MText(a.volumeKeys.isEmpty ? localized("No keys: the volume is the same everywhere.")
-                          : localized("Keys: %d. The volume changes smoothly between them.", a.volumeKeys.count),
-                          size: 12, color: Theme.text2)
-                    SliderRow(title: localized("Volume at the playhead"), range: 0...100, step: 5, value: $keyPct, format: { "\(Int($0))%" }) {}
-                    HStack(spacing: 8) {
-                        ActionChip(icon: "ic_add", label: localized("Key here")) { ed.setVolumeKey(track: index, pct: keyPct) }
-                        ActionChip(icon: "ic_close", label: localized("Remove key"), danger: true) { ed.removeVolumeKey(track: index) }
-                    }
-                    if !a.volumeKeys.isEmpty {
-                        ActionChip(icon: "ic_delete", label: localized("Remove all keys"), danger: true) {
-                            ed.updateTrack(index) { $0.volumeKeys.removeAll() }
-                        }
-                    }
+                    VolumeKeyControls(count: a.volumeKeys.filter { $0.t >= -0.001 && $0.t <= a.duration + 0.001 }.count,
+                                      isActive: !a.volumeKeys.isEmpty,
+                                      current: AudioEnvelope.keyGain(a.volumeKeys, at: ed.pos - a.start),
+                                      onSet: { ed.setVolumeKey(track: index, pct: $0) },
+                                      onRemove: { ed.removeVolumeKey(track: index) },
+                                      onClear: { ed.updateTrack(index) { $0.volumeKeys.removeAll() } })
                 }
             }
             .padding(18)
@@ -188,12 +176,6 @@ struct TrackSoundSheet: View {
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
-        .onAppear {
-            if ed.project.audios.indices.contains(index) {
-                let a = ed.project.audios[index]
-                keyPct = (AudioEnvelope.keyGain(a.volumeKeys, at: ed.pos - a.start) * 100).rounded()
-            }
-        }
     }
 }
 
@@ -238,21 +220,32 @@ struct ClipVolumeSheet: View {
     @State private var v: Double = 100
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                MText(localized("Part volume"), size: 18, bold: true)
-                Spacer()
-                IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    MText(localized("Part volume"), size: 18, bold: true)
+                    Spacer()
+                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
+                }
+                SliderRow(title: localized("Volume"), range: 0...100, step: 5, value: $v, format: { "\(Int($0))%" }) { ed.setClipVolume(v) }
+                    .accessibilityLabel(localized("Part volume"))
+                MText(localized("Of the video sound volume set in Sound. Other parts keep theirs."), size: 12, color: Theme.text2)
+                if let i = ed.selectedClipIndex {
+                    let c = ed.project.clips[i]
+                    VolumeKeyControls(count: c.visibleVolumeKeys.count, isActive: !c.volumeKeys.isEmpty,
+                                      current: c.volumeKeyGain(at: ed.pos - ed.offset(of: i)),
+                                      onSet: { ed.setClipVolumeKey(pct: $0) },
+                                      onRemove: { ed.removeClipVolumeKey() },
+                                      onClear: { ed.updateClip { $0.volumeKeys.removeAll() } })
+                    MText(localized("The keys stay on their sound when you cut, trim, move or speed up the part."), size: 12, color: Theme.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            SliderRow(title: localized("Volume"), range: 0...100, step: 5, value: $v, format: { "\(Int($0))%" }) { ed.setClipVolume(v) }
-                .accessibilityLabel(localized("Part volume"))
-            MText(localized("Of the video sound volume set in Sound. Other parts keep theirs."), size: 12, color: Theme.text2)
-            Spacer(minLength: 0)
+            .padding(18)
         }
-        .padding(18)
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .presentationDetents([.height(240)])
+        .presentationDetents([.medium, .large])
         .onAppear { if let i = ed.selectedClipIndex { v = ed.project.clips[i].volPct } }
     }
 }
