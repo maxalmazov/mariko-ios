@@ -67,6 +67,11 @@ struct ScreenshotTests {
                 for (sn, size) in Self.sizes {
                     let ed = editor(panel: nil)
                     save(ExportSheet(ed: ed), name: "export-\(sn)-theme\(t)", size: size)
+                    let c = ed.project.clips[0]
+                    save(MoreActionsSheet(groups: PartActionLayout.more(isPhoto: c.isPhoto).map { g in
+                        (title: g.group.title, actions: g.actions.map { ContextAction(id: $0.rawValue, icon: "ic_cut", label: $0.rawValue) {} })
+                    }), name: "more-\(sn)-theme\(t)", size: size)
+                    save(TourCard(ed: ed, index: 0), name: "tour-\(sn)-theme\(t)", size: size)
                     save(ProjectsView(ed: ed), name: "projects-\(sn)-theme\(t)", size: size)
                     save(TimelineOptionsSheet(ed: ed), name: "timeline-options-\(sn)-theme\(t)", size: size)
                 }

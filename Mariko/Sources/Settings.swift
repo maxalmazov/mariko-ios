@@ -446,6 +446,8 @@ struct SettingsPage: View {
                 ActionChip(icon: "ic_list", label: localized("License")) { path.append(.license) }
                     .fixedSize()
             }
+            ActionChip(icon: "ic_play", label: localized("Show the introduction")) { ed.tourRequested = true }
+            .fixedSize()
         }
     }
 }

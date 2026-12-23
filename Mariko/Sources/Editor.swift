@@ -97,6 +97,10 @@ final class Editor: ObservableObject {
     /// Changes when the composition is rebuilt (forces the stage to refresh).
     @Published var compositionVersion = 0
     @Published var checkURL: URL?
+    /// The step of the introduction on screen, if any.
+    @Published var tourStep: Int?
+    /// The user asked for the introduction in the settings.
+    @Published var tourRequested = false
     /// A long export that was interrupted and can go on from where it stopped.
     @Published var interruptedExport: ExportJob?
     /// A finished export, offered for sharing or saving to Files.

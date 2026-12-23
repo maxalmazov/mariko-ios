@@ -1191,6 +1191,8 @@ struct AppPrefs: Codable, Equatable {
     var workspace = Workspace.normal
     /// Moved and trimmed edges stick to nearby edges, subtitles and the playhead.
     var snapping = true
+    /// The introduction was shown or skipped.
+    var tourSeen = false
 
     init() {}
 
@@ -1211,6 +1213,8 @@ struct AppPrefs: Codable, Equatable {
         collapsedLanes = try c.decodeIfPresent(Set<TimelineLane>.self, forKey: .collapsedLanes) ?? d.collapsedLanes
         workspace = try c.decodeIfPresent(Workspace.self, forKey: .workspace) ?? d.workspace
         snapping = try c.decodeIfPresent(Bool.self, forKey: .snapping) ?? d.snapping
+        // Settings saved before the introduction existed belong to somebody who knows the app.
+        tourSeen = try c.decodeIfPresent(Bool.self, forKey: .tourSeen) ?? true
     }
 
     private static let key = "app.prefs"

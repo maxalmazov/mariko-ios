@@ -893,3 +893,17 @@
 "Delete the finished part" = "Удалить готовую часть";
 "%d%% is ready. Go on from this place?" = "Готово %d%%. Продолжить с этого места?";
 "Better stay in the app: iOS stops video work in the background. If you leave, the finished part is kept and you can continue." = "Лучше не выходить: iOS останавливает работу с видео в фоне. Если свернуть приложение, готовая часть сохранится и экспорт можно будет продолжить.";
+"Press the pink button on the empty screen, or \"Video\" → \"Add video\". Photos and rare formats work too." = "Нажмите розовую кнопку на пустом экране или «Видео» → «Добавить видео». Фото и редкие форматы тоже подойдут.";
+"Create subtitles" = "Создайте субтитры";
+"\"Subtitles\" → \"Create subtitles from speech\". The words are recognized right on the phone; tap a line to correct it." = "«Субтитры» → «Создать субтитры по речи». Слова распознаются прямо на телефоне; коснитесь строки, чтобы поправить её.";
+"Cut the pauses" = "Вырежьте паузы";
+"\"Video\" → \"More\" → \"Cut pauses\". You see every place and choose what goes; everything can be undone." = "«Видео» → «Ещё» → «Вырезать паузы». Видно каждое место, и вы сами выбираете, что убрать. Всё можно отменить.";
+"Choose a style" = "Выберите стиль";
+"\"Subtitles\" → \"Style\": a template sets the font, the colors and the highlighted word at once." = "«Субтитры» → «Оформление»: шаблон сразу задаёт шрифт, цвета и выделение слова.";
+"Save the video" = "Сохраните видео";
+"The pink arrow at the top right. Before saving you can make a quick check in 480p." = "Розовая стрелка справа вверху. Перед сохранением можно сделать быструю проверку в 480p.";
+"Step %d of %d" = "Шаг %d из %d";
+"Skip" = "Пропустить";
+"Show the introduction" = "Показать знакомство";
+"Add a video" = "Добавьте видео";
+"Start editing" = "Начать монтаж";

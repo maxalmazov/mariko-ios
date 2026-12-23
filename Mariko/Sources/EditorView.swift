@@ -68,7 +68,8 @@ struct EditorView: View {
             SoundCheckSheet(ed: ed, issues: $0.issues)
         }
         .fullScreenCover(isPresented: $showProjects) { ProjectsView(ed: ed) }
-        .sheet(isPresented: $showSettings) { SettingsView(ed: ed) }
+        .sheet(isPresented: $showSettings, onDismiss: { ed.startRequestedTour() }) { SettingsView(ed: ed) }
+        .onChange(of: ed.tourRequested) { _, asked in if asked { showSettings = false } }
         .sheet(isPresented: $showTimelineOptions) { TimelineOptionsSheet(ed: ed) }
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
         .sheet(item: $ed.sheet) { ActionSheetView(content: $0) }
@@ -85,6 +86,7 @@ struct EditorView: View {
             }
         }
         .overlay { if let w = ed.work { WorkOverlay(work: w) { ed.cancelWorkByUser() } } }
+        .overlay { if let s = ed.tourStep { TourCard(ed: ed, index: s) } }
         .overlay(alignment: .bottom) {
             if let t = ed.toast {
                 MText(t, size: 14)
@@ -129,7 +131,10 @@ struct EditorView: View {
             Text(verbatim: localized("%d%% is ready. Go on from this place?", Int((job.progress * 100).rounded(.down))))
         }
         // The app was closed while a long export was running.
-        .task { ed.checkInterruptedExport() }
+        .task {
+            ed.checkInterruptedExport()
+            ed.offerTourIfNew()
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background: ed.enterBackground()
