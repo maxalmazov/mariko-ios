@@ -6,8 +6,8 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      test_runner:
-        description: Runner for the tests. Apple Silicon is faster, but GitHub often has none free for hours.
+      runner:
+        description: Runner for the tests and the build. Apple Silicon is faster, but GitHub often has none free for hours.
         type: choice
         options: [macos-15, macos-15-intel]
         default: macos-15-intel
@@ -20,13 +20,13 @@ concurrency:
   cancel-in-progress: false
 
 # Tests and the release build run side by side on separate runners; the release is published only
-# when both succeed. Apple Silicon runners build several times faster than Intel ones, XcodeGen comes
+# when both succeed. XcodeGen comes
 # as a prebuilt binary and the simulator boots while the project is generated.
 jobs:
   test:
-    # Intel: the test job was cancelled again and again because no Apple Silicon runner was free within
-    # 15 minutes, which held back releases. The same full suite runs, only slower.
-    runs-on: ${{ inputs.test_runner || 'macos-15-intel' }}
+    # Intel: jobs were cancelled again and again because no Apple Silicon runner was free within 15
+    # minutes, which held back releases. The same full suite runs, only slower; the .ipa is arm64 either way.
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
@@ -133,7 +133,7 @@ jobs:
           if-no-files-found: ignore
 
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 40
     outputs:
       version: ${{ steps.version.outputs.version }}
