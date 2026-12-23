@@ -792,11 +792,13 @@ enum Exporter {
         case noSubtitles
         /// Neither MP4 nor MOV accepted the subtitle track on this system.
         case subtitleTrackUnsupported
+        /// Finished segments could not be put together.
+        case joinFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .emptyProject: return localized("Add a video first")
-            case .writerFailed, .readerFailed: return localized("Could not create the video.")
+            case .writerFailed, .readerFailed, .joinFailed: return localized("Could not create the video.")
             case .stalled: return localized("Creating the video stopped responding. Try again, or choose a lower quality.")
             case .codecUnsupported: return localized("This iPhone cannot encode HEVC. Choose H.264.")
             case .noSubtitles: return localized("There are no subtitles for a subtitle track. Create subtitles or choose another subtitle option.")
@@ -807,14 +809,17 @@ enum Exporter {
 
     /// Writes `reader`'s outputs into `writer`'s inputs and finalizes the file.
     /// Throws `CancellationError` when the task is cancelled; never reports success if a stream failed.
-    static func transfer(reader: AVAssetReader, writer: AVAssetWriter, streams: [(SampleFeed, WriterSink)],
+    /// - Parameters:
+    ///   - reader: the reader behind the streams; nil when they bring samples from elsewhere.
+    ///   - start: the time of the first sample.
+    static func transfer(reader: AVAssetReader?, writer: AVAssetWriter, streams: [(SampleFeed, WriterSink)], start: CMTime = .zero,
                          total: Double, stallTimeout: Double = 120, progress: @escaping @Sendable (Double) -> Void) async throws {
-        guard reader.startReading() else { throw ExportError.readerFailed(reader.error?.localizedDescription ?? "start") }
+        if let reader, !reader.startReading() { throw ExportError.readerFailed(reader.error?.localizedDescription ?? "start") }
         guard writer.startWriting() else {
-            reader.cancelReading()
+            reader?.cancelReading()
             throw ExportError.writerFailed(writer.error?.localizedDescription ?? "start")
         }
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: start)
         let cancel = CancelFlag()
         let outcomes: [DrainOutcome] = await withTaskCancellationHandler(operation: {
             await runStreams(streams, total: total, stallTimeout: stallTimeout, cancel: cancel, progress: progress)
@@ -822,22 +827,22 @@ enum Exporter {
             cancel.set()
         })
         if Task.isCancelled || outcomes.contains(.cancelled) && !outcomes.contains(where: { $0 == .appendFailed || $0 == .stalled }) {
-            reader.cancelReading()
+            reader?.cancelReading()
             writer.cancelWriting()
             throw CancellationError()
         }
         if outcomes.contains(.appendFailed) {
-            let reason = writer.error?.localizedDescription ?? reader.error?.localizedDescription ?? "append"
-            reader.cancelReading()
+            let reason = writer.error?.localizedDescription ?? reader?.error?.localizedDescription ?? "append"
+            reader?.cancelReading()
             writer.cancelWriting()
             throw ExportError.writerFailed(reason)
         }
         if outcomes.contains(.stalled) {
-            reader.cancelReading()
+            reader?.cancelReading()
             writer.cancelWriting()
             throw ExportError.stalled
         }
-        if reader.status == .failed {
+        if let reader, reader.status == .failed {
             let reason = reader.error?.localizedDescription ?? "read"
             writer.cancelWriting()
             throw ExportError.readerFailed(reason)
@@ -909,89 +914,123 @@ enum Exporter {
         ]
     }
 
-    /// Renders the project. Burned subtitles are drawn into the picture; a subtitle track is written as
-    /// selectable 3GPP timed text (tx3g). MP4 is used when AVFoundation accepts the subtitle track there,
-    /// otherwise the file is a QuickTime movie (.mov); a failure is reported, never replaced by burning.
-    static func export(project: Project, style: StyleSettings, options: ExportOptions,
-                       progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    /// Everything an export needs, made once: the composition with the final look and sound, and the subtitles.
+    struct Setup {
+        let built: CompositionBuilder.Built
+        let size: CGSize
+        let total: Double
+        /// Samples of a separate subtitle track; empty without one.
+        let subtitles: [TimedText.Segment]
+    }
+
+    static func setUp(project: Project, style: StyleSettings, options: ExportOptions) async throws -> Setup {
         guard let first = project.clips.first, project.total > 0.01 else { throw ExportError.emptyProject }
         try Task.checkCancellation()
         if options.codec == .hevc && !isHEVCSupported { throw ExportError.codecUnsupported }
-        let fps = options.fps
         let size = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: project.aspectIdx, quality: options.quality)
-        try DiskSpace.require(estimatedBytes(size: size, fps: fps, compression: options.compression, duration: project.total))
         let cues = project.globalCues()
-        let subs = options.subtitles.burns ? SubtitleTrack(cues: cues, style: style) : nil
-        let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: fps, subtitles: subs,
+        let burned = options.subtitles.burns ? SubtitleTrack(cues: cues, style: style) : nil
+        let built = try await CompositionBuilder.build(project: project, renderSize: size, fps: options.fps, subtitles: burned,
                                                        stickers: project.stickers.isEmpty ? nil : StickerTrack(project.stickers),
                                                        titles: project.titles.isEmpty ? nil : TitleTrack(project.titles))
         try Task.checkCancellation()
         let total = built.asset.duration.seconds
-        let wantsTrack = options.subtitles.addsTrack
-        let subtitleSegments = wantsTrack ? TimedText.segments(of: cues, total: total) : []
-        if wantsTrack && !subtitleSegments.contains(where: { !$0.text.isEmpty }) { throw ExportError.noSubtitles }
+        let segments = options.subtitles.addsTrack ? TimedText.segments(of: cues, total: total) : []
+        if options.subtitles.addsTrack && !segments.contains(where: { !$0.text.isEmpty }) { throw ExportError.noSubtitles }
+        return Setup(built: built, size: size, total: total, subtitles: segments)
+    }
 
-        // MP4 first; a QuickTime movie if this system does not take a subtitle track in MP4.
-        var fileType = AVFileType.mp4
-        var url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(UUID().uuidString).mp4")
-        var writer = try AVAssetWriter(outputURL: url, fileType: fileType)
-        var subtitleInput: AVAssetWriterInput?
-        if wantsTrack {
-            let input = try TimedText.writerInput(languageTag: options.subtitleLanguage)
-            if !writer.canAdd(input) {
-                fileType = .mov
-                url = url.deletingPathExtension().appendingPathExtension("mov")
-                writer = try AVAssetWriter(outputURL: url, fileType: fileType)
-                guard writer.canAdd(input) else { throw ExportError.subtitleTrackUnsupported }
-            }
-            subtitleInput = input
+    /// The output file of an export and its subtitle input. MP4 is used when AVFoundation accepts the subtitle
+    /// track there, otherwise the file is a QuickTime movie (.mov); a failure is reported, never replaced by
+    /// burning the subtitles in.
+    static func makeOutput(options: ExportOptions) throws -> (writer: AVAssetWriter, subtitles: AVAssetWriterInput?) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Mariko-\(UUID().uuidString).mp4")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer.shouldOptimizeForNetworkUse = true
+        guard options.subtitles.addsTrack else { return (writer, nil) }
+        let input = try TimedText.writerInput(languageTag: options.subtitleLanguage)
+        if writer.canAdd(input) { return (writer, input) }
+        let movie = try AVAssetWriter(outputURL: url.deletingPathExtension().appendingPathExtension("mov"), fileType: .mov)
+        movie.shouldOptimizeForNetworkUse = true
+        guard movie.canAdd(input) else { throw ExportError.subtitleTrackUnsupported }
+        return (movie, input)
+    }
+
+    /// Adds the subtitle track to the writer and returns its stream.
+    static func subtitleStream(_ input: AVAssetWriterInput, _ segments: [TimedText.Segment], writer: AVAssetWriter) throws -> (SampleFeed, WriterSink) {
+        writer.add(input)
+        // Selectable, off by default: players offer it in their subtitle menu.
+        let group = AVAssetWriterInputGroup(inputs: [input], defaultInput: nil)
+        if writer.canAdd(group) { writer.add(group) }
+        return (SampleFeed(buffers: try segments.map { try TimedText.sampleBuffer(for: $0) }), WriterSink(input: input, writer: writer))
+    }
+
+    /// The composed frames of the project, for `reader`.
+    static func videoOutput(_ built: CompositionBuilder.Built) -> AVAssetReaderVideoCompositionOutput {
+        let out = AVAssetReaderVideoCompositionOutput(videoTracks: built.asset.tracks(withMediaType: .video),
+                                                      videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        out.videoComposition = built.video
+        out.alwaysCopiesSampleData = false
+        return out
+    }
+
+    /// The mixed sound of the project as 48 kHz stereo PCM, or nil when nothing sounds.
+    static func soundOutput(_ built: CompositionBuilder.Built, project: Project) -> AVAssetReaderAudioMixOutput? {
+        let tracks = built.asset.tracks(withMediaType: .audio)
+        guard !tracks.isEmpty else { return nil }
+        let out = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: pcmSettings)
+        out.audioMix = built.audioMix
+        out.audioTimePitchAlgorithm = project.pitchAlgorithm
+        out.alwaysCopiesSampleData = false
+        return out
+    }
+
+    static let pcmSettings: [String: Any] = [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+    ]
+
+    /// AAC sound of the final file.
+    static func soundInput() -> AVAssetWriterInput {
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
+        ])
+        input.expectsMediaDataInRealTime = false
+        return input
+    }
+
+    /// Renders the project in one go. Burned subtitles are drawn into the picture; a subtitle track is written
+    /// as selectable 3GPP timed text (tx3g). Long videos are rendered by `SegmentedExporter`, with the same parts.
+    static func export(project: Project, style: StyleSettings, options: ExportOptions,
+                       progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        if let first = project.clips.first {
+            let size = OutputSpec.size(dispW: first.effW, dispH: first.effH, index: project.aspectIdx, quality: options.quality)
+            try DiskSpace.require(estimatedBytes(size: size, fps: options.fps, compression: options.compression, duration: project.total))
         }
+        let setup = try await setUp(project: project, style: style, options: options)
+        let (writer, subtitleInput) = try makeOutput(options: options)
         do {
-            let reader = try AVAssetReader(asset: built.asset)
-            let videoOut = AVAssetReaderVideoCompositionOutput(videoTracks: built.asset.tracks(withMediaType: .video),
-                                                               videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-            videoOut.videoComposition = built.video
-            videoOut.alwaysCopiesSampleData = false
+            let reader = try AVAssetReader(asset: setup.built.asset)
+            let videoOut = videoOutput(setup.built)
             reader.add(videoOut)
-
-            writer.shouldOptimizeForNetworkUse = true
-            let settings = videoSettings(size: size, fps: fps, compression: options.compression, codec: options.codec)
+            let settings = videoSettings(size: setup.size, fps: options.fps, compression: options.compression, codec: options.codec)
             guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw ExportError.codecUnsupported }
             let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
             videoIn.expectsMediaDataInRealTime = false
             writer.add(videoIn)
             var streams: [(SampleFeed, WriterSink)] = [(SampleFeed(readerOutput: videoOut), WriterSink(input: videoIn, writer: writer))]
-
-            let audioTracks = built.asset.tracks(withMediaType: .audio)
-            if !audioTracks.isEmpty {
-                let audioOut = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
-                    AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
-                    AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
-                ])
-                audioOut.audioMix = built.audioMix
-                audioOut.audioTimePitchAlgorithm = project.pitchAlgorithm
-                audioOut.alwaysCopiesSampleData = false
+            if let audioOut = soundOutput(setup.built, project: project) {
                 reader.add(audioOut)
-                let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
-                ])
-                audioIn.expectsMediaDataInRealTime = false
+                let audioIn = soundInput()
                 writer.add(audioIn)
                 streams.append((SampleFeed(readerOutput: audioOut), WriterSink(input: audioIn, writer: writer)))
             }
-            if let subtitleInput {
-                writer.add(subtitleInput)
-                // Selectable, off by default: players offer it in their subtitle menu.
-                let group = AVAssetWriterInputGroup(inputs: [subtitleInput], defaultInput: nil)
-                if writer.canAdd(group) { writer.add(group) }
-                let buffers = try subtitleSegments.map { try TimedText.sampleBuffer(for: $0) }
-                streams.append((SampleFeed(buffers: buffers), WriterSink(input: subtitleInput, writer: writer)))
-            }
-            try await transfer(reader: reader, writer: writer, streams: streams, total: total, progress: progress)
-            return url
+            if let subtitleInput { streams.append(try subtitleStream(subtitleInput, setup.subtitles, writer: writer)) }
+            try await transfer(reader: reader, writer: writer, streams: streams, total: setup.total, progress: progress)
+            return writer.outputURL
         } catch {
             // Failed or cancelled: never leave a half-written file behind.
-            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: writer.outputURL)
             throw error
         }
     }
@@ -1140,6 +1179,10 @@ final class SampleFeed: SampleSource, @unchecked Sendable {
         next = { readerOutput.copyNextSampleBuffer() }
     }
 
+    init(next: @escaping () -> CMSampleBuffer?) {
+        self.next = next
+    }
+
     init(buffers: [CMSampleBuffer]) {
         var iterator = buffers.makeIterator()
         next = { iterator.next() }
@@ -1168,7 +1211,7 @@ final class WriterSink: SampleSink, @unchecked Sendable {
 
 // MARK: - Export settings and subtitle tracks
 
-struct ExportOptions: Equatable, Sendable {
+struct ExportOptions: Codable, Equatable, Sendable {
     enum Codec: String, Codable, CaseIterable, Sendable {
         case h264, hevc
     }

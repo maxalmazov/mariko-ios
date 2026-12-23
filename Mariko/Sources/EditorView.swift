@@ -84,7 +84,7 @@ struct EditorView: View {
                 ed.checkURL = nil
             }
         }
-        .overlay { if let w = ed.work { WorkOverlay(work: w) { ed.cancelWork() } } }
+        .overlay { if let w = ed.work { WorkOverlay(work: w) { ed.cancelWorkByUser() } } }
         .overlay(alignment: .bottom) {
             if let t = ed.toast {
                 MText(t, size: 14)
@@ -120,6 +120,16 @@ struct EditorView: View {
         } message: {
             Text(verbatim: localized("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."))
         }
+        .alert(localized("The export was interrupted"), isPresented: Binding(get: { ed.interruptedExport != nil }, set: { if !$0 { ed.interruptedExport = nil } }),
+               presenting: ed.interruptedExport) { job in
+            Button(localized("Continue")) { ed.resumeExport(job) }
+            Button(localized("Later"), role: .cancel) { ed.interruptedExport = nil }
+            Button(localized("Delete the finished part"), role: .destructive) { ed.discardInterruptedExport() }
+        } message: { job in
+            Text(verbatim: localized("%d%% is ready. Go on from this place?", Int((job.progress * 100).rounded(.down))))
+        }
+        // The app was closed while a long export was running.
+        .task { ed.checkInterruptedExport() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background: ed.enterBackground()
@@ -286,7 +296,9 @@ struct WorkOverlay: View {
                 if work.keepsScreenOn {
                     HStack(alignment: .top, spacing: 8) {
                         MIcon(name: "ic_video", size: 18, tint: Theme.coral)
-                        MText(localized("Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background."),
+                        MText(work.background == .keepProgress
+                              ? localized("Better stay in the app: iOS stops video work in the background. If you leave, the finished part is kept and you can continue.")
+                              : localized("Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background."),
                               size: 12, color: Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                     }

@@ -887,3 +887,9 @@
 "Drag to move, use two fingers to resize and turn. The sliders below set exact values." = "Перетащите, чтобы сдвинуть; двумя пальцами меняйте размер и поворот. Точные значения задают ползунки ниже.";
 "The volume here still follows the keys that stayed in the cut-off sound." = "Громкость здесь ещё следует ключам, которые остались в отрезанном звуке.";
 "The keys stay on their sound when you cut, trim, move or speed up the part." = "Ключи остаются на своём звуке, когда вы режете, обрезаете, двигаете или ускоряете часть.";
+"The project changed after the export was interrupted. Start the export again." = "Проект изменился после прерванного экспорта. Запустите экспорт заново.";
+"The export was interrupted" = "Экспорт прервался";
+"Later" = "Позже";
+"Delete the finished part" = "Удалить готовую часть";
+"%d%% is ready. Go on from this place?" = "Готово %d%%. Продолжить с этого места?";
+"Better stay in the app: iOS stops video work in the background. If you leave, the finished part is kept and you can continue." = "Лучше не выходить: iOS останавливает работу с видео в фоне. Если свернуть приложение, готовая часть сохранится и экспорт можно будет продолжить.";

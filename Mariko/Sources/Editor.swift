@@ -3,6 +3,7 @@ import Combine
 import PhotosUI
 import SwiftUI
 import UIKit
+import os
 
 enum Panel: Hashable {
     case video, captions, style, sound, overlay, filters, stickers, titles
@@ -27,6 +28,8 @@ struct WorkProgress: Equatable {
     enum BackgroundPolicy: Equatable {
         /// GPU / video encoder work that iOS stops in the background: cancel it cleanly.
         case cancel
+        /// Like `cancel`, but the finished part is kept and offered again on return (a long export).
+        case keepProgress
         /// CPU or network work: keep going within the background time iOS allows.
         case finishIfPossible
     }
@@ -48,6 +51,8 @@ struct WorkProgress: Equatable {
         self.background = background ?? (keepsScreenOn ? .cancel : .finishIfPossible)
     }
 }
+
+private let exportLog = Logger(subsystem: "com.mtarasyuk.mariko", category: "export")
 
 /// Editor state: the project, playback, selection and every editing action.
 @MainActor
@@ -92,6 +97,8 @@ final class Editor: ObservableObject {
     /// Changes when the composition is rebuilt (forces the stage to refresh).
     @Published var compositionVersion = 0
     @Published var checkURL: URL?
+    /// A long export that was interrupted and can go on from where it stopped.
+    @Published var interruptedExport: ExportJob?
     /// A finished export, offered for sharing or saving to Files.
     @Published var exported: ExportedVideo? { didSet { if let exported { exportedFile = exported.url } } }
     /// Kept apart from `exported`: the sheet clears that binding before its dismiss handler runs.
@@ -578,11 +585,13 @@ final class Editor: ObservableObject {
         resetState()
         pos = min(p.position, p.total)
         rebuild()
+        checkInterruptedExport()
     }
 
     func deleteProject(_ id: String) {
         let wasCurrent = id == project.id
         ProjectStore.remove(id)
+        if ExportJobStore.shared.load()?.projectID == id { discardInterruptedExport() }
         if wasCurrent {
             project = Project(name: ProjectStore.defaultName(), aspectIdx: prefs.aspectIdx, quality: prefs.quality, fps: prefs.fps)
             resetState()
@@ -1339,11 +1348,33 @@ final class Editor: ObservableObject {
         }
         saveNow()
         prefs.compression = compression
+        startExport(options)
+    }
+
+    /// Renders the project as it is now. A long video is made in segments that survive an interruption.
+    private func startExport(_ options: ExportOptions) {
         let p = project
         let st = style
-        runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true)) { [weak self] report in
-            let url = try await Exporter.export(project: p, style: st, options: options) { f in
-                report.fraction(f)
+        let long = SegmentedExporter.isUseful(for: p)
+        interruptedExport = nil
+        // What an interrupted export of this project left is of no use once it is exported in one go.
+        if !long, ExportJobStore.shared.load()?.projectID == p.id { ExportJobStore.shared.clear() }
+        runWork(WorkProgress(title: localized("Creating video"), fraction: 0, keepsScreenOn: true,
+                             background: long ? .keepProgress : .cancel)) { [weak self] report in
+            var made: URL?
+            if long {
+                do {
+                    made = try await SegmentedExporter.export(project: p, style: st, options: options) { report.fraction($0) }
+                } catch Exporter.ExportError.joinFailed(let reason) {
+                    // The user still gets the video, only without the safety of segments.
+                    exportLog.error("Segments could not be joined: \(reason, privacy: .public)")
+                }
+            }
+            let url: URL
+            if let made {
+                url = made
+            } else {
+                url = try await Exporter.export(project: p, style: st, options: options) { report.fraction($0) }
             }
             report.message(localized("Saving to Photos…"))
             var saved = true
@@ -1355,6 +1386,40 @@ final class Editor: ObservableObject {
             let inPhotos = saved
             await MainActor.run { self?.exported = ExportedVideo(url: url, savedToPhotos: inPhotos) }
         }
+    }
+
+    /// Offers to go on with an export that was interrupted, if it still fits the open project. An export of a
+    /// project that changed since then is deleted: its finished part shows the old content.
+    func checkInterruptedExport() {
+        guard work == nil, exported == nil, let job = ExportJobStore.shared.load(), job.projectID == project.id else { return }
+        guard job.fingerprint == ExportJob.fingerprint(project: project, style: style, options: job.options) else {
+            ExportJobStore.shared.clear()
+            interruptedExport = nil
+            showToast(localized("The project changed after the export was interrupted. Start the export again."))
+            return
+        }
+        guard !job.finished.isEmpty else {
+            ExportJobStore.shared.clear()
+            return
+        }
+        interruptedExport = job
+    }
+
+    func resumeExport(_ job: ExportJob) {
+        pause()
+        startExport(job.options)
+    }
+
+    func discardInterruptedExport() {
+        interruptedExport = nil
+        ExportJobStore.shared.clear()
+    }
+
+    /// The user pressed "Cancel": unlike an interruption, nothing is kept.
+    func cancelWorkByUser() {
+        let keeps = work?.background == .keepProgress
+        cancelWork()
+        if keeps { discardInterruptedExport() }
     }
 
     /// Deletes the exported file once the result window is closed (it is in Photos or was shared).
@@ -1464,6 +1529,10 @@ extension Editor {
         case .cancel:
             backgroundInterruption = localized("\"%@\" stopped because the app was minimized. Start it again.", w.title)
             cancelWork()
+        case .keepProgress:
+            exportLog.info("Export interrupted; background GPU supported: \(BackgroundGPU.isSupported, privacy: .public)")
+            backgroundInterruption = localized("\"%@\" stopped because the app was minimized. Start it again.", w.title)
+            cancelWork()
         case .finishIfPossible:
             guard backgroundTask == .invalid else { return }
             backgroundTask = UIApplication.shared.beginBackgroundTask(withName: w.title) { [weak self] in
@@ -1481,9 +1550,11 @@ extension Editor {
 
     func enterForeground() {
         endBackgroundTask()
+        checkInterruptedExport()
         if let message = backgroundInterruption {
             backgroundInterruption = nil
-            showToast(message)
+            // The offer to go on says it already.
+            if interruptedExport == nil { showToast(message) }
         }
     }
 
