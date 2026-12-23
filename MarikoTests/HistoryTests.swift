@@ -77,6 +77,40 @@ struct HistoryTests {
         #expect(EditableContent(of: project) == after)
     }
 
+    @Test func videoSoundSettingsAreUndoneAndRedone() {
+        var project = TestMedia.project(file: "a.mov", duration: 4)
+        var h = EditHistory<EditableContent>()
+        let before = EditableContent(of: project)
+        h.record(EditableContent(of: project))
+        project.videoEq = EQ(low: -4, mid: 3, high: 2)
+        project.videoNoiseReduction = 0.6
+        project.preservePitch = false
+        let after = EditableContent(of: project)
+        #expect(after != before)
+
+        if let undone = h.undo(from: EditableContent(of: project)) { undone.apply(to: &project) }
+        #expect(project.videoEq == EQ())
+        #expect(project.videoNoiseReduction == 0)
+        #expect(project.preservePitch)
+        if let redone = h.redo(from: EditableContent(of: project)) { redone.apply(to: &project) }
+        #expect(project.videoEq == EQ(low: -4, mid: 3, high: 2))
+        #expect(project.videoNoiseReduction == 0.6)
+        #expect(!project.preservePitch)
+    }
+
+    /// The sound check turns noise reduction on and promises that Undo puts everything back.
+    @MainActor
+    @Test func editorUndoesNoiseReductionFromTheSoundCheck() {
+        let ed = Editor()
+        ed.project = TestMedia.project(file: "a.mov", duration: 4)
+        ed.pushUndo()
+        ed.project.videoNoiseReduction = max(ed.project.videoNoiseReduction, 0.6)
+        ed.undo()
+        #expect(ed.project.videoNoiseReduction == 0)
+        ed.redo()
+        #expect(ed.project.videoNoiseReduction == 0.6)
+    }
+
     @Test func historyKeepsItsMediaFiles() {
         var project = TestMedia.project(file: "first.mov", duration: 4)
         var h = EditHistory<EditableContent>()

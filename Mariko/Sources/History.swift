@@ -10,6 +10,9 @@ struct EditableContent: Equatable {
     var titles: [TextTitle]
     var origVolPct: Double
     var videoFx: Int
+    var videoEq: EQ
+    var videoNoiseReduction: Double
+    var preservePitch: Bool
 
     init(of project: Project) {
         clips = project.clips
@@ -19,6 +22,9 @@ struct EditableContent: Equatable {
         titles = project.titles
         origVolPct = project.origVolPct
         videoFx = project.videoFx
+        videoEq = project.videoEq
+        videoNoiseReduction = project.videoNoiseReduction
+        preservePitch = project.preservePitch
     }
 
     func apply(to project: inout Project) {
@@ -29,6 +35,9 @@ struct EditableContent: Equatable {
         project.titles = titles
         project.origVolPct = origVolPct
         project.videoFx = videoFx
+        project.videoEq = videoEq
+        project.videoNoiseReduction = videoNoiseReduction
+        project.preservePitch = preservePitch
     }
 
     /// Media files this state refers to (they must survive media cleanup while the step is in the history).

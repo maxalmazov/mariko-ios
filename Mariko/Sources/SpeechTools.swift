@@ -427,8 +427,10 @@ struct SoundCheckSheet: View {
         switch k {
         case .noise:
             return (localized("Noise reduction 60%"), {
+                // Already strong enough: nothing changes, so no Undo step.
+                guard ed.project.videoNoiseReduction < 0.6 else { return }
                 ed.pushUndo()
-                ed.project.videoNoiseReduction = max(ed.project.videoNoiseReduction, 0.6)
+                ed.project.videoNoiseReduction = 0.6
                 ed.clipsChanged()
             })
         case .quiet, .uneven:
