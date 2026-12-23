@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       test_runner:
-        description: Runner for the tests. GitHub sometimes has no free Apple Silicon runner for hours.
+        description: Runner for the tests. Apple Silicon is faster, but GitHub often has none free for hours.
         type: choice
         options: [macos-15, macos-15-intel]
-        default: macos-15
+        default: macos-15-intel
 
 permissions:
   contents: write
@@ -24,7 +24,9 @@ concurrency:
 # as a prebuilt binary and the simulator boots while the project is generated.
 jobs:
   test:
-    runs-on: ${{ inputs.test_runner || 'macos-15' }}
+    # Intel: the test job was cancelled again and again because no Apple Silicon runner was free within
+    # 15 minutes, which held back releases. The same full suite runs, only slower.
+    runs-on: ${{ inputs.test_runner || 'macos-15-intel' }}
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
