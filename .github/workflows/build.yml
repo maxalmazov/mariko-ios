@@ -219,7 +219,8 @@ jobs:
 
   publish:
     needs: [test, build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A manual run on main publishes too: that is the way out when the push found no free test runner.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       # For the release notes.
