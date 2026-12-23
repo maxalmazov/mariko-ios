@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_runner:
+        description: Runner for the tests. GitHub sometimes has no free Apple Silicon runner for hours.
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 
 permissions:
   contents: write
@@ -18,8 +24,8 @@ concurrency:
 # as a prebuilt binary and the simulator boots while the project is generated.
 jobs:
   test:
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: ${{ inputs.test_runner || 'macos-15' }}
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
 
@@ -72,7 +78,7 @@ jobs:
             -skipPackagePluginValidation \
             -showBuildTimingSummary \
             ONLY_ACTIVE_ARCH=YES \
-            ARCHS=arm64 \
+            ARCHS="$(uname -m)" \
             SWIFT_COMPILATION_MODE=wholemodule \
             CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
