@@ -883,3 +883,5 @@
 "Edit by text" = "Монтаж по тексту";
 "Quick check in 480p" = "Быстрая проверка в 480p";
 "Makes a small draft to watch before saving" = "Делает небольшой черновик, чтобы посмотреть перед сохранением";
+"Move the mask with a finger on the video; resize and turn it with two fingers." = "Двигайте маску пальцем по видео, двумя пальцами меняйте размер и поворот.";
+"Drag to move, use two fingers to resize and turn. The sliders below set exact values." = "Перетащите, чтобы сдвинуть; двумя пальцами меняйте размер и поворот. Точные значения задают ползунки ниже.";

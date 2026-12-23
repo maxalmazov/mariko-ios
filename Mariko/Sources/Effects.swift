@@ -356,8 +356,11 @@ struct StabLayer: Sendable {
 extension Editor {
     func updateClip(_ change: (inout Clip) -> Void) {
         guard let i = selectedClipIndex else { return }
+        var changed = project.clips[i]
+        change(&changed)
+        guard changed != project.clips[i] else { return }
         pushUndo()
-        change(&project.clips[i])
+        project.clips[i] = changed
         clipsChanged()
     }
 

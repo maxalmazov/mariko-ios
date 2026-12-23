@@ -57,6 +57,8 @@ struct StageView: View {
                         if ed.project.burn || ed.project.subtitleTrack {
                             SubtitleOverlay(ed: ed, size: fit)
                         }
+                        // On top while a mask is edited, so its fingers do not move titles or windows.
+                        if let target = ed.maskTarget { MaskHandles(ed: ed, target: target, size: fit) }
                     }
                     .frame(width: fit.width, height: fit.height)
                     .background(Color.black)

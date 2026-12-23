@@ -304,8 +304,11 @@ extension Editor {
 
     func updateOverlay(_ i: Int, rebuildPlayer: Bool = true, undo: Bool = true, _ change: (inout OverlayItem) -> Void) {
         guard project.overlays.indices.contains(i) else { return }
+        var changed = project.overlays[i]
+        change(&changed)
+        guard changed != project.overlays[i] else { return }
         if undo { pushUndo() }
-        change(&project.overlays[i])
+        project.overlays[i] = changed
         clipsChanged(rebuildPlayer: rebuildPlayer)
     }
 

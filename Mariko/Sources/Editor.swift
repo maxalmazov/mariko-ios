@@ -103,6 +103,8 @@ final class Editor: ObservableObject {
     /// Selected sticker id, and the stickers panel tab (0 settings, 1 library) and pack.
     @Published var selectedSticker: UUID?
     @Published var selectedTitle: UUID?
+    /// The picture whose mask is being edited: its outline is shown over the preview.
+    @Published var maskTarget: EffectTarget?
     @Published var stickerTab = 1
     @Published var stickerPack = 1
     /// Filters panel: color or style tab, and "apply to all parts".
@@ -1169,8 +1171,12 @@ final class Editor: ObservableObject {
 
     func updateTrack(_ i: Int, rebuildPlayer: Bool = true, undo: Bool = true, _ change: (inout AudioTrack) -> Void) {
         guard project.audios.indices.contains(i) else { return }
+        // A slider put back where it was changes nothing and makes no Undo step.
+        var changed = project.audios[i]
+        change(&changed)
+        guard changed != project.audios[i] else { return }
         if undo { pushUndo() }
-        change(&project.audios[i])
+        project.audios[i] = changed
         clipsChanged(rebuildPlayer: rebuildPlayer)
     }
 
