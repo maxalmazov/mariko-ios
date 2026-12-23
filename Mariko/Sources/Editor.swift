@@ -1141,6 +1141,7 @@ final class Editor: ObservableObject {
     }
 
     func setVideoFx(_ k: Int) {
+        guard k != project.videoFx else { return }
         pushUndo()
         project.videoFx = k
         clipsChanged()

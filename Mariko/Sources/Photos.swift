@@ -236,9 +236,7 @@ extension Editor {
     /// Changes the photo part under the playhead.
     func updatePhoto(_ change: (inout Clip) -> Void) {
         guard let i = selectedClipIndex, project.clips[i].isPhoto else { return }
-        pushUndo()
-        change(&project.clips[i])
-        clipsChanged()
+        updateClip(change)
     }
 
     func setPhotoDuration(_ seconds: Double) {

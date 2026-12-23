@@ -194,12 +194,14 @@ struct VideoSoundSheet: View {
                 }
                 SectionLabel(text: localized("Equalizer"))
                 EQControls(eq: ed.project.videoEq) { e in
+                    guard e != ed.project.videoEq else { return }
                     ed.pushUndo()
                     ed.project.videoEq = e
                     ed.clipsChanged()
                 }
                 SectionLabel(text: localized("Noise"))
                 NoiseControl(value: ed.project.videoNoiseReduction) { v in
+                    guard v != ed.project.videoNoiseReduction else { return }
                     ed.pushUndo()
                     ed.project.videoNoiseReduction = v
                     ed.clipsChanged()
