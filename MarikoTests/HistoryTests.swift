@@ -125,6 +125,22 @@ struct HistoryTests {
         #expect(ed.style.textColor == 0xFF00FF00)
     }
 
+    @MainActor
+    @Test func theFrameFormatIsUndoneAndRedone() {
+        let ed = Editor()
+        ed.project = TestMedia.project(file: "a.mov", duration: 4)
+        ed.setAspect(1)
+        #expect(ed.canUndo)
+        ed.undo()
+        #expect(ed.project.aspectIdx == 0)
+        ed.redo()
+        #expect(ed.project.aspectIdx == 1)
+        // Choosing the same format again is not a change.
+        ed.undo()
+        ed.setAspect(0)
+        #expect(!ed.canUndo)
+    }
+
     @Test func historyKeepsItsMediaFiles() {
         var project = TestMedia.project(file: "first.mov", duration: 4)
         var h = EditHistory<EditableContent>()

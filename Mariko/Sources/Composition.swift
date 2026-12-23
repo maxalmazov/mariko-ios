@@ -631,8 +631,10 @@ enum CompositionBuilder {
             for r in AudioEnvelope.videoRamps(parts: parts, muted: merged, base: Double(base)) {
                 apply(r, to: p)
             }
+            let noise = project.videoNoiseReduction > 0.01
+                ? try await NoiseFloorStore.shared.starts(for: layout.mains.map { (clips[$0.clipIndex], $0.range.start.seconds) }) : []
             p.audioTapProcessor = AudioTap.make(kind: project.videoFx, gain: max(1, vol), eq: project.videoEq,
-                                                noiseReduction: project.videoNoiseReduction)
+                                                noiseReduction: project.videoNoiseReduction, noiseStarts: noise)
             params.append(p)
         }
         // Speech for each ducking sensitivity in use.
@@ -673,7 +675,10 @@ enum CompositionBuilder {
             } else {
                 for r in AudioEnvelope.ramps(of: a, end: end, duck: duck) { apply(r, to: p) }
             }
-            p.audioTapProcessor = AudioTap.make(kind: a.fx, gain: max(1, vol), eq: a.eq, noiseReduction: a.noiseReduction)
+            let noise = a.noiseReduction > 0.01
+                ? [NoiseStart(time: 0, level: try await NoiseFloorStore.shared.level(of: SpeechSource(track: a)))] : []
+            p.audioTapProcessor = AudioTap.make(kind: a.fx, gain: max(1, vol), eq: a.eq, noiseReduction: a.noiseReduction,
+                                                noiseStarts: noise)
             params.append(p)
         }
         for o in overlayAudio {

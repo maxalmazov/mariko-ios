@@ -252,9 +252,10 @@ struct Clip: Codable, Identifiable, Equatable {
         }
         cues = head
         n.cues = tail
-        // Motion keys follow their moment: the tail's start becomes its time zero.
-        n.keys = keys.filter { $0.t >= local - 0.001 }.map { var k = $0; k.t -= local; return k }
-        keys = keys.filter { $0.t <= local + 0.001 }
+        // Both halves keep the keys around the cut, even those now outside their length: the eased curve
+        // between two keys then stays the same curve, so the motion goes on without a jump or a stop.
+        n.keys = Motion.keys(keys, in: local...Double.infinity).map { var k = $0; k.t -= local; return k }
+        keys = Motion.keys(keys, in: -Double.infinity...local)
         // The transition stays before the first part only.
         n.trans = 0
         duration = local
@@ -450,6 +451,13 @@ enum Motion {
             }
         }
         return state(last)
+    }
+
+    /// The keys that decide the state during `range`: those inside it and the nearest one on each side.
+    static func keys(_ keys: [MotionKey], in range: ClosedRange<Double>) -> [MotionKey] {
+        let first = keys.lastIndex { $0.t <= range.lowerBound } ?? 0
+        let last = keys.firstIndex { $0.t >= range.upperBound } ?? keys.count - 1
+        return first <= last ? Array(keys[first...last]) : []
     }
 
     /// Writes `state` as a key at `t` (clamped to 0...length); a key closer than 0.1 s is updated instead.

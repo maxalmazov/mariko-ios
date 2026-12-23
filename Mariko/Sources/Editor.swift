@@ -823,6 +823,8 @@ final class Editor: ObservableObject {
     }
 
     func setAspect(_ idx: Int) {
+        guard idx != project.aspectIdx else { return }
+        pushUndo()
         project.aspectIdx = idx
         clipsChanged()
     }
@@ -832,7 +834,11 @@ final class Editor: ObservableObject {
         guard project.clips.indices.contains(index) else { return }
         var c = original
         c.trim(srcStart: srcStart, duration: duration)
-        if c.isPhoto {
+        if original.continuesPhotoMotion {
+            // A piece of a longer motion stays where it was in time.
+            let shift = srcStart - original.srcStart
+            c.keys = original.keys.map { var k = $0; k.t -= shift; return k }
+        } else if c.isPhoto {
             // The motion keeps its preset over the new length.
             c.keys = PhotoMotion.keys(kind: c.photoMotion, duration: min(c.photoMotionDuration ?? c.duration, c.duration))
         }
@@ -1313,6 +1319,8 @@ final class Editor: ObservableObject {
     func export(options: ExportOptions, aspect: Int) {
         let quality = options.quality, fps = options.fps, compression = options.compression
         pause()
+        // The format is the only choice of this window that changes the edit itself.
+        if project.aspectIdx != aspect { pushUndo() }
         project.quality = quality
         project.fps = fps
         project.subtitleExport = options.subtitles

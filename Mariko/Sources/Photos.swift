@@ -164,6 +164,14 @@ enum PhotoImporter {
     }
 }
 
+extension Clip {
+    /// The photo shows a piece of a motion that began before it or ends after it (a split photo).
+    var continuesPhotoMotion: Bool {
+        guard isPhoto, let first = keys.first, let last = keys.last else { return false }
+        return first.t < -0.001 || last.t > duration + 0.001
+    }
+}
+
 extension Editor {
     /// Adds photos after the part under the playhead (or at the end).
     func addPhotos(_ items: [PhotosPickerItem]) {
