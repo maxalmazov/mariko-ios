@@ -214,6 +214,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      # For the release notes.
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: Mariko-${{ needs.build.outputs.version }}-ipa
@@ -228,8 +231,14 @@ jobs:
             gh release upload "v${{ needs.build.outputs.version }}" "${{ needs.build.outputs.ipa }}" --clobber
             exit 0
           fi
+          # RELEASE_NOTES.md describes the current stage; it is written with the change it describes.
+          {
+            echo "Unsigned build ${{ needs.build.outputs.build }} of ${GITHUB_SHA::7}. Install with AltStore or Sideloadly."
+            echo
+            cat RELEASE_NOTES.md
+          } > notes.md
           gh release create "v${{ needs.build.outputs.version }}" "${{ needs.build.outputs.ipa }}" \
             --title "Mariko ${{ needs.build.outputs.version }}" \
-            --notes "Unsigned build ${{ needs.build.outputs.build }} of ${GITHUB_SHA::7}. Install with AltStore or Sideloadly." \
+            --notes-file notes.md \
             --target "$GITHUB_SHA" \
             --latest

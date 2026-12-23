@@ -2,6 +2,7 @@
 
 This file tracks the Mariko 2.0 work on iOS: what existed before, what each increment adds,
 and where iOS and Android differ. Only the iOS repository is changed; Android is read for parity.
+The ease-of-use stage is described in [ease-of-use.md](ease-of-use.md).
 
 ## 1. Audit of the starting point (iOS v1.0.9, Android 4.9.5)
 
