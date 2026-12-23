@@ -44,6 +44,16 @@ struct EditableContent: Equatable {
     var mediaFiles: Set<String> { Set(clips.map(\.file) + audios.map(\.file) + overlays.map(\.file)) }
 }
 
+/// What one Undo or Redo step restores: the edited content of the project and the subtitle style. The
+/// style is kept with the app settings, not in the project file, so it is a separate part of the state.
+struct HistoryState: Equatable {
+    var content: EditableContent
+    var style: StyleSettings
+
+    /// Media files this state refers to (they must survive media cleanup while the step is in the history).
+    var mediaFiles: Set<String> { content.mediaFiles }
+}
+
 /// Linear undo/redo history of states.
 ///
 /// `record` is called before every edit with the state as it was. `undo` and `redo` exchange the

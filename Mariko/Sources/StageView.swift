@@ -331,7 +331,8 @@ struct SubtitleOverlay: View {
 
     private func commit() {
         let s = shownStyle
-        if s != ed.style { ed.style = s }
+        // One gesture is one Undo step; none when nothing changed.
+        ed.changeStyle { $0 = s }
         dragStart = nil
         livePos = nil
         zoomStart = nil

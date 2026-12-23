@@ -436,15 +436,15 @@ struct StylePanel: View {
     @ViewBuilder private var templates: some View {
         HStack(spacing: 8) {
             Chip(label: localized("No background"), selected: ed.style.boxOpacity == 0) {
-                ed.style.boxOpacity = ed.style.boxOpacity == 0 ? 60 : 0
+                ed.changeStyle { $0.boxOpacity = $0.boxOpacity == 0 ? 60 : 0 }
             }
-            Chip(label: localized("Outline"), selected: ed.style.outline) { ed.style.outline.toggle() }
+            Chip(label: localized("Outline"), selected: ed.style.outline) { ed.changeStyle { $0.outline.toggle() } }
         }
         MText(localized("Templates: font, colors and word highlight at once"), size: 12, color: Theme.text2)
         FlowLayout(spacing: 8) {
             ForEach(Presets.templateNames.indices, id: \.self) { i in
                 card(Presets.template(ed.style, i), localized(Presets.templateNames[i]), active: 1, text: localized("This word")) {
-                    ed.style.applyFull(Presets.template(ed.style, i))
+                    ed.changeStyle { $0.applyFull(Presets.template($0, i)) }
                 }
             }
         }
@@ -456,7 +456,7 @@ struct StylePanel: View {
             }
             .fixedSize()
             ForEach(mine) { m in
-                Chip(label: m.name) { ed.style.applyFull(m.style) }
+                Chip(label: m.name) { ed.changeStyle { $0.applyFull(m.style) } }
                     .simultaneousGesture(LongPressGesture().onEnded { _ in deleting = m })
             }
         }
@@ -464,7 +464,7 @@ struct StylePanel: View {
         FlowLayout(spacing: 8) {
             ForEach(Presets.names.indices, id: \.self) { i in
                 card(Presets.look(ed.style, i), localized(Presets.names[i])) {
-                    ed.style.applyLook(Presets.look(ed.style, i))
+                    ed.changeStyle { $0.applyLook(Presets.look($0, i)) }
                 }
             }
         }
@@ -476,13 +476,13 @@ struct StylePanel: View {
             ForEach(Presets.highlightNames.indices, id: \.self) { i in
                 let demo: StyleSettings = { var d = ed.style; d.hlMode = i; return d }()
                 card(demo, localized(Presets.highlightNames[i]), active: 1, text: localized("This word"), selected: i == ed.style.hlMode) {
-                    ed.style.hlMode = i
+                    ed.changeStyle { $0.hlMode = i }
                 }
             }
         }
         if ed.style.hlMode != 0 && ed.style.hlMode != 5 {
             MText(localized("Highlight color"), size: 13, color: Theme.text2).padding(.top, 6)
-            Swatches(selected: ed.style.hlColor) { ed.style.hlColor = $0 }
+            Swatches(selected: ed.style.hlColor) { c in ed.changeStyle { $0.hlColor = c } }
         }
     }
 
@@ -491,7 +491,7 @@ struct StylePanel: View {
             ForEach(Presets.fonts, id: \.1) { f in
                 Tile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.1), size: 22) as CTFont),
                      label: localized(f.0), selected: f.1 == ed.style.family) {
-                    ed.style.family = f.1
+                    ed.changeStyle { $0.family = f.1 }
                 }
             }
         }
@@ -500,12 +500,12 @@ struct StylePanel: View {
             ForEach(userFonts) { f in
                 Tile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.family), size: 22) as CTFont),
                      label: f.name, selected: f.family == ed.style.family) {
-                    ed.style.family = f.family
+                    ed.changeStyle { $0.family = f.family }
                 }
                 .contextMenu {
                     Button(localized("Delete"), role: .destructive) {
                         FontStore.remove(f)
-                        if ed.style.family == f.family { ed.style.family = "sans-serif" }
+                        if ed.style.family == f.family { ed.changeStyle { $0.family = "sans-serif" } }
                         userFonts = FontStore.installed()
                     }
                 }
@@ -520,48 +520,59 @@ struct StylePanel: View {
             do {
                 let f = try FontStore.install(from: url)
                 userFonts = FontStore.installed()
-                ed.style.family = f.family
+                ed.changeStyle { $0.family = f.family }
                 ed.showToast(localized("Font added: %@", f.name))
             } catch {
                 ed.showToast(error.localizedDescription)
             }
         }
         HStack(spacing: 6) {
-            Tile(glyph: localized("B"), glyphFont: .system(size: 22, weight: .bold), label: localized("Bold"), selected: ed.style.bold) { ed.style.bold.toggle() }
-            Tile(glyph: localized("I"), glyphFont: .system(size: 22).italic(), label: localized("Italic"), selected: ed.style.italic) { ed.style.italic.toggle() }
+            Tile(glyph: localized("B"), glyphFont: .system(size: 22, weight: .bold), label: localized("Bold"), selected: ed.style.bold) { ed.changeStyle { $0.bold.toggle() } }
+            Tile(glyph: localized("I"), glyphFont: .system(size: 22).italic(), label: localized("Italic"), selected: ed.style.italic) { ed.changeStyle { $0.italic.toggle() } }
         }
         .padding(.top, 2)
+        // One slider move or one -/+ press is one Undo step.
         FineSliderRow(title: localized("Text size (% of frame height)"), range: 2...16, step: 0.1, value: ed.style.sizePct,
-                      format: { String(format: "%.1f%%", $0) }) { ed.style.sizePct = $0 }
+                      format: { String(format: "%.1f%%", $0) },
+                      onChange: { v in ed.adjustStyle { $0.sizePct = v } },
+                      onStep: { v in ed.changeStyle { $0.sizePct = v } },
+                      onEnd: { ed.endStyleAdjustment() })
         // Scale enlarges the laid-out subtitle without changing its line breaks, like two fingers on the video.
         FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: ed.style.scale * 100,
-                      format: { String(format: "%.0f%%", $0) }) { ed.style.scale = $0 / 100 }
+                      format: { String(format: "%.0f%%", $0) },
+                      onChange: { v in ed.adjustStyle { $0.scale = v / 100 } },
+                      onStep: { v in ed.changeStyle { $0.scale = v / 100 } },
+                      onEnd: { ed.endStyleAdjustment() })
     }
 
     @ViewBuilder private var color: some View {
         MText(localized("Text color"), size: 13, color: Theme.text2)
-        Swatches(selected: ed.style.textColor) { ed.style.textColor = $0 }
+        Swatches(selected: ed.style.textColor) { c in ed.changeStyle { $0.textColor = c } }
     }
 
     @ViewBuilder private var background: some View {
         MText(localized("Box color under the text (crossed out means no background)"), size: 13, color: Theme.text2)
         Swatches(selected: ed.style.boxOpacity == 0 ? nil : ed.style.boxColor, withNone: true,
-                 onNone: { ed.style.boxOpacity = 0 }) { c in
-            ed.style.boxColor = c
-            if ed.style.boxOpacity == 0 { ed.style.boxOpacity = 60 }
+                 onNone: { ed.changeStyle { $0.boxOpacity = 0 } }) { c in
+            ed.changeStyle {
+                $0.boxColor = c
+                if $0.boxOpacity == 0 { $0.boxOpacity = 60 }
+            }
         }
         SliderRow(title: localized("Box opacity (0 means no background)"), range: 0...100,
-                  value: Binding(get: { ed.style.boxOpacity }, set: { ed.style.boxOpacity = $0 }),
-                  format: { "\(Int($0))%" })
+                  value: styleBinding(\.boxOpacity),
+                  format: { "\(Int($0))%" }, onEnd: { ed.endStyleAdjustment() })
             .padding(.top, 4)
     }
 
     @ViewBuilder private var outline: some View {
         MText(localized("Outline color (crossed out means no outline)"), size: 13, color: Theme.text2)
         Swatches(selected: ed.style.outline ? ed.style.outlineColor : nil, withNone: true,
-                 onNone: { ed.style.outline = false }) { c in
-            ed.style.outlineColor = c
-            ed.style.outline = true
+                 onNone: { ed.changeStyle { $0.outline = false } }) { c in
+            ed.changeStyle {
+                $0.outlineColor = c
+                $0.outline = true
+            }
         }
     }
 
@@ -572,19 +583,27 @@ struct StylePanel: View {
             posTile("ic_record", localized("Center"), 50)
             posTile("ic_down", localized("Bottom"), 80)
             Tile(icon: "ic_undo", label: localized("Reset")) {
-                ed.style.posPct = 80
-                ed.style.posXPct = 50
-                ed.style.rotDeg = 0
+                ed.changeStyle {
+                    $0.posPct = 80
+                    $0.posXPct = 50
+                    $0.rotDeg = 0
+                }
             }
         }
-        SliderRow(title: localized("Horizontal"), range: 0...100, value: Binding(get: { ed.style.posXPct }, set: { ed.style.posXPct = $0 }),
-                  format: { "\(Int($0))%" })
-        SliderRow(title: localized("Vertical"), range: 0...100, value: Binding(get: { ed.style.posPct }, set: { ed.style.posPct = $0 }),
-                  format: { "\(Int($0))%" })
-        SliderRow(title: localized("Rotation"), range: -180...180, value: Binding(get: { ed.style.rotDeg }, set: { ed.style.rotDeg = $0 }),
-                  format: { "\(Int($0))°" })
-        SliderRow(title: localized("Maximum width"), range: 40...100, value: Binding(get: { ed.style.maxWidthPct }, set: { ed.style.maxWidthPct = $0 }),
-                  format: { "\(Int($0))%" })
+        SliderRow(title: localized("Horizontal"), range: 0...100, value: styleBinding(\.posXPct),
+                  format: { "\(Int($0))%" }, onEnd: { ed.endStyleAdjustment() })
+        SliderRow(title: localized("Vertical"), range: 0...100, value: styleBinding(\.posPct),
+                  format: { "\(Int($0))%" }, onEnd: { ed.endStyleAdjustment() })
+        SliderRow(title: localized("Rotation"), range: -180...180, value: styleBinding(\.rotDeg),
+                  format: { "\(Int($0))°" }, onEnd: { ed.endStyleAdjustment() })
+        SliderRow(title: localized("Maximum width"), range: 40...100, value: styleBinding(\.maxWidthPct),
+                  format: { "\(Int($0))%" }, onEnd: { ed.endStyleAdjustment() })
+    }
+
+    /// A slider binding to a style value: a move changes the style live and becomes one Undo step when the
+    /// finger is lifted (`onEnd` calls `endStyleAdjustment()`).
+    private func styleBinding(_ key: WritableKeyPath<StyleSettings, Double>) -> Binding<Double> {
+        Binding(get: { ed.style[keyPath: key] }, set: { v in ed.adjustStyle { $0[keyPath: key] = v } })
     }
 
     private func probeStyle(_ family: String) -> StyleSettings {
@@ -596,8 +615,10 @@ struct StylePanel: View {
 
     private func posTile(_ icon: String, _ label: String, _ v: Double) -> some View {
         Tile(icon: icon, label: label, selected: abs(ed.style.posPct - v) < 3 && ed.style.posXPct == 50) {
-            ed.style.posPct = v
-            ed.style.posXPct = 50
+            ed.changeStyle {
+                $0.posPct = v
+                $0.posXPct = 50
+            }
         }
     }
 }

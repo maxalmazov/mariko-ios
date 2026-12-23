@@ -111,6 +111,20 @@ struct HistoryTests {
         #expect(ed.project.videoNoiseReduction == 0.6)
     }
 
+    /// The subtitle style lives outside the project, but an Undo step must still bring it back.
+    @MainActor
+    @Test func undoBringsBackTheSubtitleStyle() {
+        let ed = Editor()
+        ed.project = TestMedia.project(file: "a.mov", duration: 4)
+        ed.style = StyleSettings()
+        ed.pushUndo()
+        ed.style.textColor = 0xFF00FF00
+        ed.undo()
+        #expect(ed.style == StyleSettings())
+        ed.redo()
+        #expect(ed.style.textColor == 0xFF00FF00)
+    }
+
     @Test func historyKeepsItsMediaFiles() {
         var project = TestMedia.project(file: "first.mov", duration: 4)
         var h = EditHistory<EditableContent>()

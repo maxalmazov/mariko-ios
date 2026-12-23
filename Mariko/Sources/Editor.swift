@@ -121,7 +121,10 @@ final class Editor: ObservableObject {
     @Published private(set) var modelInstalled = ModelStore.installed
 
     let player = AVPlayer()
-    private var history = EditHistory<EditableContent>(limit: 40)
+    private var history = EditHistory<HistoryState>(limit: 40)
+    /// The state before a continuous style change (a slider move) started; it becomes one Undo step when
+    /// the change ends.
+    private var styleAdjustmentStart: HistoryState?
     private var saveRevision = 0
     /// Timeline speech marks and the key of the content they were made from.
     var speechMarksCache: (key: Int, marks: SpeechMarks)?
@@ -383,20 +386,58 @@ final class Editor: ObservableObject {
 
     // MARK: - Undo and saving
 
+    private var historyState: HistoryState { HistoryState(content: EditableContent(of: project), style: style) }
+
     /// Call before every edit: the current state becomes one Undo step and the Redo branch is dropped.
     func pushUndo() {
-        history.record(EditableContent(of: project))
+        endStyleAdjustment()
+        history.record(historyState)
         updateHistoryState()
     }
 
     func undo() {
-        guard let previous = history.undo(from: EditableContent(of: project)) else { return }
+        endStyleAdjustment()
+        guard let previous = history.undo(from: historyState) else { return }
         restore(previous)
     }
 
     func redo() {
-        guard let next = history.redo(from: EditableContent(of: project)) else { return }
+        endStyleAdjustment()
+        guard let next = history.redo(from: historyState) else { return }
         restore(next)
+    }
+
+    /// Changes the subtitle style as one Undo step; nothing is recorded when the style stays the same.
+    func changeStyle(_ change: (inout StyleSettings) -> Void) {
+        endStyleAdjustment()
+        var s = style
+        change(&s)
+        guard s != style else { return }
+        pushUndo()
+        style = s
+    }
+
+    /// One step of a continuous style change (a slider move): the whole move becomes one Undo step when
+    /// `endStyleAdjustment()` is called.
+    func adjustStyle(_ change: (inout StyleSettings) -> Void) {
+        if styleAdjustmentStart == nil { styleAdjustmentStart = historyState }
+        var s = style
+        change(&s)
+        if s != style { style = s }
+    }
+
+    /// Ends a continuous style change: records it as one Undo step if the style ended up different.
+    func endStyleAdjustment() {
+        guard let start = styleAdjustmentStart else { return }
+        styleAdjustmentStart = nil
+        guard start.style != style else { return }
+        history.record(start)
+        updateHistoryState()
+    }
+
+    /// The standard subtitle style, as one Undo step.
+    func resetStyle() {
+        changeStyle { $0 = StyleSettings() }
     }
 
     /// Media files kept alive by the project and by every Undo/Redo step.
@@ -404,8 +445,10 @@ final class Editor: ObservableObject {
         history.allStates.reduce(project.mediaFiles) { $0.union($1.mediaFiles) }
     }
 
-    private func restore(_ content: EditableContent) {
-        content.apply(to: &project)
+    /// Puts back a state of the history. The style is saved to the settings by its `didSet`, as after any edit.
+    private func restore(_ state: HistoryState) {
+        state.content.apply(to: &project)
+        if style != state.style { style = state.style }
         updateHistoryState()
         if let s = selectedAudio, s >= project.audios.count { selectedAudio = nil }
         if let s = selectedOverlay, s >= project.overlays.count { selectedOverlay = nil }
@@ -504,6 +547,7 @@ final class Editor: ObservableObject {
         // Frames of the previous project are dropped; late results of its requests are ignored.
         FilmStrip.shared.beginSession(keeping: Set(project.clips.map(\.file) + project.overlays.map(\.file)))
         history.clear()
+        styleAdjustmentStart = nil
         updateHistoryState()
         panel = nil
         selectedAudio = nil

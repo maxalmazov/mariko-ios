@@ -377,7 +377,7 @@ struct SettingsPage: View {
             MText(localized("The look, position and rotation are set in the editor: the \"Subtitles\" tab → \"Style\", or with gestures right on the video."),
                   size: 13, color: Theme.text2)
             ActionChip(icon: "ic_style", label: localized("Reset the style to the standard one")) {
-                ed.style = StyleSettings()
+                ed.resetStyle()
                 ed.showToast(localized("The style is reset"))
             }
             .fixedSize()

@@ -505,6 +505,8 @@ struct FineSliderRow: View {
     let onChange: (Double) -> Void
     /// One −/+ press (its own undo step).
     var onStep: ((Double) -> Void)? = nil
+    /// After a slider move, when the finger is lifted.
+    var onEnd: () -> Void = {}
 
     @State private var moving = false
     @State private var live: Double = 0
@@ -531,7 +533,10 @@ struct FineSliderRow: View {
                         onChange(r)
                     }
                 }), in: range) { editing in
-                    if !editing { moving = false }
+                    if !editing && moving {
+                        moving = false
+                        onEnd()
+                    }
                 }
                 .tint(Theme.accent)
                 .accessibilityLabel(title)
