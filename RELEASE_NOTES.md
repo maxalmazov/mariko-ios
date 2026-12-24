@@ -5,7 +5,7 @@
 
 ## Fixes
 
-- The preview could stop following the project after several quick edits: a filter, a background or a deleted part was not shown until the next change.
+- The paused preview should redraw after every edit. On the simulator a filter, a background or a deleted part was sometimes not shown until the playhead moved; the change has not been confirmed on the screen yet.
 - A file whose sound is slightly longer than its picture (every converted video) no longer ends with black frames. Parts that are already in a project stay as they are.
 - On a small iPhone the tool tabs were below the screen while a panel was open.
 - Opening the keyboard for a title no longer adds an empty Undo step, and closing it no longer brings back a text that was undone.
@@ -16,9 +16,10 @@
 - Very short parts make the dissolve shorter: a part gives at most half of its length to it.
 - With "Наплыв" the preview reads two videos at once around the cut.
 - There is no dissolve before the first part.
+- During one screen test the app was closed once right after pauses were cut. The cause is not known yet; the same test had passed before. The project is saved as you work.
 
 ## What was tested
 
 - On the iPhone simulator, automatically: the unit tests, which also render the background and the dissolve frame by frame and compare an export in segments with an export in one go.
-- The new tests that go through the real screens were run on the small simulator while they were being written. Passed there: the first start, import of a turned HEVC file, cutting pauses and editing by text, speech recognition with the GigaAM model, stabilization, faces in 9:16, zoom with fingers, the quick check, projects and restart. The other scenarios did not finish without errors in that run, and a full pass after the fixes has not been confirmed. The screens on a large iPhone were not checked.
+- The tests that go through the real screens were run on the small simulator and stopped before the end. They showed the export in every mode, the conversion of a ProRes file, the mask and the zoom with fingers, speech recognition, stabilization, faces in 9:16, projects and restart working. The background and the dissolve were checked by rendering, not through the screens. Typing, the speed list, the freeze frame, the chroma key and minimizing during an export were not confirmed. The screens on a large iPhone were not checked.
 - Nothing was tested on a real iPhone. Please look at the smoothness of the preview with a blurred background and in a dissolve.
