@@ -268,10 +268,10 @@ struct SubtitleOverlay: View {
     private var canvas: CGSize { CGSize(width: size.width * scale, height: size.height * scale) }
 
     /// The picture to show; while zooming, the one of the zoom before the gesture (enlarged on screen).
-    private func picture(_ current: (text: String, active: Int), style: StyleSettings) -> SubtitleRenderer.Result? {
+    private func picture(_ current: (text: String, active: Int, marks: [WordMark]), style: StyleSettings) -> SubtitleRenderer.Result? {
         var drawn = style
         if let z = zoomStart { drawn.scale = z }
-        return SubtitleImageCache.shared.render(current.text, style: drawn, canvas: canvas, active: current.active)
+        return SubtitleImageCache.shared.render(current.text, style: drawn, canvas: canvas, active: current.active, marks: current.marks)
     }
 
     private func sizeBadge(_ s: StyleSettings) -> some View {
@@ -284,12 +284,12 @@ struct SubtitleOverlay: View {
             .fixedSize()
     }
 
-    private func currentText() -> (text: String, active: Int)? {
+    private func currentText() -> (text: String, active: Int, marks: [WordMark])? {
         guard let r = ed.activeCue else { return nil }
         let off = ed.ownerOffset(r.owner)
         let q = ed.cue(r)
         let active = ed.style.hlMode > 0 ? q.activeWordIndex(at: ed.pos - off) : -1
-        return (q.text, active)
+        return (q.text, active, q.marks)
     }
 
     private var dragGesture: some Gesture {
@@ -317,8 +317,8 @@ struct SubtitleOverlay: View {
                 }
                 if let m = v.first?.magnification {
                     if zoomStart == nil {
-                        let text = currentText()?.text ?? ""
-                        zoomMax = SubtitleRenderer.maxScale(text, style: ed.style, canvas: canvas)
+                        let current = currentText()
+                        zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
                         zoomStart = min(ed.style.scale, zoomMax)
                     }
                     liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: Double(m), upTo: zoomMax)
@@ -352,6 +352,7 @@ struct SubtitleOverlay: View {
 final class SubtitleImageCache {
     static let shared = SubtitleImageCache()
     private var text = ""
+    private var marks: [WordMark] = []
     private var active = -2
     private var style: StyleSettings?
     private var canvas: CGSize = .zero
@@ -365,12 +366,13 @@ final class SubtitleImageCache {
     }
 
     /// Keeps a picture drawn elsewhere (in the background) as the current one.
-    func store(_ picture: SubtitleRenderer.Result, text: String, style: StyleSettings, canvas: CGSize, active: Int) {
+    func store(_ picture: SubtitleRenderer.Result, text: String, style: StyleSettings, canvas: CGSize, active: Int, marks: [WordMark] = []) {
         var look = style
         look.posXPct = 0
         look.posPct = 0
         look.rotDeg = 0
         self.text = text
+        self.marks = marks
         self.active = active
         self.style = look
         self.canvas = canvas
@@ -384,14 +386,15 @@ final class SubtitleImageCache {
         return SubtitleRenderer.Result(image: r.image, size: r.size, center: CGPoint(x: cx, y: cy), rotation: style.rotDeg)
     }
 
-    func render(_ text: String, style: StyleSettings, canvas: CGSize, active: Int) -> SubtitleRenderer.Result? {
+    func render(_ text: String, style: StyleSettings, canvas: CGSize, active: Int, marks: [WordMark] = []) -> SubtitleRenderer.Result? {
         var look = style
         look.posXPct = 0
         look.posPct = 0
         look.rotDeg = 0
-        if !(text == self.text && active == self.active && canvas == self.canvas && look == self.style && result != nil) {
-            result = SubtitleRenderer.render(text, style: look, canvas: canvas, active: active)
+        if !(text == self.text && marks == self.marks && active == self.active && canvas == self.canvas && look == self.style && result != nil) {
+            result = SubtitleRenderer.render(text, style: look, canvas: canvas, active: active, marks: marks)
             self.text = text
+            self.marks = marks
             self.active = active
             self.style = look
             self.canvas = canvas

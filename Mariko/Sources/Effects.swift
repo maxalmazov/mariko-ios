@@ -245,7 +245,7 @@ struct VideoMask: Codable, Equatable, Sendable {
 
 // MARK: - Stabilization
 
-/// Correction for shaky footage at a source time: shift (fractions of the frame) that cancels the shake.
+/// Correction for shaky footage at a source time: shift (fractions of the whole frame) that cancels the shake.
 struct StabKey: Codable, Equatable, Sendable {
     var t: Double
     var dx: Double
@@ -289,10 +289,40 @@ enum Stabilizer {
         return out
     }
 
-    /// Zoom that hides the moved edges: enough for the largest correction, at most 1.35.
+    static let maxZoom = 1.35
+
+    /// How far a picture zoomed `zoom` times can move, in fractions of it, before its edge shows.
+    static func room(at zoom: Double) -> Double { (1 - 1 / zoom) / 2 }
+
+    /// Zoom that hides the moved edges: enough for the largest correction, at most `maxZoom`.
     static func zoom(for keys: [StabKey]) -> Double {
         let m = keys.reduce(0.0) { max($0, abs($1.dx), abs($1.dy)) }
-        return min(1.35, 1 + 2 * m + 0.01)
+        return m >= room(at: maxZoom) ? maxZoom : min(maxZoom, 1 / (1 - 2 * m) + 0.01)
+    }
+
+    /// The corrections for a picture that takes `visible` (fractions of the whole frame, which `keys` are
+    /// measured in), and the zoom that hides its edges. Where even the largest zoom is not enough, the
+    /// correction gets weaker around that moment, smoothly, so one jerk does not spoil the whole part.
+    static func path(for keys: [StabKey], visible: CGSize = CGSize(width: 1, height: 1)) -> SteadyPath {
+        let w = max(0.001, Double(visible.width)), h = max(0.001, Double(visible.height))
+        let scaled = keys.map { StabKey(t: $0.t, dx: $0.dx / w, dy: $0.dy / h) }
+        return SteadyPath(keys: limited(scaled, to: room(at: maxZoom)), zoom: zoom(for: scaled))
+    }
+
+    /// Corrections not larger than `room`; those within half a second of a larger one are weakened too.
+    private static func limited(_ keys: [StabKey], to room: Double) -> [StabKey] {
+        func size(_ k: StabKey) -> Double { max(abs(k.dx), abs(k.dy)) }
+        guard keys.contains(where: { size($0) > room }) else { return keys }
+        let r = Int(rate / 2)
+        func neighbours(_ i: Int) -> ClosedRange<Int> { max(0, i - r)...min(keys.count - 1, i + r) }
+        // The weakest share allowed nearby, then its average. Every averaged share is allowed at `i`, so the
+        // average is too.
+        let shares = keys.indices.map { i in neighbours(i).reduce(1.0) { min($0, room / max(room, size(keys[$1]))) } }
+        return keys.indices.map { i in
+            let near = neighbours(i)
+            let share = near.reduce(0.0) { $0 + shares[$1] } / Double(near.count)
+            return StabKey(t: keys[i].t, dx: keys[i].dx * share, dy: keys[i].dy * share)
+        }
     }
 
     /// Correction at source time `t` (linear between keys).
@@ -344,11 +374,10 @@ enum Stabilizer {
     }
 }
 
-/// What the compositor needs to steady one part.
-struct StabLayer: Sendable {
+/// Corrections in fractions of the visible picture, and the zoom that hides its moved edges.
+struct SteadyPath: Equatable, Sendable {
     let keys: [StabKey]
     let zoom: Double
-    let map: TimeMap
 }
 
 // MARK: - Editing

@@ -32,7 +32,7 @@ struct VideoPanel: View {
                     .lineLimit(1)
                     .accessibilityLabel(localized("Selected: %@", partTitle(c, i)))
                 ActionGrid(actions: PartActionLayout.main(isPhoto: c.isPhoto).map { contextAction($0, c, i) } + [
-                    ContextAction(id: "more", icon: "ic_list", label: localized("More")) { moreOpen = true },
+                    ContextAction(id: "more", icon: "ic_more", label: localized("Other actions"), showsLabel: false) { moreOpen = true },
                 ])
                 if c.isPhoto {
                     PhotoControls(ed: ed, clip: c)

@@ -167,6 +167,7 @@ struct CaptionsPanel: View {
 
             if let r = ed.activeCue {
                 let q = ed.cue(r)
+                if !Cue.words(in: q.text).isEmpty { KeywordEditor(ed: ed, cue: q) }
                 VStack(alignment: .leading, spacing: 6) {
                     MText(localized("Subtitle timing — drag the edges on the track or adjust with the buttons"), size: 11, color: Theme.text2)
                     timingRow(localized("Start"), q.start, start: true)
@@ -180,6 +181,7 @@ struct CaptionsPanel: View {
             SwitchRow(title: localized("Show subtitles on the video"),
                       subtitle: ed.project.burn ? localized("They will be burned into the final video") : localized("The final video will have no subtitles"),
                       isOn: Binding(get: { ed.project.burn }, set: { ed.project.burn = $0; ed.scheduleAutosave() }))
+            if ed.cueCount > 0 { KeywordSearch(ed: ed) }
             // Former overflow menu, grouped: working with the whole text, timing, files, recognition.
             ToolGroup(title: localized("All subtitles"), actions: [
                 ContextAction(id: "list", icon: "ic_list", label: localized("List of all subtitles"), enabled: ed.cueCount > 0) { showList = true },
@@ -484,6 +486,7 @@ struct StylePanel: View {
             MText(localized("Highlight color"), size: 13, color: Theme.text2).padding(.top, 6)
             Swatches(selected: ed.style.hlColor) { c in ed.changeStyle { $0.hlColor = c } }
         }
+        KeywordStyle(ed: ed)
     }
 
     @ViewBuilder private var font: some View {

@@ -12,12 +12,12 @@ import Vision
 struct ReframeKey: Codable, Equatable, Sendable {
     /// Source time, seconds.
     var t: Double
-    /// Center of the visible window, fraction of the source width.
+    /// Center of the visible window, fraction of the width of the whole frame.
     var cx: Double
 }
 
 /// Faces found in one sampled frame: normalized rects, origin at the top-left corner.
-struct FaceSample: Equatable, Sendable {
+struct FaceSample: Codable, Equatable, Sendable {
     var t: Double
     var faces: [CGRect]
 }
@@ -146,6 +146,25 @@ enum Reframe {
         return keys
     }
 
+    /// The faces seen in a picture cropped to `crop` (fractions of the frame), in fractions of that picture.
+    /// A face whose middle is cut off is not visible, so it is not followed.
+    static func samples(_ samples: [FaceSample], inside crop: CGRect) -> [FaceSample] {
+        samples.map { s in
+            FaceSample(t: s.t, faces: s.faces.compactMap { f -> CGRect? in
+                guard f.midX >= crop.minX, f.midX <= crop.maxX, f.midY >= crop.minY, f.midY <= crop.maxY else { return nil }
+                return CGRect(x: (f.minX - crop.minX) / crop.width, y: (f.minY - crop.minY) / crop.height,
+                              width: f.width / crop.width, height: f.height / crop.height)
+            })
+        }
+    }
+
+    /// A path saved in fractions of the whole frame, in fractions of a picture cropped to `crop`.
+    static func path(_ keys: [ReframeKey], inside crop: CGRect) -> [ReframeKey] {
+        // Without faces the window stays in the middle of whatever is shown.
+        guard keys.contains(where: { $0.cx != 0.5 }) else { return keys }
+        return keys.map { ReframeKey(t: $0.t, cx: ($0.cx - Double(crop.minX)) / Double(crop.width)) }
+    }
+
     /// Window center at source time `t`, linear between keys, plus the manual offset.
     static func center(_ keys: [ReframeKey], at t: Double, offset: Double, width: Double) -> Double {
         guard let firstKey = keys.first else { return clamp(0.5 + offset, width: width) }
@@ -199,15 +218,8 @@ enum Reframe {
     }
 
     /// Output frames this narrow (9:16) use the reframe path of the parts that have one.
-    static func isVertical(_ size: CGSize) -> Bool { size.width / max(1, size.height) < 0.75 }
-}
-
-/// The reframe data the compositor needs for one part.
-struct ReframeLayer: Sendable {
-    let keys: [ReframeKey]
-    let offset: Double
-    /// Timeline → source time inside the part.
-    let map: TimeMap
+    static func isVertical(_ size: CGSize) -> Bool { size.width / max(1, size.height) < widestVertical }
+    static let widestVertical = 0.75
 }
 
 // MARK: - Editing
@@ -223,7 +235,7 @@ extension Editor {
         }
         pause()
         let rate = Reframe.Settings().rate
-        let sourceAspect = clip.effW / max(1, clip.effH)
+        let sourceAspect = clip.dispW / max(1, clip.dispH)
         let id = clip.id
         runWork(WorkProgress(title: localized("Following faces"), fraction: 0, keepsScreenOn: true, background: .cancel)) { [weak self] report in
             report.message(localized("Looking for faces in the part"))
@@ -235,6 +247,7 @@ extension Editor {
             await MainActor.run {
                 guard let self, let j = self.project.clips.firstIndex(where: { $0.id == id }) else { return }
                 self.pushUndo()
+                self.project.clips[j].faces = samples
                 self.project.clips[j].reframe = keys
                 self.project.clips[j].reframeOn = true
                 self.project.clips[j].reframeOffset = 0

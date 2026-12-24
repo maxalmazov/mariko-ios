@@ -15,7 +15,7 @@ enum Tour {
             Step(icon: "ic_text", title: localized("Create subtitles"),
                  text: localized("\"Subtitles\" → \"Create subtitles from speech\". The words are recognized right on the phone; tap a line to correct it.")),
             Step(icon: "ic_cut", title: localized("Cut the pauses"),
-                 text: localized("\"Video\" → \"More\" → \"Cut pauses\". You see every place and choose what goes; everything can be undone.")),
+                 text: localized("\"Video\" → three dots → \"Cut pauses\". You see every place and choose what goes; everything can be undone.")),
             Step(icon: "ic_style", title: localized("Choose a style"),
                  text: localized("\"Subtitles\" → \"Style\": a template sets the font, the colors and the highlighted word at once.")),
             Step(icon: "ic_download", title: localized("Save the video"),
