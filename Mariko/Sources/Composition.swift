@@ -58,8 +58,8 @@ final class SubtitleTrack: @unchecked Sendable {
 struct MainLayer: Sendable {
     let trackID: CMPersistentTrackID
     let orientation: CGImagePropertyOrientation
-    /// Crop in fractions of the rotated frame: left, top, right, bottom.
-    let crop: [Double]
+    /// The visible part of the frame: crop, shake correction and face following.
+    let window: PictureWindow
     let filter: Int
     let filterPct: Double
     /// Clip start on the timeline and its length.
@@ -72,14 +72,8 @@ struct MainLayer: Sendable {
     let outLength: Double
     /// Set for a photo part: drawn from the image instead of a video frame.
     var photo: PhotoSource? = nil
-    /// Set for a part that follows faces in a vertical frame.
-    var reframe: ReframeLayer? = nil
     var color = ColorAdjust()
     var mask = VideoMask()
-    /// Set for a steadied part.
-    var stab: StabLayer? = nil
-
-    var hasCrop: Bool { crop[0] > 0.001 || crop[1] > 0.001 || crop[2] < 0.999 || crop[3] < 0.999 }
 }
 
 /// A photo part for the compositor.
@@ -270,33 +264,12 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
     /// The main picture: a video frame or a photo, cropped, zoomed (photos), scaled and filtered, with transitions.
     private func drawMain(_ m: MainLayer, _ source: CIImage, size: CGSize, time: Double) -> CIImage {
         var v = source
-        if m.hasCrop {
-            // Crop fractions are measured from the top-left; Core Image counts from the bottom.
+        if !m.window.isWhole {
+            // Fractions are measured from the top-left; Core Image counts from the bottom.
             let w = v.extent.width, h = v.extent.height
-            let r = CGRect(x: m.crop[0] * w, y: (1 - m.crop[3]) * h, width: (m.crop[2] - m.crop[0]) * w, height: (m.crop[3] - m.crop[1]) * h)
+            let seen = m.window.rect(at: time - m.clipStart, frame: v.extent.size, outputAspect: size.width / max(1, size.height))
+            let r = CGRect(x: seen.minX * w, y: (1 - seen.maxY) * h, width: seen.width * w, height: seen.height * h)
             v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
-        }
-        if let st = m.stab {
-            // Shake correction: a slightly smaller window moved against the shake, filling the frame again.
-            let c = Stabilizer.correction(st.keys, at: st.map.source(local: time - m.clipStart))
-            let W = v.extent.width, H = v.extent.height
-            let cw = W / CGFloat(st.zoom), ch = H / CGFloat(st.zoom)
-            let x = min(max(0, (W - cw) / 2 - CGFloat(c.dx) * W), W - cw)
-            let y = min(max(0, (H - ch) / 2 + CGFloat(c.dy) * H), H - ch)
-            let r = CGRect(x: v.extent.minX + x, y: v.extent.minY + y, width: cw, height: ch)
-            v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
-        }
-        if let rf = m.reframe {
-            // Vertical frame: only the window that follows the faces is shown, filling the height.
-            let width = Reframe.windowWidth(sourceAspect: v.extent.width / max(1, v.extent.height), outputAspect: size.width / max(1, size.height))
-            if width < 0.999 {
-                let srcT = rf.map.source(local: time - m.clipStart)
-                let c = Reframe.center(rf.keys, at: srcT, offset: rf.offset, width: width)
-                let ww = v.extent.width * width
-                let x = v.extent.minX + c * v.extent.width - ww / 2
-                let r = CGRect(x: x, y: v.extent.minY, width: ww, height: v.extent.height)
-                v = v.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
-            }
         }
         if let photo = m.photo {
             // Slow zoom / pan: the part of the photo shown at this moment.
@@ -716,17 +689,13 @@ enum CompositionBuilder {
             let clip = clips[slot.clipIndex]
             let next = slot.clipIndex + 1 < clips.count ? clips[slot.clipIndex + 1] : nil
             let layer = MainLayer(trackID: slot.trackID, orientation: slot.orientation,
-                                  crop: [clip.cropL, clip.cropT, clip.cropR, clip.cropB],
+                                  window: PictureWindow(of: clip, vertical: Reframe.isVertical(renderSize)),
                                   filter: clip.filter, filterPct: clip.filterPct,
                                   clipStart: slot.range.start.seconds, clipDuration: slot.range.duration.seconds,
                                   inMode: clip.trans, inLength: clip.transDur,
                                   outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
                                   photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil,
-                                  reframe: clip.reframeOn && !clip.isPhoto && !clip.reframe.isEmpty && Reframe.isVertical(renderSize)
-                                      ? ReframeLayer(keys: clip.reframe, offset: clip.reframeOffset, map: clip.timeMap) : nil,
-                                  color: clip.color, mask: clip.mask,
-                                  stab: clip.stabilization.isEmpty || clip.isPhoto ? nil
-                                      : StabLayer(keys: clip.stabilization, zoom: Stabilizer.zoom(for: clip.stabilization), map: clip.timeMap))
+                                  color: clip.color, mask: clip.mask)
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
             if n == layout.mains.count - 1 { b = max(b, endTicks) }

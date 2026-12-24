@@ -121,14 +121,27 @@ extension Editor {
         still.duration = seconds
         still.photoMotion = 0
         still.keys = []
-        // The still looks like the video around it: same frame, filter, fitting.
+        // The still looks like the video around it: same frame, color, filter, mask, fitting.
         still.photoFill = false
-        still.cropL = project.clips[i].cropL
-        still.cropT = project.clips[i].cropT
-        still.cropR = project.clips[i].cropR
-        still.cropB = project.clips[i].cropB
-        still.filter = project.clips[i].filter
-        still.filterPct = project.clips[i].filterPct
+        let source = project.clips[i]
+        still.cropL = source.cropL
+        still.cropT = source.cropT
+        still.cropR = source.cropR
+        still.cropB = source.cropB
+        let window = PictureWindow(of: source, vertical: canvasAspect < Reframe.widestVertical)
+        if window.moves {
+            // A steadied or face-following picture stays as it was at this moment.
+            let seen = window.rect(at: min(source.duration - 0.01, local), frame: CGSize(width: source.dispW, height: source.dispH),
+                                   outputAspect: canvasAspect)
+            still.cropL = seen.minX
+            still.cropT = seen.minY
+            still.cropR = seen.maxX
+            still.cropB = seen.maxY
+        }
+        still.color = source.color
+        still.mask = source.mask
+        still.filter = source.filter
+        still.filterPct = source.filterPct
         var at = i + 1
         if local > 0.05 && local < project.clips[i].duration - 0.05 {
             let tail = project.clips[i].split(at: local)

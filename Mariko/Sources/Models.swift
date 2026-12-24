@@ -155,6 +155,9 @@ struct Clip: Codable, Identifiable, Equatable {
     var stabStrength: Double = 0.8
     /// Face-following window for a 9:16 frame (source times), whether it is used, and a manual shift.
     var reframe: [ReframeKey] = []
+    /// The faces the path was made from, in fractions of the whole frame: the path is made again from them when
+    /// the crop changes. Empty in projects saved before 1.0.23.
+    var faces: [FaceSample] = []
     var reframeOn = false
     var reframeOffset: Double = 0
     /// Volume points of the part's sound, in seconds of the source file (see `ClipVolume.swift`).
@@ -199,6 +202,7 @@ struct Clip: Codable, Identifiable, Equatable {
         photoMotionDuration = try c.decodeIfPresent(Double.self, forKey: .photoMotionDuration)
         keys = try c.decodeIfPresent([MotionKey].self, forKey: .keys) ?? []
         reframe = try c.decodeIfPresent([ReframeKey].self, forKey: .reframe) ?? []
+        faces = try c.decodeIfPresent([FaceSample].self, forKey: .faces) ?? []
         reframeOn = try c.decodeIfPresent(Bool.self, forKey: .reframeOn) ?? false
         reframeOffset = try c.decodeIfPresent(Double.self, forKey: .reframeOffset) ?? 0
         volPct = try c.decodeIfPresent(Double.self, forKey: .volPct) ?? 100
@@ -211,6 +215,10 @@ struct Clip: Codable, Identifiable, Equatable {
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
+    /// The visible part of the frame, fractions from its top-left corner.
+    var cropRect: CGRect {
+        CGRect(x: cropL, y: cropT, width: max(0.001, cropR - cropL), height: max(0.001, cropB - cropT))
+    }
     /// Frame size after cropping.
     var effW: Double { max(2, ((cropR - cropL) * dispW).rounded()) }
     var effH: Double { max(2, ((cropB - cropT) * dispH).rounded()) }
@@ -1295,6 +1303,8 @@ struct Project: Codable, Identifiable {
         for i in p.clips.indices {
             p.clips[i].name = ""
             p.clips[i].cues = []
+            // The path made from them is compared instead.
+            p.clips[i].faces = []
             p.clips[i].filter = 0
             p.clips[i].filterPct = 0
             p.clips[i].trans = 0

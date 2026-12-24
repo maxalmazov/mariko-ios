@@ -225,7 +225,7 @@ struct StabilizeSheet: View {
                     dismiss()
                 }
                 if !c.stabilization.isEmpty {
-                    MText(localized("On. Zoom: %d%%", Int((Stabilizer.zoom(for: c.stabilization) * 100).rounded())), size: 12, color: Theme.text2)
+                    MText(localized("On. Zoom: %d%%", Int((Stabilizer.path(for: c.stabilization, visible: c.cropRect.size).zoom * 100).rounded())), size: 12, color: Theme.text2)
                     ActionChip(icon: "ic_close", label: localized("Turn off"), danger: true) {
                         ed.updateClip { $0.stabilization = [] }
                     }

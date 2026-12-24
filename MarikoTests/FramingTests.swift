@@ -117,3 +117,152 @@ struct FreezeFrameTests {
         #expect(!r.still.reframeOn)
     }
 }
+
+@Suite("The visible part of the frame")
+struct PictureWindowTests {
+    private let full = CGSize(width: 1920, height: 1080)
+    private let vertical = 9.0 / 16.0
+
+    private func clip(_ change: (inout Clip) -> Void = { _ in }) -> Clip {
+        var c = Clip(file: "a.mov", name: "A", duration: 4, srcStart: 0, srcDuration: 4, dispW: 1920, dispH: 1080, hasAudio: false)
+        change(&c)
+        return c
+    }
+
+    private func face(x: Double, y: Double = 0.45, size: Double = 0.1) -> CGRect {
+        CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size)
+    }
+
+    private func close(_ a: CGRect, _ b: CGRect, _ e: Double = 1e-9) -> Bool {
+        abs(a.minX - b.minX) < e && abs(a.minY - b.minY) < e && abs(a.maxX - b.maxX) < e && abs(a.maxY - b.maxY) < e
+    }
+
+    @Test func anUntouchedPartShowsTheWholeFrame() {
+        let w = PictureWindow(of: clip(), vertical: true)
+        #expect(w.isWhole && !w.moves)
+        #expect(close(w.rect(at: 1, frame: full, outputAspect: vertical), CGRect(x: 0, y: 0, width: 1, height: 1)))
+    }
+
+    @Test func theShakeIsCorrectedByTheSameDistanceWithAnyCrop() {
+        let shaky = [StabKey(t: 0, dx: 0.02, dy: -0.01), StabKey(t: 4, dx: 0.02, dy: -0.01)]
+        for crop in [(0.0, 0.0, 1.0, 1.0), (0.25, 0.0, 0.75, 1.0), (0.5, 0.4, 1.0, 1.0)] {
+            // The crop is set after the analysis: the keys stay as measured.
+            let c = clip { c in
+                c.stabilization = shaky
+                (c.cropL, c.cropT, c.cropR, c.cropB) = crop
+            }
+            let seen = PictureWindow(of: c, vertical: false).rect(at: 1, frame: full, outputAspect: 16.0 / 9.0)
+            #expect(abs(seen.midX - ((crop.0 + crop.2) / 2 - 0.02)) < 1e-9)
+            #expect(abs(seen.midY - ((crop.1 + crop.3) / 2 + 0.01)) < 1e-9)
+            #expect(seen.minX >= crop.0 - 1e-9 && seen.maxX <= crop.2 + 1e-9)
+            #expect(seen.minY >= crop.1 - 1e-9 && seen.maxY <= crop.3 + 1e-9)
+        }
+    }
+
+    @Test func correctionsAreNeverCutOff() {
+        // From tiny to far beyond the largest zoom: the edge never shows.
+        for shift in stride(from: 0.0, through: 0.4, by: 0.01) {
+            let keys = (0..<40).map { StabKey(t: Double($0) / 10, dx: $0 == 20 ? shift : 0.01, dy: 0) }
+            let p = Stabilizer.path(for: keys)
+            #expect(p.zoom <= Stabilizer.maxZoom)
+            #expect(p.keys.allSatisfy { abs($0.dx) <= Stabilizer.room(at: p.zoom) + 1e-9 })
+        }
+    }
+
+    @Test func aJerkWeakensTheCorrectionOnlyAroundIt() {
+        let keys = (0..<60).map { StabKey(t: Double($0) / 10, dx: $0 == 30 ? 0.4 : 0.05, dy: 0) }
+        let p = Stabilizer.path(for: keys)
+        #expect(p.keys[10].dx == 0.05 && p.keys[50].dx == 0.05)
+        #expect(p.keys[30].dx < 0.4)
+        // The strength changes gradually on the way to the jerk.
+        for i in 11..<30 {
+            #expect(abs(p.keys[i].dx - p.keys[i - 1].dx) < 0.05 * 0.2)
+            #expect(p.keys[i].dx <= p.keys[i - 1].dx + 1e-12)
+        }
+    }
+
+    @Test func nothingJumpsAtTheLargestZoom() {
+        let limit = Stabilizer.room(at: Stabilizer.maxZoom)
+        func path(_ m: Double) -> SteadyPath { Stabilizer.path(for: [StabKey(t: 0, dx: m, dy: 0), StabKey(t: 1, dx: 0.03, dy: 0)]) }
+        let below = path(limit - 1e-6), above = path(limit + 1e-6)
+        #expect(abs(below.zoom - above.zoom) < 1e-4)
+        #expect(abs(below.keys[0].dx - above.keys[0].dx) < 1e-4)
+        #expect(abs(below.keys[1].dx - above.keys[1].dx) < 1e-4)
+    }
+
+    @Test func aFaceIsFollowedInsideTheCrop() {
+        let c = clip { c in
+            c.faces = stride(from: 0.0, through: 4, by: 0.5).map { FaceSample(t: $0, faces: [face(x: 0.8)]) }
+            c.reframe = [ReframeKey(t: 0, cx: 0.8), ReframeKey(t: 4, cx: 0.8)]
+            c.reframeOn = true
+            (c.cropL, c.cropT, c.cropR, c.cropB) = (0.5, 0, 1, 1)
+        }
+        let seen = PictureWindow(of: c, vertical: true).rect(at: 2, frame: full, outputAspect: vertical)
+        #expect(abs(seen.midX - 0.8) < 1e-6)
+        // Another crop later: no new analysis, the face is still in the middle.
+        var other = c
+        (other.cropL, other.cropT, other.cropR, other.cropB) = (0.3, 0.2, 1, 0.9)
+        let moved = PictureWindow(of: other, vertical: true).rect(at: 2, frame: full, outputAspect: vertical)
+        #expect(abs(moved.midX - 0.8) < 1e-6)
+        #expect(moved.minY >= 0.2 - 1e-9 && moved.maxY <= 0.9 + 1e-9)
+    }
+
+    @Test func aFaceOutsideTheCropIsNotFollowed() {
+        let samples = [FaceSample(t: 0, faces: [face(x: 0.2, size: 0.4), face(x: 0.8)])]
+        let inside = Reframe.samples(samples, inside: CGRect(x: 0.5, y: 0, width: 0.5, height: 1))
+        #expect(inside[0].faces.count == 1)
+        #expect(abs(inside[0].faces[0].midX - 0.6) < 1e-9)
+    }
+
+    @Test func savedPathsWithoutFacesStillWork() {
+        let old = clip { c in
+            c.reframe = [ReframeKey(t: 0, cx: 0.3), ReframeKey(t: 4, cx: 0.7)]
+            c.reframeOn = true
+        }
+        // Without a crop exactly as saved.
+        #expect(old.facePath == old.reframe)
+        var cropped = old
+        cropped.cropL = 0.2
+        let seen = PictureWindow(of: cropped, vertical: true).rect(at: 4, frame: full, outputAspect: vertical)
+        #expect(abs(seen.midX - 0.7) < 1e-9)
+        // No faces were found: the middle of what is shown.
+        cropped.reframe = [ReframeKey(t: 0, cx: 0.5), ReframeKey(t: 4, cx: 0.5)]
+        let middle = PictureWindow(of: cropped, vertical: true).rect(at: 1, frame: full, outputAspect: vertical)
+        #expect(abs(middle.midX - 0.6) < 1e-9)
+    }
+
+    @Test func withoutACropTheFacesGiveTheSavedPath() {
+        let samples = stride(from: 0.0, through: 6, by: 1.0 / 3).map { t in FaceSample(t: t, faces: [face(x: t < 2 ? 0.3 : 0.7)]) }
+        let c = clip { $0.faces = samples }
+        #expect(c.facePath == Reframe.path(samples, sourceAspect: 16.0 / 9.0, outputAspect: vertical))
+    }
+
+    @Test func theWindowIsUsedOnlyWhereTheOutputIsVertical() {
+        let c = clip { c in
+            c.reframe = [ReframeKey(t: 0, cx: 0.7)]
+            c.reframeOn = true
+        }
+        #expect(PictureWindow(of: c, vertical: false).isWhole)
+        #expect(PictureWindow(of: c, vertical: true).moves)
+    }
+
+    @Test func splitPartsShowTheSameMoments() {
+        var head = clip { c in
+            c.stabilization = (0...40).map { StabKey(t: Double($0) / 10, dx: 0.03 * sin(Double($0)), dy: 0) }
+            c.cropL = 0.1
+        }
+        let whole = PictureWindow(of: head, vertical: false)
+        let tail = head.split(at: 1.5)
+        let part = PictureWindow(of: tail, vertical: false)
+        for t in stride(from: 0.0, through: 2.4, by: 0.3) {
+            #expect(close(part.rect(at: t, frame: full, outputAspect: 1), whole.rect(at: 1.5 + t, frame: full, outputAspect: 1), 1e-6))
+        }
+    }
+
+    @Test func facesAreSavedAndOldProjectsHaveNone() throws {
+        let c = clip { $0.faces = [FaceSample(t: 0.5, faces: [face(x: 0.4)])] }
+        #expect(try JSONDecoder().decode(Clip.self, from: JSONEncoder().encode(c)) == c)
+        let old = try JSONDecoder().decode(Clip.self, from: Data(#"{"file": "a.mp4", "duration": 2, "srcDuration": 2, "dispW": 160, "dispH": 90}"#.utf8))
+        #expect(old.faces.isEmpty)
+    }
+}
