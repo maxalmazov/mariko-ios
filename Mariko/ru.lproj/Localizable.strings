@@ -879,7 +879,7 @@
 "Version, how to use, license" = "Версия, как пользоваться, лицензия";
 "Scale" = "Масштаб";
 "Scale %d%%" = "Масштаб %d%%";
-"More" = "Ещё";
+"Other actions" = "Другие действия";
 "Edit by text" = "Монтаж по тексту";
 "Quick check in 480p" = "Быстрая проверка в 480p";
 "Makes a small draft to watch before saving" = "Делает небольшой черновик, чтобы посмотреть перед сохранением";
@@ -897,7 +897,7 @@
 "Create subtitles" = "Создайте субтитры";
 "\"Subtitles\" → \"Create subtitles from speech\". The words are recognized right on the phone; tap a line to correct it." = "«Субтитры» → «Создать субтитры по речи». Слова распознаются прямо на телефоне; коснитесь строки, чтобы поправить её.";
 "Cut the pauses" = "Вырежьте паузы";
-"\"Video\" → \"More\" → \"Cut pauses\". You see every place and choose what goes; everything can be undone." = "«Видео» → «Ещё» → «Вырезать паузы». Видно каждое место, и вы сами выбираете, что убрать. Всё можно отменить.";
+"\"Video\" → three dots → \"Cut pauses\". You see every place and choose what goes; everything can be undone." = "«Видео» → три точки → «Вырезать паузы». Видно каждое место, и вы сами выбираете, что убрать. Всё можно отменить.";
 "Choose a style" = "Выберите стиль";
 "\"Subtitles\" → \"Style\": a template sets the font, the colors and the highlighted word at once." = "«Субтитры» → «Оформление»: шаблон сразу задаёт шрифт, цвета и выделение слова.";
 "Save the video" = "Сохраните видео";

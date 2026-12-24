@@ -6,10 +6,12 @@ The layout is data in `PartActions.swift` (`PartActionLayout`). Android should u
 
 | Place | Video part | Photo part |
 |---|---|---|
-| Always visible | Split, Speed, Volume, Frame, Filters, Duplicate, Delete, More | Split, Frame, Filters, Duplicate, Delete, More, then the photo settings (length, fit, motion) |
-| More → Picture | Adjust, Mask, Stabilize, Auto reframe 9:16 | Adjust, Mask |
-| More → Speech | Cut pauses, Remove filler words, Edit by text, Check the sound | — |
-| More → Order | Move left, Move right, Freeze frame, Transition | Move left, Move right, Transition |
+| Always visible | Split, Speed, Volume, Frame, Filters, Duplicate, Delete, three dots | Split, Frame, Filters, Duplicate, Delete, three dots, then the photo settings (length, fit, motion) |
+| Three dots → Picture | Adjust, Mask, Stabilize, Auto reframe 9:16 | Adjust, Mask |
+| Three dots → Speech | Cut pauses, Remove filler words, Edit by text, Check the sound | — |
+| Three dots → Order | Move left, Move right, Freeze frame, Transition | Move left, Move right, Transition |
+
+The three dots have no text; VoiceOver reads "Другие действия" (other actions).
 
 The 480p check is in the export window and uses the format and subtitle choice made there.
 

@@ -36,10 +36,10 @@ struct LocalizationTests {
         #expect(!allRussianTexts.contains { $0.contains(old) })
     }
 
-    /// The Video tab has one "Ещё" button with titled groups behind it; no other label may be so vague.
-    @Test func onlyTheVideoTabHasAMoreButton() {
+    /// The Video tab hides its less used actions behind three dots; no label is as vague as "More".
+    @Test func noLabelSaysMore() {
         let more = "\u{415}\u{449}\u{451}"
-        #expect(localized("More") == more)
-        #expect(allRussianTexts.filter { $0.hasPrefix(more) } == [more])
+        #expect(allRussianTexts.filter { $0.hasPrefix(more) }.isEmpty)
+        #expect(localized("Other actions") == "\u{414}\u{440}\u{443}\u{433}\u{438}\u{435} \u{434}\u{435}\u{439}\u{441}\u{442}\u{432}\u{438}\u{44F}")
     }
 }

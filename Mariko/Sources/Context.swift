@@ -9,6 +9,8 @@ struct ContextAction: Identifiable {
     let label: String
     var danger = false
     var enabled = true
+    /// False for a button that shows only its icon; the label is still read by VoiceOver.
+    var showsLabel = true
     let perform: () -> Void
 }
 

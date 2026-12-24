@@ -8,7 +8,7 @@ enum PartAction: String, CaseIterable, Sendable {
     case left, right, freeze, transition
 }
 
-/// Where the actions of a part are shown: the most used ones in the panel, the rest under "More", in groups
+/// Where the actions of a part are shown: the most used ones in the panel, the rest under three dots, in groups
 /// by what they change. The Android version uses the same layout (docs/ease-of-use.md).
 enum PartActionLayout {
     enum Group: CaseIterable, Sendable {
@@ -23,7 +23,7 @@ enum PartActionLayout {
         }
     }
 
-    /// Actions always visible in the panel ("More" follows them). A photo has its own settings below
+    /// Actions always visible in the panel (three dots follow them). A photo has its own settings below
     /// instead of speed and volume.
     static func main(isPhoto: Bool) -> [PartAction] {
         isPhoto ? [.split, .frame, .filters, .duplicate, .delete]
@@ -55,13 +55,15 @@ struct ActionGrid: View {
             ForEach(actions) { a in
                 Button(action: a.perform) {
                     VStack(spacing: 4) {
-                        MIcon(name: a.icon, size: 22, tint: a.danger ? Theme.danger : Theme.text)
-                        Text(verbatim: a.label)
-                            .font(AppFont.regular(12))
-                            .foregroundStyle(a.danger ? Theme.danger : Theme.text)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
+                        MIcon(name: a.icon, size: a.showsLabel ? 22 : 28, tint: a.danger ? Theme.danger : Theme.text)
+                        if a.showsLabel {
+                            Text(verbatim: a.label)
+                                .font(AppFont.regular(12))
+                                .foregroundStyle(a.danger ? Theme.danger : Theme.text)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .frame(maxWidth: .infinity, minHeight: ActionGrid.minTile.height)
                     .padding(.horizontal, 4)
@@ -87,7 +89,7 @@ struct MoreActionsSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    MText(localized("More"), size: 18, bold: true).accessibilityAddTraits(.isHeader)
+                    MText(localized("Other actions"), size: 18, bold: true).accessibilityAddTraits(.isHeader)
                     Spacer()
                     IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
                 }
