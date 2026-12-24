@@ -329,6 +329,8 @@ struct TitleOverlay: View {
                 // A larger touch area, so small titles can be caught with two fingers.
                 .padding(28)
                 .contentShape(Rectangle())
+                // Before its animation has shown it, a title must not catch the finger meant for a sticker under it.
+                .allowsHitTesting(look.alpha > 0.05 || ed.panel == .titles || editing)
                 .gesture(drag(original).simultaneously(with: resize(original)).updating($touching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
