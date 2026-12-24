@@ -38,13 +38,16 @@ struct FramingExportTests {
     @Test func stabilizationOfACroppedPartMovesByTheMeasuredDistance() async throws {
         try await withProject { p in
             // The picture moved by 6 % of the whole frame. The visible half must move by the same distance.
+            // A square format, so both videos have the same size and are compared at the same pixels.
             var steady = p
+            steady.aspectIdx = 3
             steady.clips[0].cropL = 0.25
             steady.clips[0].cropR = 0.75
             steady.clips[0].stabilization = [StabKey(t: 0, dx: 0.06, dy: 0), StabKey(t: 1, dx: 0.06, dy: 0)]
             // The same place shown by a crop alone: zoom 1 / (1 - 2 * 0.12) + 0.01, middle moved by 0.06.
             let half = 0.25 / (1 / 0.76 + 0.01)
             var expected = p
+            expected.aspectIdx = 3
             expected.clips[0].cropL = 0.44 - half
             expected.clips[0].cropR = 0.44 + half
             expected.clips[0].cropT = 0.5 - half * 2
