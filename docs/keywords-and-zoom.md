@@ -1,7 +1,7 @@
-# Keywords, emoji and framing — reference for the Android port
+# Keywords, emoji, framing and zoom — reference for the Android port
 
-Part A (this version) covers keywords, emoji and the order of framing steps. Zoom on phrases is part B and will be
-added here. The cases in `MarikoTests/Cases/keywords.json` are run by the iOS tests; Android can run the same file.
+The cases in `MarikoTests/Cases/keywords.json` and `MarikoTests/Cases/zoom.json` are run by the iOS tests; Android can
+run the same files.
 
 ## Data
 
@@ -14,6 +14,14 @@ added here. The cases in `MarikoTests/Cases/keywords.json` are run by the iOS te
 | `keywordColor` | subtitle style | `0xFF69F0AE` | ARGB |
 | `keywordPct` | subtitle style | 100 | 100...160, size in % of the other words |
 | `autoEmoji` | app settings | false | The search also adds an emoji |
+| `zoomKeys` | video part (`Clip`) | empty | Zoom points, sorted by time |
+| `zoomKeys[].t` | | — | Seconds of the **source file**, so split, trim, move and speed change nothing |
+| `zoomKeys[].zoom` | | 1 | 1...2 |
+| `zoomKeys[].cx`, `cy` | | 0.5 | Middle of the visible place, fractions of the picture after crop, stabilization and reframe |
+| `zoomKeys[].travel` | | none | Source seconds the movement to this point takes; none: all the way from the previous point; 0: at once |
+| `zoomKeys[].isAutomatic` | | false | Set by auto zoom, so another run may replace it |
+| `chroma.color` | window | none | Removed color `0xRRGGBB`; none: the hue of earlier versions |
+| `chroma.spill` | window | 0.8 | 0...1 |
 | `faces` | video part (`Clip`) | empty | Faces found in the part: source time and rectangles, fractions of the whole frame |
 
 Marks and faces belong to the project and to Undo. The style is part of Undo too. `autoEmoji` is an app setting, like
@@ -75,7 +83,7 @@ The key word has its color and size for as long as the line is shown. When the s
 
 ## Framing (`PictureWindow.swift`)
 
-Order: crop, stabilization, reframe (zoom will follow), then color, filter and mask. Each step takes a rectangle inside
+Order: crop, stabilization, reframe, zoom, then color, filter and mask. Each step takes a rectangle inside
 the previous one. Shake and faces are measured on the whole frame and converted to the cropped picture when used.
 
 - Correction in the picture: `d = dWhole / cropSize` for each axis. `m` is the largest one in the part.
@@ -88,3 +96,54 @@ the previous one. Shake and faces are measured on the whole frame and converted 
 
 Known difference from Android: with both stabilization and reframe on, Android also moves the window by the
 stabilization zoom around the middle; iOS does not, so parts without a crop look as in earlier versions.
+
+## Zoom points (`ZoomPoints.swift`)
+
+A point stands for a window in the picture: size `1 / zoom`, left edge `cx - size / 2`, top edge `cy - size / 2`, both
+clamped to `0...(1 - size)`.
+
+- Before the first point its window is held, after the last one too.
+- Between points `a` and `b` the movement starts at `max(a.t, b.t - travel)`; until then `a` is held. With
+  `f = (t - start) / (b.t - start)` and `s = f² (3 - 2f)`, left edge, top edge and size each move by the share `s`. A mix
+  of two windows inside the picture is inside it too, so no edge can show.
+- Pinch: `size' = 1 / clamp(zoom × magnification)`, `x' = x + anchor × (size - size')`: what is under the fingers stays
+  there. Below 1.03 the zoom snaps to 1. Drag: `x' = x - translation × size`.
+- A new point closer than 0.1 s of the timeline to another one changes that one. A changed automatic point becomes the
+  user's.
+- Photo parts keep their own motion and ignore zoom points. A freeze frame takes the zoomed window as its crop.
+
+## Auto zoom (`AutoZoom.swift`)
+
+Settings: strength 1.1, 1.2 or 1.3; smooth or at once; spacing 1.5, 4 or 7 s ("often", "normally", "rarely").
+
+1. **Words** in timeline order from the subtitles that are shown. A word ends at the start of the next one, at the end of
+   its line, or `0.12 + 0.075 × letters` seconds after its start, whichever is first. Words of a line outside the line's
+   own time (a line cut in two) are not said here.
+2. **Phrases** start with a line, and with a word at least 0.3 s after the end of the previous word.
+3. The first phrase stays at normal size. Each next phrase start changes the state (normal, closer, normal, ...) if:
+   - the change starts at least `spacing` after the end of the previous one, counted from the start of the video;
+   - the change ends inside its part and at least 1.5 s before the end of the video (or of the part, when only one part
+     is chosen).
+4. **Moment of the change.** At once: the start of the phrase. Smooth: 0.4 s, from `max(end of the previous word,
+   phrase start - 0.4)`. If the phrase starts less than 0.4 s after a cut between parts and no word lasts over the cut,
+   the picture changes exactly at the cut.
+5. The state goes on over cuts. A photo resets it. In a part with points set by hand, changes come only after the last of
+   them (spaced from it too), and no point is added at its start.
+6. **Points:** if a part starts closer or has changes, one at its start (`travel` 0) with the state there; then one at the
+   end of each change with `travel` equal to its length. Normal size is zoom 1.
+7. **Middle:** the most noticeable face (as in reframe) from 0.35 s before to 1.2 s after the point, in fractions of the
+   picture the part shows there without zoom; without a face `(0.5, 0.45)`. The stored middle is the clamped one.
+
+Another run removes the automatic points of the chosen parts and keeps the others.
+
+## Chroma key (`ChromaKey` in `Effects.swift`)
+
+With `color` set, the formulas of `Keying.java`: distance `d` in the CbCr plane, `sim = 0.4 × tolerance`,
+`smooth = 0.3 × softness + 0.005`, opacity `smoothstep(sim, sim + smooth, d)`, spill
+`(1 - smoothstep(sim, sim + smooth + 0.15, d)) × chroma.spill` as the share by which the color moves to its own grey
+(`0.299 r + 0.587 g + 0.114 b`). Android has the share fixed at 0.8. Defaults when a color is chosen: 0.4, 0.1, 0.8.
+
+The color is picked from the window's own frame, before any effect: the average of 7 × 7 pixels under the finger.
+Android chooses it from a palette, so the finger is new there.
+
+Projects with only a `hue` use the formula of version 1.0.23 and look the same until a color is chosen.

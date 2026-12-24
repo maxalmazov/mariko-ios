@@ -218,6 +218,203 @@ struct ZoomEditorTests {
         #expect(close(still.cropL, 0) && close(still.cropR, 0.75) && close(still.cropT, 0) && close(still.cropB, 0.75))
         #expect(still.zoomKeys.isEmpty)
     }
+
+    @Test func automaticPointsAreOneStepAndTheSecondRunAddsNone() async throws {
+        let ed = editor(part(12) { c in
+            c.hasAudio = false
+            c.faces = stride(from: 0.0, through: 12, by: 0.3).map { FaceSample(t: $0, faces: [CGRect(x: 0.5, y: 0.3, width: 0.2, height: 0.3)]) }
+            c.cues = [0.0, 3, 6, 9].map { Cue(start: $0, end: $0 + 2, text: "aa bb", wordStarts: [$0, $0 + 0.3]) }
+        })
+        let before = ed.project.clips[0]
+        ed.pos = 1
+        #expect(ed.hasSubtitles(for: .part) && ed.hasSubtitles(for: .video))
+        ed.autoZoom(AutoZoom.Settings(strength: 1.3, isSmooth: false, spacing: 1.5), scope: .video)
+        #expect(await eventually { ed.work == nil && !ed.project.clips[0].zoomKeys.isEmpty })
+        let keys = ed.project.clips[0].zoomKeys
+        #expect(keys.map(\.t) == [0, 3, 6, 9] && keys.map(\.isCloser) == [false, true, false, true])
+        // Around the face, its middle is at (0.6, 0.45).
+        #expect(close(keys[1].cx, 0.6) && close(keys[1].cy, 0.45))
+        ed.autoZoom(AutoZoom.Settings(strength: 1.3, isSmooth: false, spacing: 1.5), scope: .video)
+        #expect(await eventually { ed.work == nil })
+        ed.undo()
+        #expect(ed.project.clips[0] == before && !ed.canUndo)
+    }
+
+    @Test func withoutSubtitlesNothingIsZoomed() {
+        let ed = editor(part())
+        #expect(!ed.hasSubtitles(for: .part) && !ed.hasSubtitles(for: .video))
+        ed.autoZoom(AutoZoom.Settings(), scope: .video)
+        #expect(ed.work == nil && !ed.canUndo)
+    }
+}
+
+/// Answers from a script instead of Vision.
+private struct ScriptedFaces: FaceDetecting {
+    let rects: [CGRect]
+    func faces(in image: CGImage) throws -> [CGRect] { rects }
+}
+
+@Suite("Auto zoom")
+struct AutoZoomTests {
+    private struct Cases: Decodable {
+        struct Part: Decodable { let duration: Double, photo: Bool?, manual: [[Double]]? }
+        struct Line: Decodable { let start: Double, end: Double, text: String, words: [Double] }
+        struct Expected: Decodable {
+            let entry: Bool?
+            let changes: [AutoZoom.Change]
+
+            private enum Keys: CodingKey { case entry, changes }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: Keys.self)
+                entry = try c.decodeIfPresent(Bool.self, forKey: .entry)
+                var list = try c.nestedUnkeyedContainer(forKey: .changes)
+                var out: [AutoZoom.Change] = []
+                while !list.isAtEnd {
+                    var item = try list.nestedUnkeyedContainer()
+                    out.append(AutoZoom.Change(start: try item.decode(Double.self), end: try item.decode(Double.self), isCloser: try item.decode(Bool.self)))
+                }
+                changes = out
+            }
+        }
+        struct Plan: Decodable { let name: String, smooth: Bool, spacing: Double, parts: [Part], lines: [Line], expect: [Expected] }
+        let plan: [Plan]
+    }
+
+    private final class Anchor {}
+
+    private func cases() throws -> [Cases.Plan] {
+        let url = try #require(Bundle(for: Anchor.self).url(forResource: "zoom", withExtension: "json"))
+        return try JSONDecoder().decode(Cases.self, from: Data(contentsOf: url)).plan
+    }
+
+    private func clips(_ c: Cases.Plan) -> [Clip] {
+        c.parts.map { p in
+            part(p.duration, from: 20) { clip in
+                clip.isPhoto = p.photo ?? false
+                clip.zoomKeys = (p.manual ?? []).map { ZoomKey(t: 20 + $0[0], zoom: $0[1]) }
+            }
+        }
+    }
+
+    private func cues(_ c: Cases.Plan) -> [Cue] { c.lines.map { Cue(start: $0.start, end: $0.end, text: $0.text, wordStarts: $0.words) } }
+
+    @Test func sharedCases() throws {
+        for c in try cases() {
+            let plans = AutoZoom.plan(clips: clips(c), cues: cues(c), settings: AutoZoom.Settings(isSmooth: c.smooth, spacing: c.spacing))
+            #expect(plans.count == c.expect.count)
+            for (got, want) in zip(plans, c.expect) {
+                #expect(got.entry == want.entry, "\(c.name)")
+                #expect(got.changes.count == want.changes.count, "\(c.name)")
+                for (a, b) in zip(got.changes, want.changes) {
+                    #expect(close(a.start, b.start) && close(a.end, b.end) && a.isCloser == b.isCloser, "\(c.name): \(a)")
+                }
+            }
+        }
+    }
+
+    /// Speech with uneven lines and pauses, always the same.
+    private func speech(_ seconds: Double, seed: UInt64) -> [Cue] {
+        var state = seed
+        func random() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 33) / Double(UInt32.max >> 1)
+        }
+        var out: [Cue] = [], t = random()
+        while t < seconds - 1 {
+            var starts: [Double] = [], words: [String] = []
+            let start = t
+            for _ in 0..<(1 + Int(random() * 7)) {
+                let word = String(repeating: "a", count: 2 + Int(random() * 9))
+                starts.append(t)
+                words.append(word)
+                t += SmartCut.estimatedDuration(ofWord: word) + (random() < 0.2 ? random() : 0)
+            }
+            out.append(Cue(start: start, end: t, text: words.joined(separator: " "), wordStarts: starts))
+            t += random() < 0.4 ? random() * 1.5 : 0
+        }
+        return out
+    }
+
+    @Test(arguments: [1.5, 4.0, 7.0], [true, false])
+    func changesAreSpacedAndNeverInsideAWord(spacing: Double, smooth: Bool) {
+        for seed in 1...20 as ClosedRange<UInt64> {
+            let cues = speech(60, seed: seed), words = AutoZoom.words(in: cues)
+            let parts = [part(13), part(9), part(38)]
+            let plans = AutoZoom.plan(clips: parts, cues: cues, settings: AutoZoom.Settings(isSmooth: smooth, spacing: spacing))
+            var all: [(start: Double, end: Double)] = []
+            var begin = 0.0, state = false
+            for (clip, plan) in zip(parts, plans) {
+                if (plan.entry ?? false) != state { all.append((begin, begin)) }
+                state = plan.changes.last?.isCloser ?? (plan.entry ?? false)
+                all += plan.changes.map { (begin + $0.start, begin + $0.end) }
+                begin += clip.duration
+            }
+            for (a, b) in zip(all, all.dropFirst()) { #expect(b.start - a.end >= spacing - 1e-6) }
+            for c in all { #expect(!words.contains { c.start > $0.start + 1e-6 && c.start < $0.end - 1e-6 }, "change at \(c.start)") }
+            #expect(all.allSatisfy { $0.start >= spacing - 1e-6 && 60 - $0.end >= 1.5 - 1e-6 })
+            if spacing == 1.5 { #expect(!all.isEmpty) }
+        }
+    }
+
+    @Test func aRepeatedRunReplacesOnlyAutomaticPoints() {
+        let cues = [0.0, 3, 6, 9, 12].map { Cue(start: $0, end: $0 + 2, text: "aa bb", wordStarts: [$0, $0 + 0.3]) }
+        let byHand = ZoomKey(t: 1, zoom: 1.7, cx: 0.2, cy: 0.2)
+        var c = part(16) { $0.zoomKeys = [byHand, ZoomKey(t: 5, zoom: 1.1, isAutomatic: true)] }
+        for strength in [1.2, 1.3] {
+            let settings = AutoZoom.Settings(strength: strength, isSmooth: true, spacing: 1.5)
+            let plan = AutoZoom.plan(clips: [c], cues: cues, settings: settings)[0]
+            c.zoomKeys = AutoZoom.keys(for: plan, in: c, settings: settings) { _ in AutoZoom.defaultCenter }
+            #expect(c.zoomKeys.first == byHand)
+            #expect(c.zoomKeys.dropFirst().allSatisfy { $0.isAutomatic && (!$0.isCloser || close($0.zoom, strength)) })
+            #expect(zip(c.zoomKeys.dropFirst().map(\.t), [3.0, 6, 9, 12]).allSatisfy { close($0, $1) } && c.zoomKeys.count == 5)
+        }
+    }
+
+    @Test func pointsFollowTheSpeedOfThePart() {
+        var c = part(12, from: 2)
+        c.setSpeed(2)
+        let settings = AutoZoom.Settings(isSmooth: true, spacing: 1.5)
+        let plan = AutoZoom.PartPlan(entry: false, changes: [AutoZoom.Change(start: 2.6, end: 3, isCloser: true)])
+        let keys = AutoZoom.keys(for: plan, in: c, settings: settings) { _ in CGPoint(x: 0, y: 0) }
+        #expect(keys.count == 2 && close(keys[1].t, 8) && close(keys[1].travel ?? 0, 0.8))
+        // The stored middle is the shown one: as close to the corner as the edges allow.
+        #expect(close(keys[1].cx, 0.5 / 1.2) && close(keys[1].cy, 0.5 / 1.2))
+    }
+
+    @Test func aFaceIsPlacedInTheShownPicture() throws {
+        let face = CGRect(x: 0.7, y: 0.4, width: 0.1, height: 0.2)
+        let samples = [FaceSample(t: 1, faces: [face])]
+        let plain = try #require(AutoZoom.faceCenter(in: samples, of: part(), at: 1, outputAspect: 16.0 / 9.0))
+        #expect(close(plain.x, 0.75) && close(plain.y, 0.5))
+        let cropped = part { $0.cropL = 0.5 }
+        let inside = try #require(AutoZoom.faceCenter(in: samples, of: cropped, at: 1, outputAspect: 1))
+        #expect(close(inside.x, 0.5))
+        #expect(AutoZoom.faceCenter(in: samples, of: part { $0.cropR = 0.5 }, at: 1, outputAspect: 1) == nil)
+        #expect(AutoZoom.faceCenter(in: [], of: part(), at: 1, outputAspect: 1) == nil)
+    }
+
+    @Test func facesAreLookedForInTheFile() async throws {
+        let video = try await TestMedia.makeVideo(seconds: 6, width: 160, height: 90, in: MediaStore.dir)
+        defer { try? FileManager.default.removeItem(at: video) }
+        var c = Clip(file: video.lastPathComponent, name: "A", duration: 6, srcStart: 0, srcDuration: 6, dispW: 160, dispH: 90, hasAudio: false)
+        c.cues = []
+        let cues = [0.0, 3].map { Cue(start: $0, end: $0 + 1, text: "aa bb", wordStarts: [$0, $0 + 0.3]) }
+        let settings = AutoZoom.Settings(strength: 1.2, isSmooth: false, spacing: 1.5)
+        let found = try await AutoZoom.run(clips: [c], cues: cues, settings: settings, outputAspect: 16.0 / 9.0,
+                                           detector: ScriptedFaces(rects: [CGRect(x: 0.45, y: 0.5, width: 0.2, height: 0.1)])) { _ in }
+        #expect(found[0].count == 2 && close(found[0][1].cx, 0.55) && close(found[0][1].cy, 0.55))
+        // No face: slightly above the middle.
+        let none = try await AutoZoom.run(clips: [c], cues: cues, settings: settings, outputAspect: 16.0 / 9.0,
+                                          detector: ScriptedFaces(rects: [])) { _ in }
+        #expect(close(none[0][1].cx, 0.5) && close(none[0][1].cy, 0.45))
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await AutoZoom.run(clips: [c], cues: cues, settings: settings, outputAspect: 1, detector: ScriptedFaces(rects: [])) { _ in }
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
 }
 
 @Suite("Zoom in the export", .serialized)

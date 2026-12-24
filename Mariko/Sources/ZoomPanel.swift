@@ -125,12 +125,14 @@ extension Editor {
     }
 }
 
-/// Zoom points of the part under the playhead. While it is open, the picture is zoomed with
+/// Zoom points of the part under the playhead, and auto zoom. While it is open, the picture is zoomed with
 /// fingers on the video and the points can be dragged on the timeline.
 struct ZoomSheet: View {
     @ObservedObject var ed: Editor
     @ObservedObject private var clock: Clock
     @Environment(\.dismiss) private var dismiss
+    @State private var settings = AutoZoom.Settings()
+    @State private var scope = Editor.AutoZoomScope.part
     /// The slider while it is being moved.
     @State private var moving: Double?
 
@@ -156,6 +158,7 @@ struct ZoomSheet: View {
                 } else {
                     MText(localized("Put the playhead on a video part: a photo has its own motion."), size: 13, color: Theme.text2)
                 }
+                autoZoom
             }
             .padding(18)
         }
@@ -230,6 +233,45 @@ struct ZoomSheet: View {
         ed.updateClip { $0.moveZoomKey(at: index, to: local) }
         if let i = ed.selectedClipIndex, let point = ed.project.clips[i].visibleZoomKeys.first(where: { $0.index == index }) {
             ed.seekToZoomKey(at: point.local)
+        }
+    }
+
+    @ViewBuilder private var autoZoom: some View {
+        SectionLabel(text: localized("Auto zoom")).accessibilityAddTraits(.isHeader)
+        MText(localized("Shows some phrases closer and others at normal size, by the subtitles and the pauses. Looks at the face if there is one."),
+              size: 12, color: Theme.text2)
+            .fixedSize(horizontal: false, vertical: true)
+        choice(localized("Strength"), AutoZoom.Settings.strengths.map { (ZoomSheet.label($0), $0) }, \.strength)
+        choice(localized("Movement"), [(localized("Smooth"), true), (localized("At once"), false)], \.isSmooth)
+        choice(localized("How often"), Array(zip([localized("Often"), localized("Normally"), localized("Rarely")], AutoZoom.Settings.spacings)), \.spacing)
+        HStack(spacing: 6) {
+            Chip(label: localized("This part"), selected: scope == .part, size: 14, height: Metrics.touch) { scope = .part }
+            Chip(label: localized("Whole video"), selected: scope == .video, size: 14, height: Metrics.touch) { scope = .video }
+        }
+        if ed.hasSubtitles(for: scope) {
+            PrimaryButton(label: localized("Auto zoom"), fullWidth: true) { ed.autoZoom(settings, scope: scope) }
+            MText(localized("Points set by you stay; earlier automatic ones are replaced."), size: 12, color: Theme.text2)
+        } else {
+            MText(localized("Auto zoom needs subtitles: they tell where the phrases are."), size: 13, color: Theme.text2)
+            PrimaryButton(label: localized("Create subtitles from speech"), fullWidth: true) {
+                dismiss()
+                // After the window is gone: recognition may ask to download the model.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ed.recognize(replaceAll: ed.cueCount == 0) }
+            }
+        }
+    }
+
+    private func choice<Value: Equatable>(_ title: String, _ options: [(String, Value)], _ key: WritableKeyPath<AutoZoom.Settings, Value>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MText(title, size: 13, color: Theme.text2)
+            HStack(spacing: 6) {
+                ForEach(options.indices, id: \.self) { k in
+                    Chip(label: options[k].0, selected: settings[keyPath: key] == options[k].1, size: 14, height: Metrics.touch) {
+                        settings[keyPath: key] = options[k].1
+                    }
+                    .accessibilityLabel(title + ": " + options[k].0)
+                }
+            }
         }
     }
 }
