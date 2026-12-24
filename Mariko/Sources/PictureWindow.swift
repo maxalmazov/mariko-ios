@@ -4,7 +4,7 @@ import Foundation
 /// Which part of the source frame a video part shows at each moment. One answer for the preview, the export
 /// and freeze frames.
 ///
-/// The steps go in this order: crop, stabilization, reframe. Each one takes a rectangle inside the previous
+/// The steps go in this order: crop, stabilization, reframe, zoom. Each one takes a rectangle inside the previous
 /// one. What was measured (shake, faces) is kept in fractions of the whole frame and converted here, so a crop
 /// changed later needs no new analysis.
 struct PictureWindow: Sendable {
@@ -14,6 +14,8 @@ struct PictureWindow: Sendable {
     /// Path of the face-following window, in fractions of the cropped picture; nil when it is not used.
     let follow: [ReframeKey]?
     let followOffset: Double
+    /// Zoom points in source time; empty when the part is not zoomed.
+    let zoom: [ZoomKey]
     private let map: TimeMap
     /// Nothing is cut off at any moment.
     let isWhole: Bool
@@ -25,11 +27,12 @@ struct PictureWindow: Sendable {
         steady = clip.isPhoto || clip.stabilization.isEmpty ? nil : Stabilizer.path(for: clip.stabilization, visible: clip.cropRect.size)
         follow = vertical && clip.reframeOn && !clip.isPhoto && !clip.reframe.isEmpty ? clip.facePath : nil
         followOffset = clip.reframeOffset
-        isWhole = !clip.hasCrop && steady == nil && follow == nil
+        zoom = clip.isPhoto || !clip.zoomKeys.contains { $0.zoom > 1 } ? [] : clip.zoomKeys
+        isWhole = !clip.hasCrop && steady == nil && follow == nil && zoom.isEmpty
     }
 
     /// The visible part changes with time or depends on the output format.
-    var moves: Bool { steady != nil || follow != nil }
+    var moves: Bool { steady != nil || follow != nil || !zoom.isEmpty }
 
     /// The visible part `local` seconds after the start of the part, in fractions of the whole frame.
     /// - Parameters:
@@ -55,6 +58,13 @@ struct PictureWindow: Sendable {
                 x += w * (c - width / 2)
                 w *= width
             }
+        }
+        if !zoom.isEmpty {
+            let seen = ZoomPath.window(of: zoom, at: time)
+            x += w * seen.x
+            y += h * seen.y
+            w *= seen.size
+            h *= seen.size
         }
         return CGRect(x: x, y: y, width: w, height: h)
     }

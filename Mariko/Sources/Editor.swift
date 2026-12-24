@@ -116,6 +116,8 @@ final class Editor: ObservableObject {
     @Published var selectedTitle: UUID?
     /// The picture whose mask is being edited: its outline is shown over the preview.
     @Published var maskTarget: EffectTarget?
+    /// The zoom window is open: fingers on the preview zoom the picture, and zoom points can be dragged.
+    @Published var isEditingZoom = false
     /// The window whose background color is being picked with a finger (index in project.overlays).
     @Published var colorPickOverlay: Int?
     @Published var stickerTab = 1

@@ -75,11 +75,13 @@ struct SegmentedExportTests {
         let tone = try TestMedia.makeAudio(seconds: seconds, in: MediaStore.dir)
         var p = TestMedia.project(file: video.lastPathComponent, duration: seconds)
         p.audios = [AudioTrack(file: tone.lastPathComponent, name: "T", duration: seconds)]
-        // A key word with an emoji and a steadied picture: both must come out the same in segments.
+        // A key word with an emoji, a steadied picture and a zoom: all must come out the same in segments.
         p.clips[0].cues = [Cue(start: 0.2, end: 1.4, text: "first line", marks: [WordMark(word: 0, emoji: "\u{1F525}")]),
                            Cue(start: 1.6, end: 2.8, text: "second line", marks: [WordMark(word: 1)])]
         p.clips[0].cropL = 0.1
         p.clips[0].stabilization = (0...Int(seconds * 10)).map { StabKey(t: Double($0) / 10, dx: 0.01 * sin(Double($0)), dy: 0) }
+        // The zoom moves over a joint of the segments and jumps between two others.
+        p.clips[0].zoomKeys = [ZoomKey(t: 0.6, zoom: 1), ZoomKey(t: 1.1, zoom: 1.3, cx: 0.4, cy: 0.5), ZoomKey(t: 2, zoom: 1, travel: 0)]
         return Made(project: p, files: [video, tone])
     }
 

@@ -13,8 +13,8 @@ struct PartActionsTests {
     @Test func everyActionOfAPhotoPartIsReachable() {
         let shown = PartActionLayout.all(isPhoto: true)
         #expect(shown.count == Set(shown).count)
-        // What a photo cannot have: its own speed and volume, shake, faces to follow, speech, a frame to freeze.
-        let impossible: Set<PartAction> = [.speed, .volume, .stabilize, .reframe, .pauses, .fillers, .transcript, .soundCheck, .freeze]
+        // What a photo cannot have: zoom points (it has its own motion), its own speed and volume, shake, faces to follow, speech, a frame to freeze.
+        let impossible: Set<PartAction> = [.zoom, .speed, .volume, .stabilize, .reframe, .pauses, .fillers, .transcript, .soundCheck, .freeze]
         #expect(Set(shown) == Set(PartAction.allCases).subtracting(impossible))
     }
 

@@ -7,7 +7,7 @@ The layout is data in `PartActions.swift` (`PartActionLayout`). Android should u
 | Place | Video part | Photo part |
 |---|---|---|
 | Always visible | Split, Speed, Volume, Frame, Filters, Duplicate, Delete, three dots | Split, Frame, Filters, Duplicate, Delete, three dots, then the photo settings (length, fit, motion) |
-| Three dots → Picture | Adjust, Mask, Stabilize, Auto reframe 9:16 | Adjust, Mask |
+| Three dots → Picture | Zoom, Adjust, Mask, Stabilize, Auto reframe 9:16 | Adjust, Mask |
 | Three dots → Speech | Cut pauses, Remove filler words, Edit by text, Check the sound | — |
 | Three dots → Order | Move left, Move right, Freeze frame, Transition | Move left, Move right, Transition |
 

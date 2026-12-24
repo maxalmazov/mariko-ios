@@ -59,6 +59,7 @@ struct StageView: View {
                         }
                         // On top while a mask is edited, so its fingers do not move titles or windows.
                         if let target = ed.maskTarget { MaskHandles(ed: ed, target: target, size: fit) }
+                        if ed.isEditingZoom { ZoomHandles(ed: ed, size: fit) }
                         if let i = ed.colorPickOverlay { ColorPickHandles(ed: ed, index: i, size: fit) }
                     }
                     .frame(width: fit.width, height: fit.height)

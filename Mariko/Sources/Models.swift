@@ -176,6 +176,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var reframeOffset: Double = 0
     /// Volume points of the part's sound, in seconds of the source file (see `ClipVolume.swift`).
     var volumeKeys: [VolumeKey] = []
+    /// Zoom points of a video part, in seconds of the source file (see `ZoomPoints.swift`).
+    var zoomKeys: [ZoomKey] = []
 
     init(file: String, name: String, duration: Double, srcStart: Double, srcDuration: Double,
          dispW: Double, dispH: Double, hasAudio: Bool) {
@@ -226,6 +228,7 @@ struct Clip: Codable, Identifiable, Equatable {
         stabilization = try c.decodeIfPresent([StabKey].self, forKey: .stabilization) ?? []
         stabStrength = try c.decodeIfPresent(Double.self, forKey: .stabStrength) ?? 0.8
         volumeKeys = try c.decodeIfPresent([VolumeKey].self, forKey: .volumeKeys) ?? []
+        zoomKeys = try c.decodeIfPresent([ZoomKey].self, forKey: .zoomKeys) ?? []
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -1332,6 +1335,7 @@ struct Project: Codable, Identifiable {
             p.clips[i].cues = []
             // The path made from them is compared instead.
             p.clips[i].faces = []
+            p.clips[i].zoomKeys = []
             p.clips[i].filter = 0
             p.clips[i].filterPct = 0
             p.clips[i].trans = 0

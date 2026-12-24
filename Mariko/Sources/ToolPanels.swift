@@ -20,7 +20,7 @@ struct VideoPanel: View {
     @State private var transcriptOpen = false
 
     private enum ClipEffect: String, Identifiable {
-        case color, mask, stabilize
+        case color, mask, stabilize, zoom
         var id: String { rawValue }
     }
 
@@ -66,6 +66,7 @@ struct VideoPanel: View {
             case .color: ColorSheet(ed: ed, target: .clip)
             case .mask: MaskSheet(ed: ed, target: .clip)
             case .stabilize: StabilizeSheet(ed: ed)
+            case .zoom: ZoomSheet(ed: ed)
             }
         }
         .onChange(of: photoItems) { _, items in
@@ -133,6 +134,7 @@ struct VideoPanel: View {
         case .color: return make("ic_filter", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color }
         case .mask: return make("ic_crop", localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask }
         case .stabilize: return make("ic_video", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { effect = .stabilize }
+        case .zoom: return make("ic_add", localized(c.zoomKeys.isEmpty ? "Zoom the picture" : "Zoom: on")) { effect = .zoom }
         case .reframe: return make("ic_crop", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true }
         case .pauses: return make("ic_cut", localized("Cut pauses")) { pausesSheet() }
         case .fillers: return make("ic_text", localized("Remove filler words")) { fillers = ed.fillerChoice() }
