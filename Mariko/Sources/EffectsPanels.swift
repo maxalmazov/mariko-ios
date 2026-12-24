@@ -151,56 +151,6 @@ struct MaskSheet: View {
     }
 }
 
-/// Green screen removal of a window.
-struct ChromaSheet: View {
-    @ObservedObject var ed: Editor
-    let index: Int
-    @Environment(\.dismiss) private var dismiss
-    @State private var k = ChromaKey()
-
-    private static let colors: [(String, Double)] = [("Green", 120), ("Blue", 230)]
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    MText(localized("Chroma key"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
-                SwitchRow(title: localized("Remove the background color"), subtitle: localized("For videos shot on a green or blue screen"),
-                          isOn: Binding(get: { k.on }, set: { k.on = $0; save() }))
-                if k.on {
-                    HStack(spacing: 8) {
-                        ForEach(Self.colors.indices, id: \.self) { c in
-                            Chip(label: localized(Self.colors[c].0), selected: abs(k.hue - Self.colors[c].1) < 1) {
-                                k.hue = Self.colors[c].1
-                                save()
-                            }
-                        }
-                    }
-                    SliderRow(title: localized("Color hue"), range: 0...359, step: 1, value: $k.hue, format: { "\(Int($0))°" }) { save() }
-                    SliderRow(title: localized("Tolerance"), range: 0.02...0.6, step: 0.01, value: $k.tolerance,
-                              format: { "\(Int(($0 * 100).rounded()))%" }) { save() }
-                    SliderRow(title: localized("Edge softness"), range: 0...0.4, step: 0.01, value: $k.softness,
-                              format: { "\(Int(($0 * 100).rounded()))%" }) { save() }
-                }
-            }
-            .padding(18)
-        }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        .onAppear { if ed.project.overlays.indices.contains(index) { k = ed.project.overlays[index].chroma } }
-    }
-
-    private func save() {
-        let v = k
-        ed.updateOverlay(index) { $0.chroma = v }
-    }
-}
-
 /// Shake correction of a video part.
 struct StabilizeSheet: View {
     @ObservedObject var ed: Editor
