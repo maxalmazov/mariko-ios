@@ -97,7 +97,8 @@ struct PickedChromaTests {
         fill(CGRect(x: 0, y: 0, width: 100, height: 50), 1, 0, 0)
         // The upper right quarter (Core Graphics counts from the bottom).
         fill(CGRect(x: 50, y: 25, width: 50, height: 25), 0, 1, 0)
-        let pixels = try #require(PixelColors(try #require(ctx.makeImage())))
+        let image = try #require(ctx.makeImage())
+        let pixels = try #require(PixelColors(image))
         #expect(pixels.color(at: CGPoint(x: 0.8, y: 0.2)) == 0x00FF00)
         #expect(pixels.color(at: CGPoint(x: 0.8, y: 0.8)) == 0xFF0000)
         #expect(pixels.color(at: CGPoint(x: 0, y: 1)) == 0xFF0000)
