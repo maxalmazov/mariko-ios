@@ -51,7 +51,7 @@ struct PanelHost: View {
             .scrollIndicators(.automatic)
             .scrollDismissesKeyboard(.interactively)
             // The same height for every tool, so switching tools does not move the preview or the timeline.
-            .frame(height: max(120, maxHeight - Metrics.touch - 9))
+            .frame(minHeight: 80, maxHeight: max(120, maxHeight - Metrics.touch - 9))
         }
         .padding(.horizontal, Metrics.padding)
         .padding(.top, 2)
