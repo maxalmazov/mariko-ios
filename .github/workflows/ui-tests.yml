@@ -146,6 +146,7 @@ jobs:
           echo "=== RESULTS ${{ matrix.device }}"
           grep -E "^Test Case .*(passed|failed|skipped)|error:|^UITEST|Executed [0-9]+ test" ui.log | sort | uniq | cut -c1-1200 | head -400
           awk '/^UITEST-TREE/{n=150} n-->0' ui.log | cut -c1-220 | head -900
+          python3 MarikoUITests/crash_reports.py
           grep -q "^Test Case" ui.log || { echo "No test ran:"; tail -40 ui.log | cut -c1-600; }
           grep -qE "\*\* TEST EXECUTE SUCCEEDED \*\*" ui.log
 
