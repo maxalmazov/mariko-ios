@@ -98,6 +98,7 @@ targets:
         excludes:
           - media.py
           - contact_sheets.py
+          - crash_reports.py
     dependencies:
       - target: Mariko
     settings:
