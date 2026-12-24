@@ -161,9 +161,6 @@ final class Editor: ObservableObject {
     private var seeking = false
     /// Changes with every new player item: a seek of the old one may never report its end, and waiting for it froze the preview.
     private var seekGeneration = 0
-    /// The next seek must draw the frame again, even at the same time.
-    private var redraws = false
-    private var nudge = false
     private var recordStart: Double = 0
     private var recordURL: URL?
 
@@ -318,14 +315,7 @@ final class Editor: ObservableObject {
         let clamped = max(0, min(total, t))
         if !force && clamped == pos && seekTarget == nil && !seeking { return }
         pos = clamped
-        var target = CMTime(seconds: pos, preferredTimescale: 600)
-        if force {
-            // The picture changed but the time did not: a seek to the same time draws nothing, and it can even drop a frame
-            // that is being drawn. A place a hair further inside the same frame makes the player draw again.
-            nudge.toggle()
-            if nudge { target = target + CMTime(value: pos < total - 0.01 ? 1 : -1, timescale: 600) }
-        }
-        redraws = redraws || force
+        let target = CMTime(seconds: pos, preferredTimescale: 600)
         seekTarget = target
         if !seeking { performSeek() }
     }
@@ -334,8 +324,7 @@ final class Editor: ObservableObject {
         guard let target = seekTarget else { return }
         seekTarget = nil
         seeking = true
-        let tol = redraws ? CMTime.zero : CMTime(value: 1, timescale: 60)
-        redraws = false
+        let tol = CMTime(value: 1, timescale: 60)
         let generation = seekGeneration
         player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
             Task { @MainActor in
