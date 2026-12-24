@@ -154,7 +154,11 @@ struct StabilizationTests {
 
     @Test func zoomCoversTheLargestShiftButIsLimited() {
         #expect(Stabilizer.zoom(for: []) == 1.01)
-        #expect(abs(Stabilizer.zoom(for: [StabKey(t: 0, dx: 0.05, dy: 0)]) - 1.11) < 1e-9)
+        // A picture zoomed z times can move by (1 - 1 / z) / 2 before its edge shows.
+        for shift in [0.01, 0.05, 0.1, 0.12] {
+            let zoom = Stabilizer.zoom(for: [StabKey(t: 0, dx: shift, dy: 0)])
+            #expect((1 - 1 / zoom) / 2 >= shift)
+        }
         #expect(Stabilizer.zoom(for: [StabKey(t: 0, dx: 0.5, dy: 0)]) == 1.35)
     }
 
