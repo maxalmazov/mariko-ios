@@ -232,6 +232,12 @@ struct EditorView: View {
             },
             SheetAction(icon: "ic_list", title: localized("From files"), subtitle: localized("Any format: MP4, MOV, MKV, AVI, WebM, WMV…")) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    #if DEBUG
+                    if let urls = DebugMedia.files(overlay ? .overlay : .video) {
+                        ed.addVideoFiles(urls, overlay: overlay)
+                        return
+                    }
+                    #endif
                     filesForOverlay = overlay
                     showFiles = true
                 }

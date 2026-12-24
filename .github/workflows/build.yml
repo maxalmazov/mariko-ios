@@ -212,6 +212,8 @@ jobs:
           plutil -lint verify/Payload/Mariko.app/Info.plist
           plutil -p verify/Payload/Mariko.app/Info.plist
           lipo -info verify/Payload/Mariko.app/Mariko
+          # The way in for test files exists in Debug builds only.
+          if grep -aq "uitest-" verify/Payload/Mariko.app/Mariko; then echo "Test hooks in the released app"; exit 1; fi
           test "$(plutil -extract CFBundleShortVersionString raw verify/Payload/Mariko.app/Info.plist)" = "${{ steps.version.outputs.version }}"
 
       - uses: actions/upload-artifact@v4

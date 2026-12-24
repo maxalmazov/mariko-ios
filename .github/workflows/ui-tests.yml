@@ -1,0 +1,165 @@
+name: UI tests
+
+# Runs the app through its real screens on a small and a large iPhone simulator. Started by hand; not a part of the
+# normal build, publishes nothing. The videos are generated and carry the frame number in the picture.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Test classes or tests to run, separated by spaces (empty: all)'
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the test videos
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq ffmpeg espeak-ng >/dev/null
+          python3 -m venv "$RUNNER_TEMP/v"
+          . "$RUNNER_TEMP/v/bin/activate"
+          pip -q install numpy opencv-python-headless pillow
+          if pip -q install piper-tts && (cd "$RUNNER_TEMP" && python -m piper.download_voices ru_RU-irina-medium); then
+            export PIPER_VOICE="$RUNNER_TEMP/ru_RU-irina-medium.onnx"
+          else
+            echo "::warning::no piper voice, espeak-ng reads the text"
+          fi
+          python MarikoUITests/media.py "$RUNNER_TEMP/media"
+          ls -la "$RUNNER_TEMP/media"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-media
+          path: ${{ runner.temp }}/media
+          retention-days: 3
+
+  # One build for both devices: Mac runners are scarce.
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Generate Xcode project
+        run: |
+          tools/install_xcodegen.sh
+          ~/.xcodegen/bin/xcodegen generate
+
+      - name: Build
+        run: |
+          build() {
+            xcodebuild -project Mariko.xcodeproj -scheme MarikoUI -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath build-ui -clonedSourcePackagesDirPath .spm -skipPackagePluginValidation \
+              ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" SWIFT_COMPILATION_MODE=wholemodule CODE_SIGNING_ALLOWED=NO \
+              COMPILER_INDEX_STORE_ENABLE=NO build-for-testing > build-ui.log 2>&1
+          }
+          # The package servers fail now and then.
+          build || { grep -q "error: .*\.swift\|\.swift:.*error:" build-ui.log || build || true; }
+          grep -E "error:|\*\* TEST BUILD" build-ui.log | sort -u | head -40
+          grep -q "\*\* TEST BUILD SUCCEEDED \*\*" build-ui.log
+          tar -C build-ui/Build -czf products.tgz Products
+          ls -la products.tgz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-products
+          path: products.tgz
+          retention-days: 3
+
+  ui:
+    needs: [media, build]
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [small, large]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the tests
+        id: choose
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          [ -n "$ONLY" ] || ONLY="EditingTests SpeechAndSoundTests ExportAndProjectTests"
+          args=""
+          for t in $ONLY; do args="$args -only-testing:MarikoUITests/$t"; done
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+          echo "Tests: $args"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-media
+          path: ui-media
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-products
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Start the simulator
+        run: |
+          # The keyboard on the screen, not that of the Mac.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          udid=$(python3 - "${{ matrix.device }}" <<'PY'
+          import json, subprocess, sys
+          run = lambda *a: subprocess.check_output(["xcrun", "simctl", *a], text=True)
+          names = {"small": ["iPhone SE (3rd generation)", "iPhone 13 mini"], "large": ["iPhone 17 Pro Max", "iPhone 16 Pro Max"]}[sys.argv[1]]
+          runtimes = [r for r in json.loads(run("list", "runtimes", "-j"))["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+          newest = max(runtimes, key=lambda r: [int(x) for x in r["version"].split(".")])
+          types = {t["name"]: t["identifier"] for t in newest["supportedDeviceTypes"]}
+          name = next(n for n in names if n in types)
+          print(run("create", "ui " + name, types[name], newest["identifier"]).strip())
+          print(name, newest["version"], file=sys.stderr)
+          PY
+          )
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          nohup xcrun simctl boot "$udid" > sim.log 2>&1 &
+
+      - name: Run
+        run: |
+          xcrun simctl bootstatus "$UDID" -b > /dev/null || xcrun simctl bootstatus "$UDID" > /dev/null
+          tar -xzf products.tgz
+          xcrun simctl install "$UDID" Products/Debug-iphonesimulator/Mariko.app
+          for s in photos-add microphone; do xcrun simctl privacy "$UDID" grant $s com.mtarasyuk.mariko || true; done
+          mkdir -p screens
+          export TEST_RUNNER_SCREENS_DIR="$PWD/screens" TEST_RUNNER_MEDIA_DIR="$PWD/ui-media"
+          xcodebuild test-without-building -xctestrun Products/*.xctestrun -destination "id=$UDID" \
+            ${{ steps.choose.outputs.args }} > ui.log 2>&1 || true
+          echo "=== RESULTS ${{ matrix.device }}"
+          grep -E "^Test Case .*(passed|failed|skipped)|error:|^UITEST|Executed [0-9]+ test" ui.log | sort | uniq | cut -c1-1200 | head -400
+          awk '/^UITEST-TREE/{n=150} n-->0' ui.log | cut -c1-220 | head -900
+          grep -q "^Test Case" ui.log || { echo "No test ran:"; tail -40 ui.log | cut -c1-600; }
+          grep -qE "\*\* TEST EXECUTE SUCCEEDED \*\*" ui.log
+
+      - name: Show the screenshots in the log
+        if: always()
+        run: |
+          pip3 install -q --break-system-packages pillow || pip3 install -q pillow
+          python3 MarikoUITests/contact_sheets.py screens "${{ matrix.device }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.device }}
+          path: |
+            screens
+            ui.log
+          if-no-files-found: ignore

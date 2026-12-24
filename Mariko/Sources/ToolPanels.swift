@@ -88,7 +88,15 @@ struct VideoPanel: View {
                 ChipLabel(icon: "ic_add", label: localized("Add photo"))
             }
             .accessibilityLabel(localized("Add photos from the gallery"))
-            ActionChip(icon: "ic_list", label: localized("Photo from Files")) { photoFilesOpen = true }
+            ActionChip(icon: "ic_list", label: localized("Photo from Files")) {
+                #if DEBUG
+                if let urls = DebugMedia.files(.photo) {
+                    ed.addPhotoFiles(urls)
+                    return
+                }
+                #endif
+                photoFilesOpen = true
+            }
                 .accessibilityLabel(localized("Add photos from Files"))
         }
     }
