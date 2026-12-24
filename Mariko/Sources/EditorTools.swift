@@ -80,6 +80,8 @@ extension Editor {
 
     func setTransition(_ mode: Int, length: Double? = nil) {
         guard let i = clipIndex(at: pos) else { return }
+        let c = project.clips[i]
+        guard c.trans != mode || (length ?? c.transDur) != c.transDur else { return }
         pushUndo()
         project.clips[i].trans = mode
         if let length { project.clips[i].transDur = length }
@@ -96,6 +98,7 @@ extension Editor {
             project.clips[k].cropT = r[1]
             project.clips[k].cropR = r[2]
             project.clips[k].cropB = r[3]
+            project.clips[k].stillCrop = nil
         }
         clipsChanged()
     }

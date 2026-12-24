@@ -970,3 +970,14 @@
 "Remove the tint from the edges" = "Убрать отсвет с краёв";
 "A larger tolerance removes more shades. If edges of a face or clothes disappear, make it smaller." = "Чем больше допуск, тем больше оттенков убирается. Если пропадают края лица или одежды, уменьшите его.";
 "The frame could not be read" = "Не удалось прочитать кадр";
+
+"Background: on" = "Фон: вкл.";
+"Black background" = "Чёрный";
+"Blurred background" = "Размытый";
+"Color background" = "Цвет";
+"Blur strength" = "Сила размытия";
+"Only for this part" = "Только для этой части";
+"Other parts keep the background of the project" = "У остальных частей останется общий фон проекта";
+"Seen where the picture does not fill the frame and where a mask cuts it away." = "Виден там, где картинка не заполняет кадр, и там, где её обрезает маска.";
+"Another color" = "Другой цвет";
+"Dissolve" = "Наплыв";

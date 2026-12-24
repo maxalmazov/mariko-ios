@@ -159,6 +159,8 @@ final class Editor: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var seekTarget: CMTime?
     private var seeking = false
+    /// Changes with every new player item: a seek of the old one may never report its end, and waiting for it froze the preview.
+    private var seekGeneration = 0
     private var recordStart: Double = 0
     private var recordURL: URL?
 
@@ -323,9 +325,10 @@ final class Editor: ObservableObject {
         seekTarget = nil
         seeking = true
         let tol = CMTime(value: 1, timescale: 60)
+        let generation = seekGeneration
         player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, generation == self.seekGeneration else { return }
                 self.seeking = false
                 if self.seekTarget != nil { self.performSeek() }
             }
@@ -339,7 +342,7 @@ final class Editor: ObservableObject {
         let aspect = canvasAspect
         if p.clips.isEmpty {
             pause()
-            player.replaceCurrentItem(with: nil)
+            show(nil)
             preview = nil
             compositionVersion += 1
             return
@@ -367,7 +370,7 @@ final class Editor: ObservableObject {
                 item.audioMix = built.audioMix
                 item.audioTimePitchAlgorithm = p.pitchAlgorithm
                 watch(item)
-                player.replaceCurrentItem(with: item)
+                show(item)
                 preview = PreviewState(signature: signature, size: size, layout: built.layout)
                 compositionVersion += 1
                 seek(to: pos, force: true)
@@ -387,13 +390,24 @@ final class Editor: ObservableObject {
     private var preview: PreviewState?
     private var itemStatus: AnyCancellable?
 
-    /// Reports a player item that failed instead of silently showing nothing.
+    /// Gives the player another item. Seeks of the previous one no longer count.
+    private func show(_ item: AVPlayerItem?) {
+        player.replaceCurrentItem(with: item)
+        seekGeneration += 1
+        seeking = false
+        seekTarget = nil
+    }
+
+    /// Reports a player item that failed instead of silently showing nothing, and shows the right frame of a ready one.
     private func watch(_ item: AVPlayerItem) {
         itemStatus = item.publisher(for: \.status)
             .receive(on: RunLoop.main)
             .sink { [weak self, weak item] status in
                 MainActor.assumeIsolated {
-                    guard let self, status == .failed else { return }
+                    guard let self else { return }
+                    // A seek asked for before the item was ready may have been dropped.
+                    if status == .readyToPlay, !self.playing { self.seek(to: self.pos, force: true) }
+                    guard status == .failed else { return }
                     let reason = item?.error?.localizedDescription ?? localized("Unknown error")
                     self.preview = nil
                     self.showToast(localized("The preview could not start: %@", reason))

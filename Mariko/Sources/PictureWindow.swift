@@ -38,12 +38,14 @@ struct PictureWindow: Sendable {
     /// - Parameters:
     ///   - frame: size of the upright source frame; only its shape matters.
     ///   - outputAspect: width / height of the output.
-    func rect(at local: Double, frame: CGSize, outputAspect: Double) -> CGRect {
+    ///   - isZoomed: false leaves the zoom points out, for the background.
+    func rect(at local: Double, frame: CGSize, outputAspect: Double, isZoomed: Bool = true) -> CGRect {
         var x = Double(crop.minX), y = Double(crop.minY), w = Double(crop.width), h = Double(crop.height)
         let time = map.source(local: local)
         if let steady {
             // The picture moves against the shake, so the window moves with it.
-            let c = Stabilizer.correction(steady.keys, at: time)
+            // In a dissolve the shake goes on outside the part.
+            let c = Stabilizer.correction(steady.keys, at: map.extendedSource(local: local))
             let room = 1 - 1 / steady.zoom
             x += w * min(max(0, room / 2 - c.dx), room)
             y += h * min(max(0, room / 2 - c.dy), room)
@@ -59,7 +61,7 @@ struct PictureWindow: Sendable {
                 w *= width
             }
         }
-        if !zoom.isEmpty {
+        if isZoomed, !zoom.isEmpty {
             let seen = ZoomPath.window(of: zoom, at: time)
             x += w * seen.x
             y += h * seen.y

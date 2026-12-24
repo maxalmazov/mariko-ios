@@ -214,10 +214,13 @@ extension Editor {
 
     func updateTitle(undo: Bool = true, _ change: (inout TextTitle) -> Void) {
         guard let i = titleIndex else { return }
+        var changed = project.titles[i]
+        change(&changed)
+        changed.style.hlMode = 0
+        if changed.end - changed.start < 0.2 { changed.end = changed.start + 0.2 }
+        guard changed != project.titles[i] else { return }
         if undo { pushUndo() }
-        change(&project.titles[i])
-        project.titles[i].style.hlMode = 0
-        if project.titles[i].end - project.titles[i].start < 0.2 { project.titles[i].end = project.titles[i].start + 0.2 }
+        project.titles[i] = changed
         scheduleAutosave()
     }
 
@@ -326,6 +329,8 @@ struct TitleOverlay: View {
                 // A larger touch area, so small titles can be caught with two fingers.
                 .padding(28)
                 .contentShape(Rectangle())
+                // Before its animation has shown it, a title must not catch the finger meant for a sticker under it.
+                .allowsHitTesting(look.alpha > 0.05 || ed.panel == .titles || editing)
                 .gesture(drag(original).simultaneously(with: resize(original)).updating($touching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
@@ -433,6 +438,8 @@ struct TitlesPanel: View {
     @State private var box: Double = 0
     @State private var animLength: Double = 0.4
     @FocusState private var editing: Bool
+    /// The undo step of this typing is already there.
+    @State private var typed = false
 
     private static let colors: [UInt32] = [0xFFFFFFFF, 0xFF000000, 0xFFFFE600, 0xFFFF4D4D, 0xFF4DA3FF, 0xFF3DDC84, 0xFFE9449F, 0xFFFF8A1F]
 
@@ -464,10 +471,17 @@ struct TitlesPanel: View {
         }
         .onAppear(perform: sync)
         .onChange(of: ed.selectedTitle) { _, _ in sync() }
+        // Undo changes the text while the field is open: without this the old text would be put back on closing it.
+        .onChange(of: ed.titleIndex.map { ed.project.titles[$0].text }) { _, now in
+            guard let now, now != text else { return }
+            text = now
+            typed = false
+        }
         .onChange(of: editing) { _, now in
             if now {
                 ed.pause()
-                ed.pushUndo()
+                // The undo step comes with the first changed letter: opening the keyboard alone changes nothing.
+                typed = false
             } else {
                 commitText()
             }
@@ -501,7 +515,8 @@ struct TitlesPanel: View {
             .onSubmit { editing = false }
             .onChange(of: text) { _, v in
                 guard editing, let i = ed.titleIndex, ed.project.titles[i].text != v else { return }
-                ed.updateTitle(undo: false) { $0.text = v }
+                ed.updateTitle(undo: !typed) { $0.text = v }
+                typed = true
             }
             .accessibilityLabel(localized("Title text"))
     }

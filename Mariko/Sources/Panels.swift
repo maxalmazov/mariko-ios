@@ -51,7 +51,7 @@ struct PanelHost: View {
             .scrollIndicators(.automatic)
             .scrollDismissesKeyboard(.interactively)
             // The same height for every tool, so switching tools does not move the preview or the timeline.
-            .frame(height: max(120, maxHeight - Metrics.touch - 9))
+            .frame(minHeight: 80, maxHeight: max(120, maxHeight - Metrics.touch - 9))
         }
         .padding(.horizontal, Metrics.padding)
         .padding(.top, 2)
@@ -196,7 +196,15 @@ struct CaptionsPanel: View {
                 ContextAction(id: "savesrt", icon: "ic_save", label: localized("Save .srt"), enabled: ed.cueCount > 0) {
                     srtFile = SrtDocument(text: ed.srtText())
                 },
-                ContextAction(id: "loadsrt", icon: "ic_download", label: localized("Load .srt")) { importing = true },
+                ContextAction(id: "loadsrt", icon: "ic_download", label: localized("Load .srt")) {
+                    #if DEBUG
+                    if let url = DebugMedia.files(.srt)?.first {
+                        importSrt(from: url)
+                        return
+                    }
+                    #endif
+                    importing = true
+                },
                 ContextAction(id: "recognize", icon: "ic_mic", label: localized("Recognize speech again"), enabled: ed.cueCount > 0) { askRecognize() },
                 ContextAction(id: "clear", icon: "ic_delete", label: localized("Clear all subtitles"), danger: true, enabled: ed.cueCount > 0) {
                     confirmClear = true
@@ -227,19 +235,21 @@ struct CaptionsPanel: View {
             Text(verbatim: localized("Current subtitles (and your edits) will be created again. You can undo with the arrow at the top."))
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { r in
-            if case .success(let url) = r {
-                let ok = url.startAccessingSecurityScopedResource()
-                defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                do {
-                    ed.importSrt(try String(contentsOf: url, encoding: .utf8))
-                } catch {
-                    ed.showToast(localized("The file could not be opened: %@", error.localizedDescription))
-                }
-            }
+            if case .success(let url) = r { importSrt(from: url) }
         }
         .fileExporter(isPresented: Binding(get: { srtFile != nil }, set: { if !$0 { srtFile = nil } }),
                       document: srtFile, contentType: UTType(filenameExtension: "srt") ?? .plainText,
                       defaultFilename: "subtitles.srt") { _ in }
+    }
+
+    private func importSrt(from url: URL) {
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            ed.importSrt(try String(contentsOf: url, encoding: .utf8))
+        } catch {
+            ed.showToast(localized("The file could not be opened: %@", error.localizedDescription))
+        }
     }
 
     private func syncDraft() {

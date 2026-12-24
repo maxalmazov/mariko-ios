@@ -637,6 +637,7 @@ struct Swatches: View {
                     .frame(width: 38, height: 38)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(localized("None"))
             }
             ForEach(Theme.palette, id: \.self) { col in
                 let sel = selected.map { ($0 & 0xFFFFFF) == (col & 0xFFFFFF) } ?? false
@@ -649,8 +650,10 @@ struct Swatches: View {
                         .frame(width: 38, height: 38)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(localized("Color") + " " + String(format: "#%06X", col & 0xFFFFFF))
+                .accessibilityAddTraits(sel ? .isSelected : [])
             }
-            ColorPicker("", selection: Binding(
+            ColorPicker(localized("Another color"), selection: Binding(
                 get: { custom },
                 set: { c in
                     custom = c

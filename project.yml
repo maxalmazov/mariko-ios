@@ -89,3 +89,28 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mtarasyuk.mariko.tests
         GENERATE_INFOPLIST_FILE: YES
+  # Runs the app through its real screens; built only by the MarikoUI scheme (.github/workflows/ui-tests.yml).
+  MarikoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: MarikoUITests
+        excludes:
+          - media.py
+          - contact_sheets.py
+    dependencies:
+      - target: Mariko
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mtarasyuk.mariko.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MarikoUI:
+    build:
+      targets:
+        Mariko: [test, run]
+        MarikoUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - MarikoUITests

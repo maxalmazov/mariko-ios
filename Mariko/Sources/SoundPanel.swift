@@ -69,7 +69,15 @@ struct SoundPanel: View {
     @ViewBuilder private var content: some View {
         SectionLabel(text: localized("Add"))
         HStack(spacing: 8) {
-            BigAction(icon: "ic_music", label: localized("Music from a file")) { importing = true }
+            BigAction(icon: "ic_music", label: localized("Music from a file")) {
+                #if DEBUG
+                if let url = DebugMedia.files(.audio)?.first {
+                    ed.addMusic(from: url)
+                    return
+                }
+                #endif
+                importing = true
+            }
             BigAction(icon: "ic_mic", label: localized("Record voice")) { ed.startRecording() }
         }
         SectionLabel(text: localized("The video's own sound"))

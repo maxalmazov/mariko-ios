@@ -38,6 +38,8 @@ struct EditorView: View {
                     TimelineView(ed: ed, onAddClip: { chooseSource(overlay: false) })
                 }
                 bottomArea(maxPanelHeight: geo.size.height * (keyboardUp ? 0.62 : panelShare))
+                    // The panel takes its share only while the rest fits: on a small iPhone the tool tabs were pushed below the screen.
+                    .layoutPriority(1)
             }
             .animation(.easeInOut(duration: 0.25), value: ed.prefs.workspace)
             .animation(.easeOut(duration: 0.2), value: keyboardUp)
@@ -232,6 +234,12 @@ struct EditorView: View {
             },
             SheetAction(icon: "ic_list", title: localized("From files"), subtitle: localized("Any format: MP4, MOV, MKV, AVI, WebM, WMV…")) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    #if DEBUG
+                    if let urls = DebugMedia.files(overlay ? .overlay : .video) {
+                        ed.addVideoFiles(urls, overlay: overlay)
+                        return
+                    }
+                    #endif
                     filesForOverlay = overlay
                     showFiles = true
                 }

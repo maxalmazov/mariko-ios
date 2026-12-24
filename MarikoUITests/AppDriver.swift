@@ -1,0 +1,319 @@
+import XCTest
+
+/// Drives the app the way a person does: finds things by the text on the screen, taps, drags and types, and
+/// checks the saved project and the finished files.
+@MainActor
+class AppTestCase: XCTestCase {
+    struct NotFound: Error, CustomStringConvertible { let description: String }
+
+    let app = XCUIApplication()
+    private static let environment = ProcessInfo.processInfo.environment
+    private static let mediaFolder = environment["MEDIA_DIR"] ?? ""
+    private static let screensFolder = environment["SCREENS_DIR"]
+    private var shot = 0
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() async throws {
+        // The last thing on the screen says most about a failure.
+        if (testRun?.totalFailureCount ?? 0) > 0 {
+            screenshot("FAILED")
+            print("UITEST-TREE \(name)\n" + app.debugDescription.split(separator: "\n").prefix(140).joined(separator: "\n"))
+        }
+        app.terminate()
+    }
+
+    static func media(_ name: String) -> String { mediaFolder + "/" + name }
+
+    // MARK: Start
+
+    /// - Parameters:
+    ///   - isNew: starts with the introduction, as after the installation.
+    ///   - reset: removes everything the app has saved.
+    ///   - files: what the file picker gives, by kind.
+    func launch(isNew: Bool = false, reset: Bool = true, files: [String: [String]] = [:]) {
+        var arguments = reset ? ["-uitest-reset"] : []
+        if !isNew { arguments.append("-uitest-ready") }
+        for (kind, names) in files { arguments += ["-uitest-" + kind, names.map(Self.media).joined(separator: "|")] }
+        app.launchArguments = arguments
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
+    }
+
+    /// Starts with videos added through the button of the empty screen.
+    func launch(with videos: [String], files: [String: [String]] = [:]) throws {
+        var all = files
+        all["video"] = videos
+        launch(files: all)
+        // A busy simulator sometimes loses the first tap after the launch.
+        for _ in 0..<3 where !find("Из «Файлов»").exists {
+            try tap("Выбрать видео из галереи")
+            _ = wait(6) { self.find("Из «Файлов»").exists }
+        }
+        try tap("Из «Файлов»")
+        try waitForParts(videos.count)
+    }
+
+    // MARK: Finding
+
+    /// The first element of a kind whose text starts with `text`, on the screen or not.
+    func find(_ text: String, in query: XCUIElementQuery? = nil) -> XCUIElement {
+        let kinds = query.map { [$0] } ?? [app.buttons, app.switches]
+        for format in ["label == %@", "label BEGINSWITH %@"] {
+            for q in kinds {
+                let e = q.matching(NSPredicate(format: format, text)).firstMatch
+                if e.exists { return e }
+            }
+        }
+        return kinds[0].matching(NSPredicate(format: "label == %@", text)).firstMatch
+    }
+
+    func text(_ text: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
+
+    private func wait(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition() {
+            if Date() > end { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return true
+    }
+
+    @discardableResult
+    func waitFor(_ what: String, _ seconds: Double = 30, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) throws -> Bool {
+        if wait(seconds, condition) { return true }
+        screenshot("missing")
+        XCTFail("Waited \(Int(seconds)) s for \(what)", file: file, line: line)
+        throw NotFound(description: what)
+    }
+
+    // MARK: Acting
+
+    /// Taps a button by its text, scrolling the open panel to it when needed.
+    func tap(_ label: String, in query: XCUIElementQuery? = nil, seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) throws {
+        // A long panel makes its buttons only when they come near the screen.
+        if !wait(4, { self.find(label, in: query).exists }) {
+            for step in 0..<28 where !find(label, in: query).exists {
+                scroll(step, isDown: step < 14)
+            }
+        }
+        try waitFor("«\(label)»", seconds, file: file, line: line) { self.find(label, in: query).exists }
+        let e = find(label, in: query)
+        try reveal(e, label, file: file, line: line)
+        e.tap()
+    }
+
+    /// Scrolls the panel or window until the middle of the element can be touched.
+    func reveal(_ e: XCUIElement, _ label: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        for step in 0..<24 {
+            if e.exists, e.isHittable, isClear(e) { return }
+            let below = e.exists ? e.frame.midY > app.frame.height * 0.6 : step < 14
+            if e.exists, e.frame.midX < 0 || e.frame.midX > app.frame.width {
+                let y = min(max(e.frame.midY, 60), app.frame.height - 60) / app.frame.height
+                drag(from: CGVector(dx: e.frame.midX > 0 ? 0.8 : 0.2, dy: y), to: CGVector(dx: e.frame.midX > 0 ? 0.3 : 0.7, dy: y))
+            } else {
+                scroll(step, isDown: below)
+            }
+        }
+        screenshot("unreachable")
+        XCTFail("Cannot reach «\(label)»: \(e.exists ? "\(e.frame)" : "gone")", file: file, line: line)
+        throw NotFound(description: label)
+    }
+
+    /// Scrolls what is open by about a tenth of the screen. The column changes: a slider or a row under the finger may take a drag.
+    private func scroll(_ step: Int, isDown: Bool) {
+        let x = [0.35, 0.65, 0.22, 0.8][step % 4], low = scrollable + 0.05, high = scrollable - 0.06
+        drag(from: CGVector(dx: x, dy: isDown ? low : high), to: CGVector(dx: x, dy: isDown ? high : low))
+    }
+
+    /// Height where a finger scrolls what is open: the tool panel at the bottom, or the export window above its buttons.
+    private var scrollable: Double { app.buttons["export.save"].exists ? 0.5 : 0.8 }
+
+    /// Not hidden behind the tool tabs at the bottom.
+    private func isClear(_ e: XCUIElement) -> Bool {
+        let tabs = app.buttons["tool.ic_video"]
+        let save = app.buttons["export.save"]
+        if save.exists, e.identifier.hasPrefix("export.") == false { return e.frame.midY < save.frame.minY - 110 || e.frame.minY > save.frame.minY }
+        guard tabs.exists, tabs.isHittable, e.identifier.hasPrefix("tool.") == false else { return true }
+        return e.frame.midY < tabs.frame.minY || e.frame.midY > tabs.frame.maxY
+    }
+
+    func drag(from a: CGVector, to b: CGVector) {
+        app.coordinate(withNormalizedOffset: a).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: b),
+                                                      withVelocity: 500, thenHoldForDuration: 0.1)
+    }
+
+    func open(_ tool: String) throws {
+        let ids = ["Видео": "ic_video", "Субтитры": "ic_text", "Звук": "ic_music", "Наложение": "ic_overlay", "Стикеры": "ic_sticker",
+                   "Текст": "ic_style", "Фильтры": "ic_filter"]
+        let tab = app.buttons["tool." + (ids[tool] ?? tool)]
+        try waitFor("the tab «\(tool)»") { tab.exists }
+        for _ in 0..<5 where !tab.isHittable || tab.frame.midX > app.frame.width - 10 {
+            let y = tab.frame.midY / app.frame.height
+            drag(from: CGVector(dx: 0.8, dy: y), to: CGVector(dx: 0.3, dy: y))
+        }
+        XCTAssertLessThanOrEqual(tab.frame.maxY, app.frame.maxY + 1, "The tool tabs are below the screen")
+        if !tab.isSelected { tab.tap() }
+        try waitFor("the panel «\(tool)»") { self.app.buttons["panel.done"].exists }
+    }
+
+    /// The less used actions of a part, behind the three dots.
+    func openMore(_ action: String) throws {
+        try open("Видео")
+        try tap("Другие действия")
+        try tap(action)
+    }
+
+    func closePanel() { app.buttons["panel.done"].tap() }
+
+    func setSlider(_ title: String, to position: Double, file: StaticString = #filePath, line: UInt = #line) throws {
+        let s = app.sliders.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        try waitFor("the slider «\(title)»", 10, file: file, line: line) { s.exists }
+        try reveal(s, title, file: file, line: line)
+        s.adjust(toNormalizedSliderPosition: position)
+    }
+
+    /// Answers the permission windows of the system.
+    func allowSystemRequests(_ seconds: Double = 4) {
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        _ = wait(seconds) {
+            for name in ["Allow Full Access", "Allow", "OK", "Разрешить", "Разрешить полный доступ"] where board.alerts.buttons[name].exists {
+                board.alerts.buttons[name].tap()
+                return true
+            }
+            return false
+        }
+    }
+
+    // MARK: Preview and timeline
+
+    var stage: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Предпросмотр")).firstMatch }
+    var timeline: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Таймлайн")).firstMatch }
+
+    /// The playhead time, as the timeline says it.
+    var playhead: Double {
+        let value = timeline.value as? String ?? ""
+        let clock = value.split(separator: " ").first.map(String.init) ?? ""
+        let parts = clock.split(separator: ":")
+        guard parts.count == 2, let m = Double(parts[0]), let s = Double(parts[1]) else { return -1 }
+        return m * 60 + s
+    }
+
+    /// Drags the ruler until the playhead is close to `time`.
+    func seek(to time: Double, within: Double = 0.15, file: StaticString = #filePath, line: UInt = #line) throws {
+        for _ in 0..<12 {
+            let rest = time - playhead
+            if abs(rest) <= within { return }
+            let t = timeline, w = t.frame.width
+            // 60 points are a second; the first few points only start the drag.
+            let dx = max(-w * 0.8, min(w * 0.8, CGFloat(-rest * 60)))
+            let from = t.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: dx < 0 ? w * 0.9 : w * 0.1, dy: 8))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.2)
+        }
+        screenshot("seek")
+        XCTFail("The playhead is at \(playhead), not at \(time)", file: file, line: line)
+        throw NotFound(description: "seek")
+    }
+
+    /// The frame number shown by the preview.
+    func previewCode(in picture: CGRect = FrameCode.whole) -> Int? {
+        Pixels(stage.screenshot().image.cgImage!)?.code(in: picture)
+    }
+
+    /// The preview shows source frame `number` (a paused player may be a frame or two off).
+    func expectPreview(_ number: Int, in picture: CGRect = FrameCode.whole, tolerance: Int = 5, file: StaticString = #filePath, line: UInt = #line) throws {
+        var last: Int?
+        if wait(15, { last = self.previewCode(in: picture); return last.map { abs($0 - number) <= tolerance } ?? false }) { return }
+        screenshot("preview")
+        XCTFail("The preview shows frame \(last.map(String.init) ?? "none"), not \(number)", file: file, line: line)
+        throw NotFound(description: "frame \(number)")
+    }
+
+    // MARK: What is saved
+
+    /// Folder of the app's data. The simulator keeps it next to that of the test runner.
+    private var container: URL? {
+        let all = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        let folders = (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: nil)) ?? []
+        return folders.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Documents/Media").path) }
+    }
+
+    /// The project saved last.
+    var project: [String: Any] {
+        guard let root = container?.appendingPathComponent("Documents/Projects"),
+              let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return [:] }
+        let files = folders.map { $0.appendingPathComponent("project.json") }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        func date(_ u: URL) -> Date { (try? FileManager.default.attributesOfItem(atPath: u.path)[.modificationDate] as? Date) ?? .distantPast }
+        guard let newest = files.max(by: { date($0) < date($1) }), let data = try? Data(contentsOf: newest) else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    func list(_ key: String) -> [[String: Any]] { project[key] as? [[String: Any]] ?? [] }
+    var clips: [[String: Any]] { list("clips") }
+    func number(_ item: [String: Any]?, _ key: String) -> Double { (item?[key] as? NSNumber)?.doubleValue ?? .nan }
+
+    /// Waits until the saved project fits (it is saved a second and a half after a change).
+    func waitForProject(_ what: String, _ seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line, _ fits: () -> Bool) throws {
+        do {
+            try waitFor(what, seconds, file: file, line: line, fits)
+        } catch {
+            print("UITEST-PROJECT \(name): \(String(describing: project).prefix(3000))")
+            throw error
+        }
+    }
+
+    func waitForParts(_ count: Int, _ seconds: Double = 60, file: StaticString = #filePath, line: UInt = #line) throws {
+        try waitForProject("\(count) parts", seconds, file: file, line: line) { self.clips.count == count }
+    }
+
+    // MARK: Export
+
+    /// Exports with the chosen options and returns a copy of the finished file.
+    func export(_ options: [String] = ["720p"], name: String, seconds: Double = 600) throws -> URL {
+        app.buttons["editor.export"].tap()
+        for o in options { try tap(o) }
+        screenshot("export-options")
+        app.buttons["export.save"].tap()
+        return try finishedFile(name, seconds: seconds)
+    }
+
+    /// Waits for the window with the result and takes the file from it.
+    func finishedFile(_ name: String, seconds: Double) throws -> URL {
+        let end = Date().addingTimeInterval(seconds)
+        while !app.descendants(matching: .any)["result.share"].exists {
+            allowSystemRequests(0.2)
+            if Date() > end {
+                screenshot("export-missing")
+                XCTFail("No finished video after \(Int(seconds)) s")
+                throw NotFound(description: "export")
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        screenshot("result-" + name)
+        let folder = try XCTUnwrap(container?.appendingPathComponent("tmp"))
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("Mariko-") }
+        func date(_ u: URL) -> Date { (try? FileManager.default.attributesOfItem(atPath: u.path)[.modificationDate] as? Date) ?? .distantPast }
+        let file = try XCTUnwrap(files.max { date($0) < date($1) })
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(name + "." + file.pathExtension)
+        try? FileManager.default.removeItem(at: copy)
+        try FileManager.default.copyItem(at: file, to: copy)
+        // Not the button of the panel under this window.
+        let buttons = app.buttons.matching(NSPredicate(format: "label == 'Готово' AND identifier != 'panel.done'"))
+        try waitFor("the button that closes the result") { buttons.firstMatch.exists }
+        buttons.firstMatch.tap()
+        try waitFor("the editor") { !self.app.descendants(matching: .any)["result.share"].exists }
+        return copy
+    }
+
+    // MARK: Pictures
+
+    func screenshot(_ title: String) {
+        shot += 1
+        guard let folder = Self.screensFolder else { return }
+        let test = name.split(whereSeparator: { " ]".contains($0) }).last.map(String.init) ?? "test"
+        let file = URL(fileURLWithPath: folder).appendingPathComponent("\(test)-\(String(format: "%02d", shot))-\(title).png")
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: file)
+    }
+}

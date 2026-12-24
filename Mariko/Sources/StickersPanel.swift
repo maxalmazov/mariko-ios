@@ -101,20 +101,23 @@ struct StickersPanel: View {
             }
         }
         .fileImporter(isPresented: $fileImport, allowedContentTypes: [.image]) { r in
-            guard case .success(let url) = r else { return }
-            let ok = url.startAccessingSecurityScopedResource()
-            defer { if ok { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let d = try Data(contentsOf: url)
-                let ext = url.pathExtension.lowercased() == "gif" ? "gif" : "png"
-                guard let key = StickerStore.saveMine(d, ext: ext) else { throw CocoaError(.fileWriteUnknown) }
-                ed.addSticker(key)
-            } catch {
-                ed.showToast(localized("The picture could not be added: %@", error.localizedDescription))
-            }
+            if case .success(let url) = r { addPicture(from: url) }
         }
         .onAppear(perform: sync)
         .onChange(of: ed.selectedSticker) { _, _ in sync() }
+    }
+
+    private func addPicture(from url: URL) {
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let d = try Data(contentsOf: url)
+            let ext = url.pathExtension.lowercased() == "gif" ? "gif" : "png"
+            guard let key = StickerStore.saveMine(d, ext: ext) else { throw CocoaError(.fileWriteUnknown) }
+            ed.addSticker(key)
+        } catch {
+            ed.showToast(localized("The picture could not be added: %@", error.localizedDescription))
+        }
     }
 
     private func sync() {
@@ -142,7 +145,15 @@ struct StickersPanel: View {
                     } else {
                         Menu {
                             Button(localized("From the gallery")) { picking = true }
-                            Button(localized("From files")) { fileImport = true }
+                            Button(localized("From files")) {
+                                #if DEBUG
+                                if let url = DebugMedia.files(.sticker)?.first {
+                                    addPicture(from: url)
+                                    return
+                                }
+                                #endif
+                                fileImport = true
+                            }
                         } label: {
                             Text(verbatim: "+")
                                 .font(AppFont.semibold(28))

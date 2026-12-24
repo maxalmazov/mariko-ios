@@ -41,6 +41,7 @@ Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same 
 - `Composition.swift`: the timeline as an AVFoundation composition with a custom compositor that fits clips into the output frame and draws subtitles with word highlight; audio tracks, volume and ducking through an audio mix.
 - `AudioFx.swift`: real-time sound processing (gain, clean voice, loudness leveling, bass, brightness) through audio taps, heard in the preview and in the export.
 - `WordMarks.swift`, `KeywordFinder.swift`, `KeywordPanel.swift`: key words with emoji in subtitles. `PictureWindow.swift`: which part of the frame is visible (crop, stabilization, reframe, zoom). `ZoomPoints.swift`, `AutoZoom.swift`, `ZoomPanel.swift`: zoom points of the main video and zoom on phrases. `ChromaPanel.swift`: chroma key with a color picked from the video. See `docs/keywords-and-zoom.md`.
+- `Backdrop.swift`, `BackdropPanel.swift`: what is behind a picture that does not fill the frame (black, the blurred picture, a color). `Dissolve.swift`: the transition where the next part appears through the previous one. See `docs/background-dissolve-and-one-tap.md`.
 - `SubtitleRenderer.swift`: draws subtitles exactly the same way for the preview and the export.
 - `Stickers.swift`, `StickersPanel.swift`: stickers drawn in code (die-cut style), emoji, captions, 18 animated stickers, own pictures and GIFs; keyframe motion and ready-made motions; rendered by the compositor in the export.
 - `Importer.swift`: checks every picked video with AVFoundation (with a timeout). Formats iOS cannot play (AVI, WMV, FLV, MKV, WebM, ProRes variants…) are converted to H.264/AAC MP4 with FFmpegKit (`maitrungduc1410/ffmpeg-kit-spm-min`, LGPL 3.0), with progress. A failed import opens a window with the reason, file details, the step log and a copy button. HDR and Dolby Vision are tone-mapped to SDR BT.709.
@@ -68,6 +69,8 @@ Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same 
 xcodegen generate
 xcodebuild test -project Mariko.xcodeproj -scheme Mariko -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
+
+`MarikoUITests` (XCUITest) runs the app through its real screens: import, editing with fingers, typing, export, minimizing, conversion, projects. The workflow "UI tests" is started by hand and uses a small and a large iPhone simulator; the videos are generated (`MarikoUITests/media.py`) and carry the frame number, so finished files are checked frame by frame. Small copies of the screenshots are printed into the log. The files get in through launch arguments (`DebugMedia.swift`) that exist only in Debug builds. Visual problems found on the way are in `docs/design-notes.md`.
 
 ## Code style
 Code follows the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/): clarity at the point of use, argument labels that read as phrases (`cue.split(afterWord:at:)`, `cue.shifted(by:)`, `SmartCut.removeWords(from:at:count:)`), mutating/non-mutating pairs (`shift(by:)` / `shifted(by:)`), lowerCamelCase functions (`localized(_:)`) and documentation comments on non-obvious APIs.

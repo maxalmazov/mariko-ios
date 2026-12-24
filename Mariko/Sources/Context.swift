@@ -139,9 +139,15 @@ extension Editor {
             still.cropT = seen.minY
             still.cropR = seen.maxX
             still.cropB = seen.maxY
+            if !window.zoom.isEmpty {
+                let plain = window.rect(at: min(source.duration - 0.01, local), frame: CGSize(width: source.dispW, height: source.dispH),
+                                        outputAspect: canvasAspect, isZoomed: false)
+                still.stillCrop = [plain.minX, plain.minY, plain.maxX, plain.maxY].map(Double.init)
+            }
         }
         still.color = source.color
         still.mask = source.mask
+        still.backdrop = source.backdrop
         still.filter = source.filter
         still.filterPct = source.filterPct
         var at = i + 1

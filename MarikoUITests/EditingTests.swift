@@ -1,0 +1,316 @@
+import XCTest
+
+/// Everything that changes the picture and the timeline.
+@MainActor
+final class EditingTests: AppTestCase {
+    func testFirstStartShowsTheIntroduction() throws {
+        launch(isNew: true, files: ["video": ["speech.mp4"]])
+        try waitFor("the introduction") { self.app.buttons["tour.next"].exists }
+        screenshot("tour-1")
+        for _ in 0..<4 { app.buttons["tour.next"].tap() }
+        screenshot("tour-last")
+        app.buttons["tour.next"].tap()
+        try waitFor("the end of the introduction") { !self.app.buttons["tour.next"].exists }
+        screenshot("empty")
+        // A new user's first video: speech is recognized at once, and the better model is offered.
+        try tap("Выбрать видео из галереи")
+        try tap("Из «Файлов»")
+        try waitFor("the offer of the model", 60) { self.app.alerts.firstMatch.exists }
+        screenshot("model-offer")
+        app.alerts.firstMatch.buttons["Отмена"].tap()
+        try waitForParts(1)
+        app.terminate()
+        launch(reset: false)
+        XCTAssertFalse(app.buttons["tour.next"].waitForExistence(timeout: 3), "The introduction is shown once")
+    }
+
+    func testImportPlaySplitDeleteUndo() throws {
+        try launch(with: ["speech.mp4", "second.mp4"])
+        screenshot("imported")
+        try expectPreview(0)
+        // Playback moves the playhead and the picture.
+        app.buttons["Воспроизвести"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+        app.buttons["Пауза"].tap()
+        let t = playhead
+        XCTAssertGreaterThan(t, 0.7)
+        try expectPreview(Int(t * 30), tolerance: 9)
+
+        try seek(to: 2)
+        try expectPreview(Int(playhead * 30))
+        try open("Видео")
+        let whole = number(clips[0], "duration")
+        try tap("Разрезать")
+        try waitForParts(3)
+        XCTAssertEqual(number(clips[0], "duration") + number(clips[1], "duration"), whole, accuracy: 0.001)
+        XCTAssertEqual(number(clips[1], "srcStart"), number(clips[0], "duration"), accuracy: 0.001)
+        screenshot("split")
+        try tap("Удалить")
+        try waitForParts(2)
+        // The part under the playhead is gone: the next one starts there.
+        try expectPreview(0, tolerance: 8)
+        app.buttons["Отменить"].tap()
+        try waitForParts(3)
+        app.buttons["Отменить"].tap()
+        try waitForParts(2)
+        XCTAssertEqual(number(clips[0], "duration"), whole, accuracy: 0.001)
+        app.buttons["Повторить"].tap()
+        try waitForParts(3)
+        screenshot("redone")
+    }
+
+    func testSpeedAndCurve() throws {
+        try launch(with: ["second.mp4"])
+        let length = number(clips[0], "duration")
+        try open("Видео")
+        try tap("Скорость")
+        screenshot("speed-list")
+        try tap("2×")
+        try waitForProject("double speed") { abs(self.number(self.clips.first, "duration") - length / 2) < 0.02 }
+        try seek(to: 1)
+        try expectPreview(Int(playhead * 60), tolerance: 7)
+        try tap("Скорость")
+        try tap("Кривая скорости")
+        try tap("Монтаж")
+        screenshot("speed-curve")
+        try waitForProject("a speed curve") { (self.clips.first?["speedCurve"] as? [Any])?.count ?? 0 >= 2 }
+        try tap("Закрыть")
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the curve") { (self.clips.first?["speedCurve"] as? [Any])?.isEmpty ?? true }
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the speed") { abs(self.number(self.clips.first, "duration") - length) < 0.02 }
+    }
+
+    func testCropFiltersAndColor() throws {
+        try launch(with: ["second.mp4"])
+        try open("Видео")
+        try tap("Кадр")
+        try tap("1:1")
+        screenshot("crop")
+        try tap("Готово")
+        try waitForProject("a square crop") {
+            let c = self.clips.first
+            return abs((self.number(c, "cropR") - self.number(c, "cropL")) * 1280 - (self.number(c, "cropB") - self.number(c, "cropT")) * 720) < 4
+        }
+        screenshot("cropped")
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the crop") { self.number(self.clips.first, "cropL") == 0 }
+
+        try open("Фильтры")
+        try tap("Ч/Б")
+        try waitForProject("a filter") { self.number(self.clips.first, "filter") > 0 }
+        try waitFor("the black and white preview", 10) {
+            guard let image = self.stage.screenshot().image.cgImage, let grey = Pixels(image) else { return false }
+            return stride(from: 0.1, to: 0.9, by: 0.1).allSatisfy {
+                let c = grey.color(at: CGPoint(x: $0, y: 0.25))
+                return max(c.r, c.g, c.b) - min(c.r, c.g, c.b) < 14
+            }
+        }
+        screenshot("black-and-white")
+        app.buttons["Отменить"].tap()
+
+        try openMore("Цвет")
+        let before = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).brightness(at: CGPoint(x: 0.5, y: 0.2))
+        try setSlider("Экспозиция", to: 0.9)
+        try waitForProject("the exposure") { self.number(self.clips.first?["color"] as? [String: Any], "exposure") > 0.8 }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let after = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).brightness(at: CGPoint(x: 0.5, y: 0.2))
+        XCTAssertGreaterThan(after, before + 20)
+        screenshot("color")
+        try tap("Закрыть")
+    }
+
+    func testMaskByFinger() throws {
+        try launch(with: ["second.mp4"])
+        try openMore("Маска")
+        try tap("Прямоугольник")
+        try waitForProject("a mask") { self.number(self.clips.first?["mask"] as? [String: Any], "kind") == 1 }
+        let s = stage
+        let middle = s.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)), withVelocity: 200, thenHoldForDuration: 0.1)
+        try waitForProject("a moved mask") { self.number(self.clips.first?["mask"] as? [String: Any], "cx") < 0.42 }
+        screenshot("mask-moved")
+        let w = number(clips[0]["mask"] as? [String: Any], "w")
+        s.pinch(withScale: 0.6, velocity: -1)
+        try waitForProject("a smaller mask") { self.number(self.clips.first?["mask"] as? [String: Any], "w") < w * 0.92 }
+        screenshot("mask-pinched")
+        try tap("Закрыть")
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the pinch") { abs(self.number(self.clips.first?["mask"] as? [String: Any], "w") - w) < 0.001 }
+    }
+
+    func testZoomByFinger() throws {
+        try launch(with: ["second.mp4"])
+        try seek(to: 1)
+        try openMore("Приближение")
+        screenshot("zoom-open")
+        stage.pinch(withScale: 1.8, velocity: 1)
+        try waitForProject("a zoom point") { (self.clips.first?["zoomKeys"] as? [Any])?.count == 1 }
+        let key = (clips[0]["zoomKeys"] as? [[String: Any]])?.first
+        XCTAssertGreaterThan(number(key, "zoom"), 1.1)
+        screenshot("zoomed")
+        let s = stage
+        s.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)), withVelocity: 200, thenHoldForDuration: 0.1)
+        try waitForProject("a moved zoom") {
+            self.number((self.clips.first?["zoomKeys"] as? [[String: Any]])?.first, "cx") < self.number(key, "cx") - 0.02
+        }
+        try tap("Закрыть")
+        app.buttons["Отменить"].tap()
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the zoom") { (self.clips.first?["zoomKeys"] as? [Any])?.isEmpty ?? true }
+    }
+
+    func testFreezeFrameAndPhoto() throws {
+        try launch(with: ["second.mp4"], files: ["photo": ["photo.jpg"]])
+        try seek(to: 2)
+        let shown = Int(playhead * 30)
+        try openMore("Стоп-кадр")
+        try waitForParts(3)
+        XCTAssertEqual(clips[1]["isPhoto"] as? Bool, true)
+        try expectPreview(shown)
+        screenshot("freeze")
+        try seek(to: playhead + 1)
+        try expectPreview(shown)
+        try open("Видео")
+        try tap("Добавить фото из Файлов")
+        try waitForParts(4)
+        screenshot("photo")
+        // The photo is turned by its orientation tag: red is at the top left.
+        let c = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: CGPoint(x: 0.3, y: 0.3))
+        XCTAssertGreaterThan(c.r, c.g + 60)
+        XCTAssertGreaterThan(c.r, c.b + 60)
+    }
+
+    func testWindowWithChromaKey() throws {
+        try launch(with: ["second.mp4"], files: ["overlay": ["green.mp4"]])
+        try open("Наложение")
+        try tap("Добавить видео из галереи")
+        try tap("Из «Файлов»")
+        try waitForProject("a window", 60) { self.list("overlays").count == 1 }
+        screenshot("window")
+        let o = list("overlays")[0]
+        // A corner of the window is green until the key is on.
+        let w = number(o, "scale"), corner = CGPoint(x: number(o, "cx") - w * 0.35, y: number(o, "cy"))
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let green = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: corner)
+        XCTAssertGreaterThan(green.g, green.r + 60)
+        try tap("Хромакей")
+        try tap("Убрать цвет фона")
+        try waitForProject("the key") { (self.list("overlays").first?["chroma"] as? [String: Any])?["on"] as? Bool == true }
+        try tap("Выбрать цвет на видео")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        screenshot("picking")
+        stage.coordinate(withNormalizedOffset: CGVector(dx: corner.x, dy: corner.y)).tap()
+        try waitForProject("the picked color") {
+            let c = Int(self.number((self.list("overlays").first?["chroma"] as? [String: Any]), "color"))
+            return c != 0x00B140 && (c >> 8) & 0xFF > 120
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        screenshot("keyed")
+        let keyed = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: corner)
+        XCTAssertLessThan(keyed.g - keyed.r, 60, "The green of the window is still there")
+        try tap("Закрыть")
+    }
+
+    func testTitleStickerAndUndo() throws {
+        try launch(with: ["second.mp4"], files: ["sticker": ["anim.gif"]])
+        try open("Текст")
+        try tap("Добавить текст")
+        try waitForProject("a title") { self.list("titles").count == 1 }
+        screenshot("title")
+        try open("Стикеры")
+        try tap("Мои / GIF")
+        try tap("+")
+        try tap("Из «Файлов»")
+        try waitForProject("a sticker") { self.list("stickers").count == 1 }
+        screenshot("sticker")
+        let x = number(list("stickers")[0], "cx")
+        let s = stage
+        s.coordinate(withNormalizedOffset: CGVector(dx: x, dy: number(list("stickers")[0], "cy")))
+            .press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: x - 0.2, dy: 0.25)), withVelocity: 200, thenHoldForDuration: 0.1)
+        try waitForProject("a moved sticker") { self.number(self.list("stickers").first, "cx") < x - 0.1 }
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the move") { abs(self.number(self.list("stickers").first, "cx") - x) < 0.001 }
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the sticker") { self.list("stickers").isEmpty }
+    }
+
+    func testStabilization() throws {
+        try launch(with: ["shaky.mp4"])
+        try openMore("Стабилизация")
+        screenshot("stabilization")
+        app.buttons.matching(NSPredicate(format: "label == 'Стабилизация'")).allElementsBoundByIndex.last?.tap()
+        try waitForProject("the correction", 240) { (self.clips.first?["stabilization"] as? [Any])?.count ?? 0 > 20 }
+        let keys = clips[0]["stabilization"] as? [[String: Any]] ?? []
+        let largest = keys.map { max(abs(number($0, "dx")), abs(number($0, "dy"))) }.max() ?? 0
+        // The video shakes by 16 of 1280 and 12 of 720 pixels.
+        XCTAssertGreaterThan(largest, 0.005)
+        XCTAssertLessThan(largest, 0.05)
+        screenshot("stabilized")
+    }
+
+    func testFacesInVerticalFrame() throws {
+        try launch(with: ["face.mp4"])
+        try openMore("Авто-кадр 9:16")
+        try tap("Найти лица")
+        try waitForProject("a path", 240) { (self.clips.first?["reframe"] as? [Any])?.isEmpty == false }
+        XCTAssertEqual(number(project, "aspectIdx"), 1)
+        let found = (clips[0]["faces"] as? [[String: Any]] ?? []).contains { !(($0["faces"] as? [Any]) ?? []).isEmpty }
+        print("UITEST faces found on the simulator: \(found)")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        screenshot("reframe")
+    }
+
+    func testBackgroundAndDissolve() async throws {
+        try launch(with: ["second.mp4", "speech.mp4"])
+        let whole = number(clips[0], "duration") + number(clips[1], "duration")
+        try tap("Формат")
+        try tap("9:16")
+        try waitForProject("the vertical format") { self.number(self.project, "aspectIdx") == 1 }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        func bar() throws -> (r: Int, g: Int, b: Int) {
+            let c = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: CGPoint(x: 0.5, y: 0.1))
+            return (Int(c.r), Int(c.g), Int(c.b))
+        }
+        XCTAssertLessThan(try bar().r + bar().g + bar().b, 24, "A project starts with black bars")
+        try openMore("Фон")
+        try tap("Размытый")
+        try waitForProject("the blurred background") { (self.project["backdrop"] as? [String: Any])?["kind"] as? String == "blur" }
+        try waitFor("the blurred bars", 10) { ((try? bar()).map { $0.r + $0.g + $0.b } ?? 0) > 90 }
+        screenshot("blurred")
+        try setSlider("Сила размытия", to: 1)
+        try waitForProject("the strength") { self.number(self.project["backdrop"] as? [String: Any], "strength") > 0.9 }
+        try tap("Закрыть")
+
+        // The second part appears through the first one.
+        try seek(to: number(clips[0], "duration") + 0.5)
+        try openMore("Переход")
+        try tap("Наплыв")
+        try tap("0,8 с")
+        try waitForProject("the dissolve") { self.number(self.clips.last, "trans") == 5 }
+        XCTAssertEqual(number(clips[0], "duration") + number(clips[1], "duration"), whole, accuracy: 0.001)
+        // In its middle the preview still draws a full frame.
+        try seek(to: number(clips[0], "duration") - 0.05)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertGreaterThan(try bar().r + bar().g + bar().b, 60)
+        screenshot("dissolve")
+
+        // A color for this part only.
+        try openMore("Фон")
+        try tap("Только для этой части")
+        try tap("Цвет")
+        try waitForProject("the own background") { (self.clips.first?["backdrop"] as? [String: Any])?["kind"] as? String == "color" }
+        XCTAssertEqual((project["backdrop"] as? [String: Any])?["kind"] as? String, "blur")
+        screenshot("own-color")
+        try tap("Закрыть")
+
+        let v = try await FinishedVideo.read(try export(["720p", "30 к/с", "H.264"], name: "dissolve"), picture: FrameCode.inVerticalFrame)
+        XCTAssertEqual(v.duration, whole, accuracy: 0.1)
+        // Outside the transition every frame of both files is at its place.
+        let cut = Int((number(clips[0], "duration") * 30).rounded())
+        for i in stride(from: 0, to: min(v.codes.count, cut + 60), by: 1) where abs(i - cut) > 13 {
+            XCTAssertEqual(v.codes[i], i < cut ? i : i - cut, "frame \(i)")
+        }
+    }
+}

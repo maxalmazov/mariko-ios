@@ -68,6 +68,22 @@ struct TitleModelTests {
         #expect(p.titles.isEmpty)
     }
 
+    @MainActor @Test func anUnchangedTitleAddsNoUndoStep() {
+        let ed = Editor()
+        ed.project = TestMedia.project(file: "a.mov", duration: 4)
+        ed.addTitle()
+        ed.updateTitle { $0.anim = $0.anim + 0 }
+        let text = ed.project.titles[0].text
+        ed.updateTitle { $0.text = text }
+        ed.undo()
+        #expect(ed.project.titles.isEmpty && !ed.canUndo)
+        ed.redo()
+        ed.selectedTitle = ed.project.titles.first?.id
+        ed.updateTitle { $0.text = "new" }
+        ed.undo()
+        #expect(ed.project.titles.first?.text == text)
+    }
+
     @Test func titlesDoNotRebuildThePlayer() {
         var p = Project(name: "P")
         let a = p.compositionSignature()

@@ -113,7 +113,7 @@ jobs:
             test-without-building 2>&1 | tee test.log | grep -E "(✔ Test run|✘|Test run|error:|\*\* TEST)" || true
           echo "Tests: $(( $(date +%s) - start )) s"
           # Results of the segment experiment (see docs/ease-of-use.md).
-          grep -E "^SEGMENTS|^KEYWORDS|✔ Test (joinedSegments|aSeparateSubtitleTrack)" test.log || true
+          grep -E "^SEGMENTS|DISSOLVE|BACKDROP|^KEYWORDS|✔ Test (joinedSegments|aSeparateSubtitleTrack)" test.log || true
           grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*\|\*\* TEST SUCCEEDED \*\*" test.log
 
       - uses: actions/upload-artifact@v4
@@ -212,6 +212,8 @@ jobs:
           plutil -lint verify/Payload/Mariko.app/Info.plist
           plutil -p verify/Payload/Mariko.app/Info.plist
           lipo -info verify/Payload/Mariko.app/Mariko
+          # The way in for test files exists in Debug builds only.
+          if grep -aq "uitest-" verify/Payload/Mariko.app/Mariko; then echo "Test hooks in the released app"; exit 1; fi
           test "$(plutil -extract CFBundleShortVersionString raw verify/Payload/Mariko.app/Info.plist)" = "${{ steps.version.outputs.version }}"
 
       - uses: actions/upload-artifact@v4

@@ -20,7 +20,7 @@ struct VideoPanel: View {
     @State private var transcriptOpen = false
 
     private enum ClipEffect: String, Identifiable {
-        case color, mask, stabilize, zoom
+        case color, mask, stabilize, zoom, backdrop
         var id: String { rawValue }
     }
 
@@ -67,6 +67,7 @@ struct VideoPanel: View {
             case .mask: MaskSheet(ed: ed, target: .clip)
             case .stabilize: StabilizeSheet(ed: ed)
             case .zoom: ZoomSheet(ed: ed)
+            case .backdrop: BackdropSheet(ed: ed)
             }
         }
         .onChange(of: photoItems) { _, items in
@@ -88,7 +89,15 @@ struct VideoPanel: View {
                 ChipLabel(icon: "ic_add", label: localized("Add photo"))
             }
             .accessibilityLabel(localized("Add photos from the gallery"))
-            ActionChip(icon: "ic_list", label: localized("Photo from Files")) { photoFilesOpen = true }
+            ActionChip(icon: "ic_list", label: localized("Photo from Files")) {
+                #if DEBUG
+                if let urls = DebugMedia.files(.photo) {
+                    ed.addPhotoFiles(urls)
+                    return
+                }
+                #endif
+                photoFilesOpen = true
+            }
                 .accessibilityLabel(localized("Add photos from Files"))
         }
     }
@@ -133,6 +142,7 @@ struct VideoPanel: View {
         case .delete: return make("ic_delete", localized("Delete"), danger: true) { ed.deleteClip() }
         case .color: return make("ic_filter", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color }
         case .mask: return make("ic_crop", localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask }
+        case .backdrop: return make("ic_overlay", localized(ed.project.backdrop(of: c).kind == .black ? "Background" : "Background: on")) { effect = .backdrop }
         case .stabilize: return make("ic_video", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { effect = .stabilize }
         case .zoom: return make("ic_add", localized(c.zoomKeys.isEmpty ? "Zoom the picture" : "Zoom: on")) { effect = .zoom }
         case .reframe: return make("ic_crop", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true }
@@ -145,12 +155,14 @@ struct VideoPanel: View {
         case .freeze: return make("ic_pause", localized("Freeze frame")) { ed.freezeFrame() }
         case .transition:
             let title = i == 0 ? localized("Appearance") : localized("Transition before the part")
-            return make("ic_video", c.trans == 0 ? localized("Transition") : localized(Transitions.names[c.trans])) { transitionSheet(c, title: title) }
+            return make("ic_video", localized(c.trans == 0 ? "Transition" : Transitions.names[safe: c.trans] ?? "Transition")) { transitionSheet(c, title: title, isFirst: i == 0) }
         }
     }
 
-    private func transitionSheet(_ c: Clip, title: String) {
-        ed.sheet = ActionSheetContent(title: title, actions: Transitions.names.indices.map { k in
+    private func transitionSheet(_ c: Clip, title: String, isFirst: Bool) {
+        // Before the first part there is no picture to dissolve from.
+        let modes = Transitions.names.indices.filter { !isFirst || $0 != Dissolve.mode }
+        ed.sheet = ActionSheetContent(title: title, actions: modes.map { k in
             SheetAction(icon: "ic_video", title: localized(Transitions.names[k]), selected: k == c.trans) {
                 if k == 0 {
                     ed.setTransition(0)
