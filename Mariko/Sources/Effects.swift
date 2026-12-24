@@ -79,8 +79,16 @@ struct ColorAdjust: Codable, Equatable, Sendable {
 // MARK: - Chroma key
 
 /// Green (or any color) screen removal for windows.
+///
+/// With `color` set, the formulas are those of `Keying.java` on Android: the distance between colors is
+/// measured without brightness, and what is close to the removed color loses its tint ("spill"). Projects
+/// saved before have only a hue and look as they did.
 struct ChromaKey: Codable, Equatable, Sendable {
     var on = false
+    /// The removed color, 0xRRGGBB; nil: `hue` is used.
+    var color: UInt32?
+    /// 0...1: how much of the tint is taken from the edges.
+    var spill = 0.8
     /// Hue of the removed color, degrees (120: green, 240: blue).
     var hue = 120.0
     /// 0...1: how far from the hue a color is still removed.
@@ -93,12 +101,49 @@ struct ChromaKey: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? false
+        color = try c.decodeIfPresent(UInt32.self, forKey: .color)
+        spill = try c.decodeIfPresent(Double.self, forKey: .spill) ?? 0.8
         hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 120
         tolerance = try c.decodeIfPresent(Double.self, forKey: .tolerance) ?? 0.25
         softness = try c.decodeIfPresent(Double.self, forKey: .softness) ?? 0.1
     }
 
-    /// Opacity kept for an RGB color (0...1 each).
+    static let green: UInt32 = 0x00B140
+    static let blue: UInt32 = 0x0047BB
+
+    /// Removes `color` with the settings Android starts with. Another color keeps the settings already made.
+    mutating func pick(_ color: UInt32) {
+        if self.color == nil {
+            tolerance = 0.4
+            softness = 0.1
+            spill = 0.8
+        }
+        self.color = color & 0xFFFFFF
+    }
+
+    /// Color without brightness (Cb and Cr).
+    private static func chroma(_ r: Double, _ g: Double, _ b: Double) -> (cb: Double, cr: Double) {
+        (-0.168736 * r - 0.331264 * g + 0.5 * b, 0.5 * r - 0.418688 * g - 0.081312 * b)
+    }
+
+    private static func smoothstep(_ lo: Double, _ hi: Double, _ x: Double) -> Double {
+        let t = min(1, max(0, (x - lo) / (hi - lo)))
+        return t * t * (3 - 2 * t)
+    }
+
+    /// The color (0...1 each) without the tint of the background, and its opacity.
+    func keyed(r: Double, g: Double, b: Double) -> (r: Double, g: Double, b: Double, a: Double) {
+        guard let color else { return (r, g, b, alpha(r: r, g: g, b: b)) }
+        let key = Self.chroma(Double((color >> 16) & 0xFF) / 255, Double((color >> 8) & 0xFF) / 255, Double(color & 0xFF) / 255)
+        let own = Self.chroma(r, g, b)
+        let distance = hypot(own.cb - key.cb, own.cr - key.cr)
+        let near = min(1, max(0, tolerance)) * 0.4, soft = min(1, max(0, softness)) * 0.3 + 0.005
+        let tint = (1 - Self.smoothstep(near, near + soft + 0.15, distance)) * min(1, max(0, spill))
+        let grey = 0.299 * r + 0.587 * g + 0.114 * b
+        return (r + (grey - r) * tint, g + (grey - g) * tint, b + (grey - b) * tint, Self.smoothstep(near, near + soft, distance))
+    }
+
+    /// Opacity kept for an RGB color (0...1 each) by hue.
     func alpha(r: Double, g: Double, b: Double) -> Double {
         let mx = max(r, g, b), mn = min(r, g, b)
         let sat = mx > 0 ? (mx - mn) / mx : 0
@@ -134,8 +179,8 @@ struct ChromaKey: Codable, Equatable, Sendable {
             for gi in 0..<n {
                 for ri in 0..<n {
                     let r = Double(ri) / Double(n - 1), g = Double(gi) / Double(n - 1), b = Double(bi) / Double(n - 1)
-                    let a = alpha(r: r, g: g, b: b)
-                    values[i] = Float(r * a); values[i + 1] = Float(g * a); values[i + 2] = Float(b * a); values[i + 3] = Float(a)
+                    let k = keyed(r: r, g: g, b: b)
+                    values[i] = Float(k.r * k.a); values[i + 1] = Float(k.g * k.a); values[i + 2] = Float(k.b * k.a); values[i + 3] = Float(k.a)
                     i += 4
                 }
             }

@@ -40,7 +40,7 @@ struct TimelineView: View {
     @State private var dragTime: Double?
 
     private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, moveTitle, titleTrimStart, titleTrimEnd, overlayTrimStart, overlayTrimEnd,
-                                  audioTrimStart, audioTrimEnd, reorderClip, moveCue }
+                                  audioTrimStart, audioTrimEnd, reorderClip, moveCue, moveZoomKey }
 
     private static let music = Color(argb: 0xFF1F7A6B)
     private static let voice = Color(argb: 0xFFE5484D)
@@ -315,6 +315,21 @@ struct TimelineView: View {
                              color: .white.opacity(gain > 0 ? 0.6 : 0.2)) { x in
                         map.source(local: Double(x - x0) / pxPerSec)
                     }
+                }
+                for point in c.visibleZoomKeys {
+                    // Zoom points: diamonds along the top; a hollow one was set by auto zoom.
+                    let px = x0 + CGFloat(point.local * pxPerSec)
+                    guard px > -10, px < w + 10 else { continue }
+                    let side: CGFloat = ed.isEditingZoom && n == ed.selectedClipIndex ? 7 : 5
+                    let diamond = Path { p in
+                        p.move(to: CGPoint(x: px, y: r.minY + 9 - side))
+                        p.addLine(to: CGPoint(x: px + side, y: r.minY + 9))
+                        p.addLine(to: CGPoint(x: px, y: r.minY + 9 + side))
+                        p.addLine(to: CGPoint(x: px - side, y: r.minY + 9))
+                        p.closeSubpath()
+                    }
+                    layer.fill(diamond, with: .color(point.key.isAutomatic ? .black.opacity(0.6) : Theme.accent))
+                    layer.stroke(diamond, with: .color(point.key.isAutomatic ? Theme.accent : .white), lineWidth: 1.5)
                 }
                 if !c.volumeKeys.isEmpty {
                     // Volume line of the points, over the lower half where the sound is drawn.
@@ -747,6 +762,11 @@ struct TimelineView: View {
                     reorderX = v.location.x
                     let t = timeAt(v.location.x, w)
                     reorderTarget = t <= 0 ? 0 : (ed.clipIndex(at: t) ?? reorderFrom)
+                case .moveZoomKey:
+                    guard var c = trimOrig else { break }
+                    c.moveZoomKey(at: trackIndex, to: trackStart + dt)
+                    ed.showZoom(of: c, at: trimIndex)
+                    if let moved = c.visibleZoomKeys.first(where: { $0.index == trackIndex }) { dragTime = ed.offset(of: trimIndex) + moved.local }
                 case .moveCue:
                     if let m = cueMove { ed.moveCue(owner: m.owner, original: m.cue, by: dt, within: m.bounds) }
                 case .overlayTrimStart, .overlayTrimEnd:
@@ -800,6 +820,10 @@ struct TimelineView: View {
                 case .audioTrimStart, .audioTrimEnd: ed.clipsChanged()
                 case .reorderClip: ed.moveClip(from: reorderFrom, to: reorderTarget)
                 case .moveCue: ed.scheduleAutosave()
+                case .moveZoomKey:
+                    if let original = trimOrig { ed.finishZoom(from: original) }
+                    // A tap without moving goes to the point.
+                    if abs(v.translation.width) < 6 { ed.seekToZoomKey(at: trackStart) }
                 case .overlayTrimStart, .overlayTrimEnd:
                     if let o = ed.project.overlays[safe: trackIndex] {
                         ed.pos = mode == .overlayTrimStart ? o.start + 0.001 : max(o.start, o.end - 0.15)
@@ -864,6 +888,19 @@ struct TimelineView: View {
 
     private func begin(at p: CGPoint, w: CGFloat) {
         mode = .pending
+        if ed.isEditingZoom, let i = ed.selectedClipIndex, p.y > clipY - 8, p.y < clipY + clipH + 8 {
+            let clip = ed.project.clips[i], x0 = xOf(ed.offset(of: i), w)
+            func distance(_ local: Double) -> CGFloat { abs(x0 + CGFloat(local * pxPerSec) - p.x) }
+            if let point = clip.visibleZoomKeys.min(by: { distance($0.local) < distance($1.local) }), distance(point.local) < 20 {
+                mode = .moveZoomKey
+                ed.pause()
+                trimIndex = i
+                trimOrig = clip
+                trackIndex = point.index
+                trackStart = point.local
+                return
+            }
+        }
         if ed.panel == .video, let i = ed.selectedClipIndex, p.y > clipY - 8, p.y < clipY + clipH + 8 {
             let x0 = xOf(ed.offset(of: i), w), x1 = xOf(ed.offset(of: i) + ed.project.clips[i].duration, w)
             if abs(p.x - x0) < 20 || abs(p.x - x1) < 20 {

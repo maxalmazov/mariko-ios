@@ -73,6 +73,8 @@ struct ScreenshotTests {
                         (title: g.group.title, actions: g.actions.map { ContextAction(id: $0.rawValue, icon: "ic_cut", label: $0.rawValue) {} })
                     }), name: "more-\(sn)-theme\(t)", size: size)
                     save(TourCard(ed: ed, index: 0), name: "tour-\(sn)-theme\(t)", size: size)
+                    ed.project.clips[0].zoomKeys = [ZoomKey(t: 0, zoom: 1), ZoomKey(t: 1, zoom: 1.4)]
+                    save(ZoomSheet(ed: ed), name: "zoom-\(sn)-theme\(t)", size: size)
                     save(ProjectsView(ed: ed), name: "projects-\(sn)-theme\(t)", size: size)
                     save(TimelineOptionsSheet(ed: ed), name: "timeline-options-\(sn)-theme\(t)", size: size)
                 }

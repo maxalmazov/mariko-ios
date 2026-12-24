@@ -14,7 +14,7 @@ struct LocalizationTests {
     }
 
     @Test func guideAndLicenseAreBundled() {
-        #expect(AppInfo.guide.count == 21)
+        #expect(AppInfo.guide.count == 22)
         #expect(AppInfo.license.contains("FFmpeg"))
     }
 
