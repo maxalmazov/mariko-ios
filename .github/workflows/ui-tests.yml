@@ -87,6 +87,7 @@ jobs:
       fail-fast: false
       matrix:
         device: [small, large]
+        part: [picture, rest]
     steps:
       - uses: actions/checkout@v4
 
@@ -97,24 +98,31 @@ jobs:
         run: |
           [ -n "$ONLY" ] || ONLY="EditingTests SpeechAndSoundTests ExportAndProjectTests"
           args=""
-          for t in $ONLY; do args="$args -only-testing:MarikoUITests/$t"; done
+          for t in $ONLY; do
+            case "$t" in EditingTests*) part=picture;; *) part=rest;; esac
+            [ "$part" != "${{ matrix.part }}" ] || args="$args -only-testing:MarikoUITests/$t"
+          done
           echo "args=$args" >> "$GITHUB_OUTPUT"
           echo "Tests: $args"
 
       - uses: actions/download-artifact@v4
+        if: steps.choose.outputs.args != ''
         with:
           name: ui-media
           path: ui-media
 
       - uses: actions/download-artifact@v4
+        if: steps.choose.outputs.args != ''
         with:
           name: ui-products
 
       - uses: maxim-lobanov/setup-xcode@v1
+        if: steps.choose.outputs.args != ''
         with:
           xcode-version: latest-stable
 
       - name: Start the simulator
+        if: steps.choose.outputs.args != ''
         run: |
           # The keyboard on the screen, not that of the Mac.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
@@ -131,18 +139,18 @@ jobs:
           PY
           )
           echo "UDID=$udid" >> "$GITHUB_ENV"
-          nohup xcrun simctl boot "$udid" > sim.log 2>&1 &
 
       - name: Run
+        if: steps.choose.outputs.args != ''
         run: |
-          xcrun simctl bootstatus "$UDID" -b > /dev/null || xcrun simctl bootstatus "$UDID" > /dev/null
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
           tar -xzf products.tgz
           xcrun simctl install "$UDID" Products/Debug-iphonesimulator/Mariko.app
           for s in photos-add microphone; do xcrun simctl privacy "$UDID" grant $s com.mtarasyuk.mariko || true; done
           mkdir -p screens
           export TEST_RUNNER_SCREENS_DIR="$PWD/screens" TEST_RUNNER_MEDIA_DIR="$PWD/ui-media"
           xcodebuild test-without-building -xctestrun Products/*.xctestrun -destination "id=$UDID" \
-            ${{ steps.choose.outputs.args }} > ui.log 2>&1 || true
+            ${{ steps.choose.outputs.args }} 2>&1 | tee ui.log | grep --line-buffered -E "^Test Case .*(passed|failed|skipped)|: error:|^CRASH" | cut -c1-400 || true
           echo "=== RESULTS ${{ matrix.device }}"
           grep -E "^Test Case .*(passed|failed|skipped)|error:|^UITEST|Executed [0-9]+ test" ui.log | sort | uniq | cut -c1-1200 | head -400
           awk '/^UITEST-TREE/{n=150} n-->0' ui.log | cut -c1-220 | head -900
@@ -151,15 +159,15 @@ jobs:
           grep -qE "\*\* TEST EXECUTE SUCCEEDED \*\*" ui.log
 
       - name: Show the screenshots in the log
-        if: always()
+        if: always() && steps.choose.outputs.args != ''
         run: |
           pip3 install -q --break-system-packages pillow || pip3 install -q pillow
           python3 MarikoUITests/contact_sheets.py screens "${{ matrix.device }}"
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.choose.outputs.args != ''
         with:
-          name: ui-${{ matrix.device }}
+          name: ui-${{ matrix.device }}-${{ matrix.part }}
           path: |
             screens
             ui.log

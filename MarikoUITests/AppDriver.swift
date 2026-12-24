@@ -109,7 +109,7 @@ class AppTestCase: XCTestCase {
     func reveal(_ e: XCUIElement, _ label: String, file: StaticString = #filePath, line: UInt = #line) throws {
         for step in 0..<24 {
             if e.exists, e.isHittable, isClear(e) { return }
-            let below = e.exists ? e.frame.midY > app.frame.height * 0.6 : step < 14
+            let below = e.exists ? e.frame.midY > visibleTop : step < 14
             if e.exists, e.frame.midX < 0 || e.frame.midX > app.frame.width {
                 let y = min(max(e.frame.midY, 60), app.frame.height - 60) / app.frame.height
                 drag(from: CGVector(dx: e.frame.midX > 0 ? 0.8 : 0.2, dy: y), to: CGVector(dx: e.frame.midX > 0 ? 0.3 : 0.7, dy: y))
@@ -124,12 +124,26 @@ class AppTestCase: XCTestCase {
 
     /// Scrolls what is open by about a tenth of the screen. The column changes: a slider or a row under the finger may take a drag.
     private func scroll(_ step: Int, isDown: Bool) {
+        // A half-high window grows only after a long pull, and its list scrolls only then.
+        if isSheetOpen, isDown, step == 0 { drag(from: CGVector(dx: 0.5, dy: 0.9), to: CGVector(dx: 0.5, dy: 0.25)) }
         let x = [0.35, 0.65, 0.22, 0.8][step % 4], low = scrollable + 0.05, high = scrollable - 0.06
         drag(from: CGVector(dx: x, dy: isDown ? low : high), to: CGVector(dx: x, dy: isDown ? high : low))
     }
 
     /// Height where a finger scrolls what is open: the tool panel at the bottom, or the export window above its buttons.
-    private var scrollable: Double { app.buttons["export.save"].exists ? 0.5 : 0.8 }
+    private var scrollable: Double { app.buttons["export.save"].exists ? 0.5 : isSheetOpen ? 0.7 : 0.8 }
+
+    /// A window over the editor: the buttons of the top bar cannot be touched.
+    private var isSheetOpen: Bool {
+        let top = app.buttons["editor.projects"]
+        return !(top.exists && top.isHittable) && !app.buttons["export.save"].exists
+    }
+
+    /// Upper edge of what scrolls: elements above it have been scrolled away.
+    private var visibleTop: Double {
+        let done = app.buttons["panel.done"]
+        return !isSheetOpen && done.exists ? done.frame.maxY : app.frame.height * 0.3
+    }
 
     /// Not hidden behind the tool tabs at the bottom.
     private func isClear(_ e: XCUIElement) -> Bool {

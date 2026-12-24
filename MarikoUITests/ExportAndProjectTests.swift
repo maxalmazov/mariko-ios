@@ -73,7 +73,7 @@ final class ExportAndProjectTests: AppTestCase {
         app.buttons["export.save"].tap()
         // Segments are ten seconds long: at least one is ready.
         try waitFor("the first segments", 600) {
-            let done = self.app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '%%'")).allElementsBoundByIndex
+            let done = self.app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "%")).allElementsBoundByIndex
                 .compactMap { Int($0.label.dropLast()) }.max() ?? 0
             return done >= 15
         }
