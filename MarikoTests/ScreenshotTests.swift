@@ -34,7 +34,8 @@ struct ScreenshotTests {
         let ed = Editor()
         var p = TestMedia.project(file: "a.mp4", duration: 8)
         p.name = "A rather long project name that should be cut off neatly"
-        p.clips[0].cues = [Cue(start: 0.5, end: 2, text: "hello there", wordStarts: [0.5, 1.1]),
+        p.clips[0].cues = [Cue(start: 0.5, end: 2, text: "hello there", wordStarts: [0.5, 1.1],
+                               marks: [WordMark(word: 1, emoji: "\u{1F525}")]),
                            Cue(start: 3, end: 4.5, text: "umm second line", wordStarts: [3, 3.5, 4])]
         var photo = PhotoImporter.makeClip(file: "p.jpg", name: "P", size: CGSize(width: 400, height: 300))
         photo.duration = 3

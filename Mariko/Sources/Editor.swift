@@ -865,7 +865,7 @@ final class Editor: ObservableObject {
     func updateCueText(_ text: String) {
         guard let r = activeCue else { return }
         var q = cue(r)
-        q.text = text
+        q.setText(text)
         setCue(r, q)
         scheduleAutosave()
     }
@@ -1015,13 +1015,13 @@ final class Editor: ObservableObject {
         var k = 0
         for ci in project.clips.indices {
             for qi in project.clips[ci].cues.indices where k < lines.count {
-                project.clips[ci].cues[qi].text = lines[k]
+                project.clips[ci].cues[qi].setText(lines[k])
                 k += 1
             }
         }
         for ai in project.audios.indices {
             for qi in project.audios[ai].cues.indices where k < lines.count {
-                project.audios[ai].cues[qi].text = lines[k]
+                project.audios[ai].cues[qi].setText(lines[k])
                 k += 1
             }
         }
@@ -1086,7 +1086,7 @@ final class Editor: ObservableObject {
                     report.message(tag + msg)
                     report.fraction((Double(n) + f) / Double(todo.count))
                 }
-                results[clip.id] = cues
+                results[clip.id] = cues.keepingMarks(of: clip.cues)
             }
             let found = results
             await MainActor.run {
@@ -1221,7 +1221,7 @@ final class Editor: ObservableObject {
                                                        maxChars: prefs.maxChars) { msg, f in
                 report.message(msg)
                 report.fraction(f)
-            }
+            }.keepingMarks(of: track.cues)
             await MainActor.run {
                 guard let self, let idx = self.project.audios.firstIndex(where: { $0.id == track.id }) else { return }
                 self.pushUndo()

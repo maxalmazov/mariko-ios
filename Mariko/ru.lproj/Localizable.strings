@@ -907,3 +907,25 @@
 "Show the introduction" = "Показать знакомство";
 "Add a video" = "Добавьте видео";
 "Start editing" = "Начать монтаж";
+
+/* Keywords */
+"Keywords — tap a word to mark it" = "Ключевые слова — коснитесь слова, чтобы отметить его";
+"Keyword: %@" = "Ключевое слово: %@";
+"Marks the word as a keyword" = "Отмечает слово как ключевое";
+"Opens the emoji of the keyword" = "Открывает эмодзи ключевого слова";
+"Emoji for \"%@\"" = "Эмодзи для «%@»";
+"Other emoji" = "Другой эмодзи";
+"No emoji" = "Без эмодзи";
+"Not a keyword" = "Снять отметку";
+"Keywords" = "Ключевые слова";
+"Find keywords" = "Найти ключевые слова";
+"Add emoji automatically" = "Добавлять эмодзи автоматически";
+"\"Find keywords\" also picks a fitting emoji" = "«Найти ключевые слова» сразу подберёт подходящий эмодзи";
+"Keyword color" = "Цвет ключевых слов";
+"Keyword size" = "Размер ключевых слов";
+"Mark keywords in \"Text and timing\": tap a word of the line." = "Отметить слова можно в разделе «Текст и время»: коснитесь слова в строке.";
+"Create subtitles first" = "Сначала создайте субтитры";
+"Looking for keywords" = "Поиск ключевых слов";
+"No keywords found" = "Ключевых слов не нашлось";
+"The keywords are already marked" = "Ключевые слова уже отмечены";
+"Keywords marked: %d. Tap a word to change it." = "Отмечено ключевых слов: %d. Чтобы изменить, коснитесь слова.";

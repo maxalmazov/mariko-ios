@@ -13,12 +13,25 @@ struct Cue: Codable, Identifiable, Equatable {
     var text: String
     /// Start of each word (nil means the timing is estimated from word lengths).
     var wordStarts: [Double]?
+    /// Key words, in the order of the text (see `WordMarks.swift`).
+    var marks: [WordMark] = []
 
-    init(start: Double, end: Double, text: String, wordStarts: [Double]? = nil) {
+    init(start: Double, end: Double, text: String, wordStarts: [Double]? = nil, marks: [WordMark] = []) {
         self.start = start
         self.end = end
         self.text = text
         self.wordStarts = wordStarts
+        self.marks = marks
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        start = try c.decode(Double.self, forKey: .start)
+        end = try c.decode(Double.self, forKey: .end)
+        text = try c.decode(String.self, forKey: .text)
+        wordStarts = try c.decodeIfPresent([Double].self, forKey: .wordStarts)
+        marks = try c.decodeIfPresent([WordMark].self, forKey: .marks) ?? []
     }
 
     static func words(in text: String) -> [String] {
@@ -56,7 +69,7 @@ struct Cue: Codable, Identifiable, Equatable {
         var ws: [Double]? = nil
         if let x = wordStarts, let y = next.wordStarts, x.count == a.count, y.count == b.count { ws = x + y }
         let joined = [text, next.text].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
-        var c = Cue(start: min(start, next.start), end: max(end, next.end), text: joined, wordStarts: ws)
+        var c = Cue(start: min(start, next.start), end: max(end, next.end), text: joined, wordStarts: ws, marks: marksJoined(with: next))
         c.id = id
         return c
     }
@@ -102,6 +115,7 @@ struct Cue: Codable, Identifiable, Equatable {
         } else {
             wordStarts = nil
         }
+        (marks, tail.marks) = marksSplit(afterWord: k)
         text = a
         end = at
         return tail
@@ -837,6 +851,7 @@ enum SmartCut {
         }
         var t = words.joined(separator: " ")
         if let f = t.first { t = String(f).uppercased() + t.dropFirst() }
+        c.marks = c.marks(removing: idx..<(idx + take))
         c.text = t
         c.wordStarts = starts
     }
@@ -977,6 +992,10 @@ struct StyleSettings: Codable, Equatable {
     /// Spoken word highlight: 0 none, 1 color, 2 box, 3 pop, 4 accumulate, 5 focus, 6 underline, 7 one word.
     var hlMode = 1
     var hlColor: UInt32 = 0xFFFFE600
+    /// Color of the key words and their size in % of the other words.
+    var keywordColor: UInt32 = 0xFF69F0AE
+    var keywordPct: Double = 100
+    static let keywordPctRange = 100.0...160.0
     var outline = true
     var outlineColor: UInt32 = 0xFF000000
     /// Zoom of the laid-out block, set with two fingers: it enlarges the text without changing its line
@@ -1018,6 +1037,7 @@ struct StyleSettings: Codable, Equatable {
         family = p.family; bold = p.bold; italic = p.italic; sizePct = p.sizePct
         textColor = p.textColor; boxColor = p.boxColor; boxOpacity = p.boxOpacity
         outline = p.outline; outlineColor = p.outlineColor; hlMode = p.hlMode; hlColor = p.hlColor
+        keywordColor = p.keywordColor; keywordPct = p.keywordPct
     }
 
     /// Applies a look preset: only fonts and colors.
@@ -1046,6 +1066,8 @@ extension StyleSettings {
         boxOpacity = try c.decodeIfPresent(Double.self, forKey: .boxOpacity) ?? d.boxOpacity
         hlMode = try c.decodeIfPresent(Int.self, forKey: .hlMode) ?? d.hlMode
         hlColor = try c.decodeIfPresent(UInt32.self, forKey: .hlColor) ?? d.hlColor
+        keywordColor = try c.decodeIfPresent(UInt32.self, forKey: .keywordColor) ?? d.keywordColor
+        keywordPct = try c.decodeIfPresent(Double.self, forKey: .keywordPct) ?? d.keywordPct
         outline = try c.decodeIfPresent(Bool.self, forKey: .outline) ?? d.outline
         outlineColor = try c.decodeIfPresent(UInt32.self, forKey: .outlineColor) ?? d.outlineColor
         scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? d.scale
@@ -1100,6 +1122,8 @@ enum Presets {
         s.rotDeg = base.rotDeg
         s.hlMode = base.hlMode
         s.hlColor = base.hlColor
+        s.keywordColor = base.keywordColor
+        s.keywordPct = base.keywordPct
         s.sizePct = base.sizePct
         s.maxWidthPct = base.maxWidthPct
         switch i {
@@ -1201,6 +1225,8 @@ struct AppPrefs: Codable, Equatable {
     var snapping = true
     /// The introduction was shown or skipped.
     var tourSeen = false
+    /// "Find keywords" also adds a fitting emoji.
+    var autoEmoji = false
 
     init() {}
 
@@ -1221,6 +1247,7 @@ struct AppPrefs: Codable, Equatable {
         collapsedLanes = try c.decodeIfPresent(Set<TimelineLane>.self, forKey: .collapsedLanes) ?? d.collapsedLanes
         workspace = try c.decodeIfPresent(Workspace.self, forKey: .workspace) ?? d.workspace
         snapping = try c.decodeIfPresent(Bool.self, forKey: .snapping) ?? d.snapping
+        autoEmoji = try c.decodeIfPresent(Bool.self, forKey: .autoEmoji) ?? d.autoEmoji
         // Settings saved before the introduction existed belong to somebody who knows the app.
         tourSeen = try c.decodeIfPresent(Bool.self, forKey: .tourSeen) ?? true
     }

@@ -37,7 +37,7 @@ final class SubtitleTrack: @unchecked Sendable {
         if let hit {
             entry = hit
         } else {
-            guard let r = SubtitleRenderer.render(cue.text, style: style, canvas: size, active: active) else { return nil }
+            guard let r = SubtitleRenderer.render(cue.text, style: style, canvas: size, active: active, marks: cue.marks) else { return nil }
             entry = (CIImage(cgImage: r.image), r)
             lock.lock()
             if cache.count > 120 { cache.removeAll() }
