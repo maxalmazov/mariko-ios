@@ -101,6 +101,20 @@ struct FreezeFrameTests {
         #expect(r.still.filter == 3)
     }
 
+    @Test func keepsTheBackgroundOfAZoomedPart() throws {
+        let r = try frozen { c in
+            c.backdrop = Backdrop(kind: .blur, strength: 0.8)
+            c.cropL = 0.2
+            c.zoomKeys = [ZoomKey(t: 0, zoom: 1.5)]
+        }
+        #expect(r.still.backdrop == r.of.backdrop)
+        // The picture is zoomed, its background is not.
+        #expect(r.still.cropR - r.still.cropL < 0.6)
+        let crop = try #require(r.still.stillCrop)
+        #expect(zip(crop, [0.2, 0, 1, 1]).allSatisfy { abs($0 - $1) < 1e-6 }, "\(crop)")
+        #expect(try frozen { $0.cropL = 0.2 }.still.stillCrop == nil)
+    }
+
     @Test func keepsTheSteadiedPicture() throws {
         let r = try frozen { c in c.stabilization = [StabKey(t: 0, dx: 0.05, dy: 0), StabKey(t: 4, dx: 0.05, dy: 0)] }
         // Zoomed in, and moved against the shake.

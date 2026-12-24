@@ -178,6 +178,10 @@ struct Clip: Codable, Identifiable, Equatable {
     var volumeKeys: [VolumeKey] = []
     /// Zoom points of a video part, in seconds of the source file (see `ZoomPoints.swift`).
     var zoomKeys: [ZoomKey] = []
+    /// Background of this part only; nil: the one of the project.
+    var backdrop: Backdrop?
+    /// Freeze frames of a zoomed part: the crop (left, top, right, bottom) without the zoom, for the background.
+    var stillCrop: [Double]?
 
     init(file: String, name: String, duration: Double, srcStart: Double, srcDuration: Double,
          dispW: Double, dispH: Double, hasAudio: Bool) {
@@ -229,6 +233,8 @@ struct Clip: Codable, Identifiable, Equatable {
         stabStrength = try c.decodeIfPresent(Double.self, forKey: .stabStrength) ?? 0.8
         volumeKeys = try c.decodeIfPresent([VolumeKey].self, forKey: .volumeKeys) ?? []
         zoomKeys = try c.decodeIfPresent([ZoomKey].self, forKey: .zoomKeys) ?? []
+        backdrop = try c.decodeIfPresent(Backdrop.self, forKey: .backdrop)
+        stillCrop = try c.decodeIfPresent([Double].self, forKey: .stillCrop)
     }
 
     var hasCrop: Bool { cropL > 0.001 || cropT > 0.001 || cropR < 0.999 || cropB < 0.999 }
@@ -1297,6 +1303,8 @@ struct Project: Codable, Identifiable {
     var stickers: [Sticker] = []
     /// Free text titles (not subtitles).
     var titles: [TextTitle] = []
+    /// What is behind pictures that do not fill the frame; a part may have its own.
+    var backdrop = Backdrop()
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
 
@@ -1330,6 +1338,7 @@ struct Project: Codable, Identifiable {
         p.quality = 0
         p.stickers = []
         p.titles = []
+        p.backdrop = Backdrop()
         for i in p.clips.indices {
             p.clips[i].name = ""
             p.clips[i].cues = []
@@ -1338,6 +1347,8 @@ struct Project: Codable, Identifiable {
             p.clips[i].zoomKeys = []
             p.clips[i].filter = 0
             p.clips[i].filterPct = 0
+            p.clips[i].backdrop = nil
+            p.clips[i].stillCrop = nil
             p.clips[i].trans = 0
             p.clips[i].transDur = 0
             p.clips[i].cropL = 0
@@ -1406,6 +1417,7 @@ struct Project: Codable, Identifiable {
         overlays = try c.decodeIfPresent([OverlayItem].self, forKey: .overlays) ?? []
         stickers = try c.decodeIfPresent([Sticker].self, forKey: .stickers) ?? []
         titles = try c.decodeIfPresent([TextTitle].self, forKey: .titles) ?? []
+        backdrop = try c.decodeIfPresent(Backdrop.self, forKey: .backdrop) ?? Backdrop()
     }
 
     /// The audio track whose subtitles replace the video's at global time t.

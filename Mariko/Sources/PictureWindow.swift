@@ -38,7 +38,8 @@ struct PictureWindow: Sendable {
     /// - Parameters:
     ///   - frame: size of the upright source frame; only its shape matters.
     ///   - outputAspect: width / height of the output.
-    func rect(at local: Double, frame: CGSize, outputAspect: Double) -> CGRect {
+    ///   - isZoomed: false leaves the zoom points out, for the background.
+    func rect(at local: Double, frame: CGSize, outputAspect: Double, isZoomed: Bool = true) -> CGRect {
         var x = Double(crop.minX), y = Double(crop.minY), w = Double(crop.width), h = Double(crop.height)
         let time = map.source(local: local)
         if let steady {
@@ -59,7 +60,7 @@ struct PictureWindow: Sendable {
                 w *= width
             }
         }
-        if !zoom.isEmpty {
+        if isZoomed, !zoom.isEmpty {
             let seen = ZoomPath.window(of: zoom, at: time)
             x += w * seen.x
             y += h * seen.y

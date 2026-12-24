@@ -3,7 +3,7 @@ import SwiftUI
 /// Everything that can be done with the part under the playhead.
 enum PartAction: String, CaseIterable, Sendable {
     case split, speed, volume, frame, filters, duplicate, delete
-    case color, mask, stabilize, reframe, zoom
+    case color, mask, stabilize, reframe, zoom, backdrop
     case pauses, fillers, transcript, soundCheck
     case left, right, freeze, transition
 }
@@ -33,9 +33,9 @@ enum PartActionLayout {
     static func more(isPhoto: Bool) -> [(group: Group, actions: [PartAction])] {
         if isPhoto {
             // A photo has its own motion, no shake, no speech and is already a still.
-            return [(.picture, [.color, .mask]), (.order, [.left, .right, .transition])]
+            return [(.picture, [.color, .mask, .backdrop]), (.order, [.left, .right, .transition])]
         }
-        return [(.picture, [.zoom, .color, .mask, .stabilize, .reframe]),
+        return [(.picture, [.zoom, .color, .mask, .stabilize, .reframe, .backdrop]),
                 (.speech, [.pauses, .fillers, .transcript, .soundCheck]),
                 (.order, [.left, .right, .freeze, .transition])]
     }

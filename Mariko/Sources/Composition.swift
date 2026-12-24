@@ -74,6 +74,9 @@ struct MainLayer: Sendable {
     var photo: PhotoSource? = nil
     var color = ColorAdjust()
     var mask = VideoMask()
+    var backdrop = Backdrop()
+    /// See `Clip.stillCrop`.
+    var stillCrop: CGRect? = nil
 }
 
 /// A photo part for the compositor.
@@ -289,6 +292,12 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         // Filling may leave the picture larger than the frame.
         v = v.cropped(to: frame)
         let black = CIImage(color: .black).cropped(to: frame)
+        var under: CIImage?
+        if m.backdrop.kind != .black, Backdrop.isNeeded(for: v.extent.size, in: size, isMasked: m.mask.isOn) {
+            under = m.backdrop.image(from: Self.plainPicture(m, source, size: size, time: time), canvas: size) { small in
+                FilterRenderer.apply(m.filter, pct: m.filterPct, to: m.color.apply(to: small))
+            }
+        }
 
         // Transition: half at the end of the previous part, half at the start of this one.
         let local = time - m.clipStart
@@ -309,7 +318,9 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                 leaving = true
             }
         }
-        let base = v.composited(over: black)
+        let base = v.composited(over: under ?? black)
+        // The background moves together with the picture.
+        if under != nil { v = base.cropped(to: frame) }
         guard mode > 0, k > 0 else { return base }
         let e = Transitions.ease(k)
         switch mode {
@@ -326,6 +337,24 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
             let z = v.transformed(by: zt).composited(over: black).cropped(to: frame)
             return Self.fade(z, to: CIImage(color: .black), amount: 0.7 * e, frame: frame)
         }
+    }
+
+    /// The picture without zoom, motion and mask: what the blurred background is made from.
+    private static func plainPicture(_ m: MainLayer, _ source: CIImage, size: CGSize, time: Double) -> CIImage {
+        let w = source.extent.width, h = source.extent.height
+        let seen = m.stillCrop ?? m.window.rect(at: time - m.clipStart, frame: source.extent.size,
+                                                outputAspect: size.width / max(1, size.height), isZoomed: false)
+        let r = CGRect(x: seen.minX * w, y: (1 - seen.maxY) * h, width: seen.width * w, height: seen.height * h)
+        return source.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+    }
+
+    /// The finished picture of one part; nil when its frame did not come.
+    private func picture(of m: MainLayer, _ request: AVAsynchronousVideoCompositionRequest, size: CGSize, time: Double) -> CIImage? {
+        if let photo = m.photo, let cg = PhotoCache.image(photo.url, maxSide: Int(max(size.width, size.height) * 1.5)) {
+            return drawMain(m, CIImage(cgImage: cg), size: size, time: time)
+        }
+        guard let src = request.sourceFrame(byTrackID: m.trackID) else { return nil }
+        return drawMain(m, Self.oriented(src, m.orientation), size: size, time: time)
     }
 
     private func drawOverlay(_ o: OverlayLayer, _ buf: CVPixelBuffer, size: CGSize, time: Double) -> CIImage? {
@@ -390,15 +419,7 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                 let size = request.renderContext.size
                 let frame = CGRect(origin: .zero, size: size)
                 let t = request.compositionTime.seconds
-                var image: CIImage
-                if let photo = inst.main.photo,
-                   let cg = PhotoCache.image(photo.url, maxSide: Int(max(size.width, size.height) * 1.5)) {
-                    image = drawMain(inst.main, CIImage(cgImage: cg), size: size, time: t)
-                } else if let src = request.sourceFrame(byTrackID: inst.main.trackID) {
-                    image = drawMain(inst.main, Self.oriented(src, inst.main.orientation), size: size, time: t)
-                } else {
-                    image = CIImage(color: .black).cropped(to: frame)
-                }
+                var image = picture(of: inst.main, request, size: size, time: t) ?? CIImage(color: .black).cropped(to: frame)
                 for o in inst.overlays {
                     if let buf = request.sourceFrame(byTrackID: o.trackID), let ov = drawOverlay(o, buf, size: size, time: t) {
                         image = ov.composited(over: image)
@@ -683,19 +704,26 @@ enum CompositionBuilder {
                                              crop: [o.cropL, o.cropT, o.cropR, o.cropB],
                                              color: o.color, chroma: o.chroma, mask: o.mask))
         }
+        /// A part as the compositor draws it; `trackID`: where its frames come from.
+        func layer(_ slot: TrackLayout.MainSlot, trackID: CMPersistentTrackID) -> MainLayer {
+            let clip = clips[slot.clipIndex]
+            let next = slot.clipIndex + 1 < clips.count ? clips[slot.clipIndex + 1] : nil
+            return MainLayer(trackID: trackID, orientation: slot.orientation,
+                             window: PictureWindow(of: clip, vertical: Reframe.isVertical(renderSize)),
+                             filter: clip.filter, filterPct: clip.filterPct,
+                             clipStart: slot.range.start.seconds, clipDuration: slot.range.duration.seconds,
+                             inMode: clip.trans, inLength: clip.transDur,
+                             outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
+                             photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil,
+                             color: clip.color, mask: clip.mask, backdrop: project.backdrop(of: clip),
+                             stillCrop: clip.stillCrop.flatMap { c in
+                                 c.count == 4 ? CGRect(x: c[0], y: c[1], width: max(0.001, c[2] - c[0]), height: max(0.001, c[3] - c[1])) : nil
+                             })
+        }
         let endTicks = ticks(layout.end)
         var instructions: [FrameInstruction] = []
         for (n, slot) in layout.mains.enumerated() where clips.indices.contains(slot.clipIndex) {
-            let clip = clips[slot.clipIndex]
-            let next = slot.clipIndex + 1 < clips.count ? clips[slot.clipIndex + 1] : nil
-            let layer = MainLayer(trackID: slot.trackID, orientation: slot.orientation,
-                                  window: PictureWindow(of: clip, vertical: Reframe.isVertical(renderSize)),
-                                  filter: clip.filter, filterPct: clip.filterPct,
-                                  clipStart: slot.range.start.seconds, clipDuration: slot.range.duration.seconds,
-                                  inMode: clip.trans, inLength: clip.transDur,
-                                  outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
-                                  photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil,
-                                  color: clip.color, mask: clip.mask)
+            let main = layer(slot, trackID: slot.trackID)
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
             if n == layout.mains.count - 1 { b = max(b, endTicks) }
@@ -709,7 +737,7 @@ enum CompositionBuilder {
                 if r.duration.value <= 0 { continue }
                 let mid = r.start.seconds + r.duration.seconds / 2
                 let active = overlays.filter { mid >= $0.range.start.seconds && mid < $0.range.end.seconds }.map(\.layer)
-                instructions.append(FrameInstruction(timeRange: r, main: layer, overlays: active, subtitles: subtitles, stickers: stickers,
+                instructions.append(FrameInstruction(timeRange: r, main: main, overlays: active, subtitles: subtitles, stickers: stickers,
                                                      titles: titles))
             }
         }

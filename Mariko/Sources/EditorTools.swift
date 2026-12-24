@@ -96,6 +96,7 @@ extension Editor {
             project.clips[k].cropT = r[1]
             project.clips[k].cropR = r[2]
             project.clips[k].cropB = r[3]
+            project.clips[k].stillCrop = nil
         }
         clipsChanged()
     }
