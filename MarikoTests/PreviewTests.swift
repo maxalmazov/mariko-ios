@@ -24,4 +24,14 @@ struct PreviewTests {
         while abs(ed.player.currentTime().seconds - 1.25) > 0.05, Date() < end { try await Task.sleep(for: .milliseconds(50)) }
         #expect(abs(ed.player.currentTime().seconds - 1.25) <= 0.05, "the player stands at \(ed.player.currentTime().seconds)")
     }
+
+    @Test func aPartEndsWithItsPicture() async throws {
+        // Two frames of sound after the last picture.
+        #expect(MediaStore.pictureLength(whole: 3.021, pictureEnd: 3) == 3)
+        #expect(MediaStore.pictureLength(whole: 3, pictureEnd: 3) == 3)
+        // A picture with a long sound under it, or a file that does not tell: as before.
+        #expect(MediaStore.pictureLength(whole: 30, pictureEnd: 1) == 30)
+        #expect(MediaStore.pictureLength(whole: 3, pictureEnd: .nan) == 3)
+        #expect(MediaStore.pictureLength(whole: 3, pictureEnd: 0) == 3)
+    }
 }

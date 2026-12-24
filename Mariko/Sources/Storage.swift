@@ -25,14 +25,21 @@ enum MediaStore {
     /// (the name it gets in the media folder once the import is committed).
     static func makeClip(reading source: URL, file: String, name: String) async throws -> Clip {
         let asset = AVURLAsset(url: source)
-        let duration = try await asset.load(.duration).seconds
+        let whole = try await asset.load(.duration).seconds
         guard let v = try await asset.loadTracks(withMediaType: .video).first else { throw EditorError.noVideoTrack }
-        let (size, t) = try await v.load(.naturalSize, .preferredTransform)
+        let (size, t, range) = try await v.load(.naturalSize, .preferredTransform, .timeRange)
+        let duration = pictureLength(whole: whole, pictureEnd: range.end.seconds)
         let r = CGRect(origin: .zero, size: size).applying(t)
         let hasAudio = !(try await asset.loadTracks(withMediaType: .audio)).isEmpty
         guard duration.isFinite, duration > 0.05 else { throw EditorError.noVideoTrack }
         return Clip(file: file, name: name, duration: duration, srcStart: 0, srcDuration: duration,
                     dispW: abs(r.width), dispH: abs(r.height), hasAudio: hasAudio)
+    }
+
+    /// Length of the part made from a file. Its sound is often a few frames longer than its picture (AAC comes in blocks, and
+    /// converted files always have it): those frames would be black at the end of the part. A much longer sound is kept.
+    static func pictureLength(whole: Double, pictureEnd: Double) -> Double {
+        pictureEnd.isFinite && pictureEnd > 0.05 && pictureEnd < whole && whole - pictureEnd < 0.3 ? pictureEnd : whole
     }
 
     /// Deletes media files that a cancelled import moved in but no project took.
