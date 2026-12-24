@@ -440,10 +440,14 @@ struct ZoomExportTests {
         var p = TestMedia.project(file: video.lastPathComponent, duration: 1, width: 240, height: 120)
         p.aspectIdx = 2
         let whole = try await edges(p, at: 0)
-        // Twice as close to the right side: the blue there grows by one level per source pixel.
+        // The same place shown by a crop: twice as close to the right side.
+        var cropped = p
+        (cropped.clips[0].cropL, cropped.clips[0].cropT, cropped.clips[0].cropB) = (0.5, 0.25, 0.75)
+        let expected = try await edges(cropped, at: 0)
         p.clips[0].zoomKeys = [ZoomKey(t: 0, zoom: 2, cx: 1, cy: 0.5)]
         let right = try await edges(p, at: 0)
-        #expect(abs((right.right - right.left) - (whole.right - whole.left) / 2) < 14)
+        #expect(abs(right.left - expected.left) < 4 && abs(right.right - expected.right) < 4)
+        // The blue of the test video grows from left to right.
         #expect(right.left - whole.left > 80)
         #expect(abs(right.right - whole.right) < 14)
     }
