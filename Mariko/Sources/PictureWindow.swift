@@ -44,7 +44,8 @@ struct PictureWindow: Sendable {
         let time = map.source(local: local)
         if let steady {
             // The picture moves against the shake, so the window moves with it.
-            let c = Stabilizer.correction(steady.keys, at: time)
+            // In a dissolve the shake goes on outside the part.
+            let c = Stabilizer.correction(steady.keys, at: map.extendedSource(local: local))
             let room = 1 - 1 / steady.zoom
             x += w * min(max(0, room / 2 - c.dx), room)
             y += h * min(max(0, room / 2 - c.dy), room)

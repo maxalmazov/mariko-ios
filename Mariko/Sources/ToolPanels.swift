@@ -155,12 +155,14 @@ struct VideoPanel: View {
         case .freeze: return make("ic_pause", localized("Freeze frame")) { ed.freezeFrame() }
         case .transition:
             let title = i == 0 ? localized("Appearance") : localized("Transition before the part")
-            return make("ic_video", c.trans == 0 ? localized("Transition") : localized(Transitions.names[c.trans])) { transitionSheet(c, title: title) }
+            return make("ic_video", localized(c.trans == 0 ? "Transition" : Transitions.names[safe: c.trans] ?? "Transition")) { transitionSheet(c, title: title, isFirst: i == 0) }
         }
     }
 
-    private func transitionSheet(_ c: Clip, title: String) {
-        ed.sheet = ActionSheetContent(title: title, actions: Transitions.names.indices.map { k in
+    private func transitionSheet(_ c: Clip, title: String, isFirst: Bool) {
+        // Before the first part there is no picture to dissolve from.
+        let modes = Transitions.names.indices.filter { !isFirst || $0 != Dissolve.mode }
+        ed.sheet = ActionSheetContent(title: title, actions: modes.map { k in
             SheetAction(icon: "ic_video", title: localized(Transitions.names[k]), selected: k == c.trans) {
                 if k == 0 {
                     ed.setTransition(0)

@@ -79,6 +79,15 @@ struct MainLayer: Sendable {
     var stillCrop: CGRect? = nil
 }
 
+/// The other picture of a dissolve and its place on the timeline.
+struct DissolveLayer: Sendable {
+    let other: MainLayer
+    /// The other picture is the next part (before the cut), not the previous one (after it).
+    let isOtherNext: Bool
+    let cut: Double
+    let half: Double
+}
+
 /// A photo part for the compositor.
 struct PhotoSource: Sendable {
     let url: URL
@@ -121,17 +130,20 @@ final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     let subtitles: SubtitleTrack?
     let stickers: StickerTrack?
     let titles: TitleTrack?
+    /// Set around a cut with a dissolve.
+    let dissolve: DissolveLayer?
 
     init(timeRange: CMTimeRange, main: MainLayer, overlays: [OverlayLayer], subtitles: SubtitleTrack?, stickers: StickerTrack?,
-         titles: TitleTrack? = nil) {
+         titles: TitleTrack? = nil, dissolve: DissolveLayer? = nil) {
         self.titles = titles
+        self.dissolve = dissolve
         self.timeRange = timeRange
         self.main = main
         self.overlays = overlays
         self.subtitles = subtitles
         self.stickers = stickers
         // A photo part has no video frames to wait for.
-        self.requiredSourceTrackIDs = ((main.photo == nil ? [main.trackID] : []) + overlays.map(\.trackID)).map { NSNumber(value: $0) }
+        self.requiredSourceTrackIDs = ([main, dissolve?.other].compactMap { $0 }.filter { $0.photo == nil }.map(\.trackID) + overlays.map(\.trackID)).map { NSNumber(value: $0) }
     }
 }
 
@@ -357,6 +369,16 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         return drawMain(m, Self.oriented(src, m.orientation), size: size, time: time)
     }
 
+    /// Both pictures of a dissolve, mixed by the time.
+    private static func mix(_ main: CIImage, _ d: DissolveLayer, _ other: CIImage, time: Double, frame: CGRect) -> CIImage {
+        let amount = Dissolve.amount(at: time, cut: d.cut, half: d.half)
+        let f = CIFilter.dissolveTransition()
+        f.inputImage = d.isOtherNext ? main : other
+        f.targetImage = d.isOtherNext ? other : main
+        f.time = Float(amount)
+        return (f.outputImage ?? main).cropped(to: frame)
+    }
+
     private func drawOverlay(_ o: OverlayLayer, _ buf: CVPixelBuffer, size: CGSize, time: Double) -> CIImage? {
         var v = Self.oriented(buf, o.orientation)
         let st = o.state(at: time)
@@ -420,6 +442,9 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                 let frame = CGRect(origin: .zero, size: size)
                 let t = request.compositionTime.seconds
                 var image = picture(of: inst.main, request, size: size, time: t) ?? CIImage(color: .black).cropped(to: frame)
+                if let d = inst.dissolve, let other = picture(of: d.other, request, size: size, time: t) {
+                    image = Self.mix(image, d, other, time: t, frame: frame)
+                }
                 for o in inst.overlays {
                     if let buf = request.sourceFrame(byTrackID: o.trackID), let ov = drawOverlay(o, buf, size: size, time: t) {
                         image = ov.composited(over: image)
@@ -473,7 +498,17 @@ enum CompositionBuilder {
             let overlayIndex: Int
         }
 
+        struct DissolveSlot {
+            /// The part that appears.
+            let clipIndex: Int
+            /// Seconds on each side of the cut.
+            let half: Double
+            /// The track with the material outside the parts; invalid between two photos.
+            let trackID: CMPersistentTrackID
+        }
+
         var mains: [MainSlot] = []
+        var dissolves: [DissolveSlot] = []
         var overlays: [OverlaySlot] = []
         /// Length of the whole composition: the instructions must reach it, or the player refuses the item.
         var end: CMTime = .zero
@@ -578,6 +613,7 @@ enum CompositionBuilder {
             cursor = cursor + target
         }
         let total = cursor
+        layout.dissolves = try await addDissolves(between: clips, mains: layout.mains, to: comp)
 
         // Windows over the video: each on its own track, trimmed to the timeline.
         var overlayAudio: [(item: OverlayItem, audio: AVMutableCompositionTrack)] = []
@@ -690,6 +726,42 @@ enum CompositionBuilder {
         return Built(asset: comp, video: video, audioMix: params.isEmpty ? nil : mix, layout: layout)
     }
 
+    /// Puts the material around the cuts with a dissolve on a second picture track; without such cuts there is no track.
+    private static func addDissolves(between clips: [Clip], mains: [TrackLayout.MainSlot],
+                                     to comp: AVMutableComposition) async throws -> [TrackLayout.DissolveSlot] {
+        var out: [TrackLayout.DissolveSlot] = []
+        var track: AVMutableCompositionTrack?
+        var filled = CMTime.zero
+        for i in mains.indices.dropFirst() {
+            let half = Dissolve.half(from: clips[i - 1], to: clips[i])
+            guard half > 0 else { continue }
+            let cut = mains[i].range.start
+            // The next part first: it is seen before the cut.
+            for (n, from) in [(i, cut - cm(half)), (i - 1, cut)] where !clips[n].isPhoto {
+                let clip = clips[n]
+                let asset = AVURLAsset(url: clip.url)
+                guard let src = try await asset.loadTracks(withMediaType: .video).first else { throw EditorError.noVideoTrack }
+                if track == nil { track = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
+                guard let track else { throw EditorError.exportFailed }
+                let whole = try await src.load(.timeRange)
+                let video = whole.start.seconds...max(whole.start.seconds, whole.end.seconds)
+                let pieces = n == i ? Dissolve.lead(of: clip, half: half, video: video) : Dissolve.tail(of: clip, half: half, video: video)
+                for (k, p) in pieces.enumerated() {
+                    // Rounded times must not overlap: inserting inside a filled place would push the rest away.
+                    let at = max(filled, from + cm(p.offset))
+                    let end = k == pieces.count - 1 ? from + cm(half) : from + cm(p.offset + p.length)
+                    guard end > at else { continue }
+                    let piece = CMTimeRange(start: cm(p.source), duration: cm(p.sourceLength))
+                    try track.insertTimeRange(piece, of: src, at: at)
+                    if piece.duration != end - at { track.scaleTimeRange(CMTimeRange(start: at, duration: piece.duration), toDuration: end - at) }
+                    filled = end
+                }
+            }
+            out.append(.init(clipIndex: i, half: half, trackID: track?.trackID ?? kCMPersistentTrackID_Invalid))
+        }
+        return out
+    }
+
     /// Instructions for the current visual settings: the timeline is split at every clip and window border,
     /// tiled without gaps up to the end of the composition.
     static func videoComposition(project: Project, layout: TrackLayout, renderSize: CGSize, fps: Int,
@@ -708,28 +780,45 @@ enum CompositionBuilder {
         func layer(_ slot: TrackLayout.MainSlot, trackID: CMPersistentTrackID) -> MainLayer {
             let clip = clips[slot.clipIndex]
             let next = slot.clipIndex + 1 < clips.count ? clips[slot.clipIndex + 1] : nil
+            // A dissolve is not drawn inside one part.
+            func own(_ mode: Int?) -> Int { mode == Dissolve.mode ? 0 : mode ?? 0 }
             return MainLayer(trackID: trackID, orientation: slot.orientation,
                              window: PictureWindow(of: clip, vertical: Reframe.isVertical(renderSize)),
                              filter: clip.filter, filterPct: clip.filterPct,
                              clipStart: slot.range.start.seconds, clipDuration: slot.range.duration.seconds,
-                             inMode: clip.trans, inLength: clip.transDur,
-                             outMode: next?.trans ?? 0, outLength: next?.transDur ?? 0,
+                             inMode: own(clip.trans), inLength: clip.transDur,
+                             outMode: own(next?.trans), outLength: next?.transDur ?? 0,
                              photo: clip.isPhoto ? PhotoSource(url: clip.url, fill: clip.photoFill, keys: clip.keys) : nil,
                              color: clip.color, mask: clip.mask, backdrop: project.backdrop(of: clip),
                              stillCrop: clip.stillCrop.flatMap { c in
                                  c.count == 4 ? CGRect(x: c[0], y: c[1], width: max(0.001, c[2] - c[0]), height: max(0.001, c[3] - c[1])) : nil
                              })
         }
+        let slots = Dictionary(layout.mains.filter { clips.indices.contains($0.clipIndex) }.map { ($0.clipIndex, $0) }, uniquingKeysWith: { $1 })
+        /// The dissolves at the start and at the end of a part, with the stretch where the other part is seen in it.
+        func dissolves(in slot: TrackLayout.MainSlot) -> [(range: ClosedRange<Double>, layer: DissolveLayer)] {
+            layout.dissolves.compactMap { d in
+                let isAtStart = d.clipIndex == slot.clipIndex
+                guard isAtStart || d.clipIndex == slot.clipIndex + 1, let other = slots[isAtStart ? d.clipIndex - 1 : d.clipIndex] else { return nil }
+                let cut = isAtStart ? slot.range.start.seconds : slot.range.end.seconds
+                return (isAtStart ? cut...(cut + d.half) : (cut - d.half)...cut,
+                        DissolveLayer(other: layer(other, trackID: d.trackID), isOtherNext: !isAtStart, cut: cut, half: d.half))
+            }
+        }
         let endTicks = ticks(layout.end)
         var instructions: [FrameInstruction] = []
         for (n, slot) in layout.mains.enumerated() where clips.indices.contains(slot.clipIndex) {
             let main = layer(slot, trackID: slot.trackID)
+            let around = dissolves(in: slot)
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
             if n == layout.mains.count - 1 { b = max(b, endTicks) }
             var cuts = Set([a, b])
             for o in overlays {
                 for x in [ticks(o.range.start), ticks(o.range.end)] where x > a && x < b { cuts.insert(x) }
+            }
+            for d in around {
+                for x in [ticks(cm(d.range.lowerBound)), ticks(cm(d.range.upperBound))] where x > a && x < b { cuts.insert(x) }
             }
             let sorted = cuts.sorted()
             for k in 0..<(sorted.count - 1) {
@@ -738,7 +827,7 @@ enum CompositionBuilder {
                 let mid = r.start.seconds + r.duration.seconds / 2
                 let active = overlays.filter { mid >= $0.range.start.seconds && mid < $0.range.end.seconds }.map(\.layer)
                 instructions.append(FrameInstruction(timeRange: r, main: main, overlays: active, subtitles: subtitles, stickers: stickers,
-                                                     titles: titles))
+                                                     titles: titles, dissolve: around.first { $0.range.contains(mid) }?.layer))
             }
         }
         let video = AVMutableVideoComposition()

@@ -759,7 +759,7 @@ enum Filters {
 /// Transitions between parts. A transition belongs to the part it stands before:
 /// half of its length is the end of the previous part, half is the start of this one.
 enum Transitions {
-    static let names = ["None", "Fade", "Flash", "Slide", "Zoom"]
+    static let names = ["None", "Fade", "Flash", "Slide", "Zoom", "Dissolve"]
     static let lengths: [Double] = [0.3, 0.5, 0.8, 1.2]
     static let lengthNames = ["0.3 s", "0.5 s", "0.8 s", "1.2 s"]
 
@@ -1349,8 +1349,11 @@ struct Project: Codable, Identifiable {
             p.clips[i].filterPct = 0
             p.clips[i].backdrop = nil
             p.clips[i].stillCrop = nil
-            p.clips[i].trans = 0
-            p.clips[i].transDur = 0
+            // A dissolve needs a second picture track. Before the first part there is nothing to dissolve from.
+            if i == 0 || p.clips[i].trans != Dissolve.mode {
+                p.clips[i].trans = 0
+                p.clips[i].transDur = 0
+            }
             p.clips[i].cropL = 0
             p.clips[i].cropT = 0
             p.clips[i].cropR = 1
