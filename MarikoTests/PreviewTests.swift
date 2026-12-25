@@ -72,6 +72,8 @@ struct PreviewTests {
         defer { screen.close(); for u in [red, blue] { try? FileManager.default.removeItem(at: u) } }
         ed.project = Project(name: "")
         ed.project.clips = [PlainMedia.clip(red, from: 1, seconds: 1, of: 2)]
+        // A new editor opens the last project, at its place: at the end of the first part the second one would be seen.
+        ed.pos = 0
         ed.rebuild()
         try await screen.waitFor("the first video") { $0.r > 80 && $0.b < 60 }
         ed.project.clips.append(PlainMedia.clip(blue, from: 1, seconds: 1, of: 2))

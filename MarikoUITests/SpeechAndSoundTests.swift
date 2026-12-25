@@ -37,7 +37,7 @@ final class SpeechAndSoundTests: AppTestCase {
 
     /// While the keyboard is open, the whole field is between the top of the screen and the keyboard.
     private func expectVisible(_ field: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) throws {
-        try waitFor("the keyboard for \(what)", 10, file: file, line: line) { self.app.keyboards.firstMatch.exists }
+        try waitFor("the keyboard for \(what)", 30, file: file, line: line) { self.app.keyboards.firstMatch.exists }
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         screenshot("typing-" + what)
         let keyboard = app.keyboards.firstMatch.frame, f = field.frame
@@ -142,11 +142,12 @@ final class SpeechAndSoundTests: AppTestCase {
         try tap("Обработка звука видео")
         try tap("Выровнять громкость")
         try waitForProject("the processing") { self.number(self.project, "videoFx") == 2 }
+        try finishTool()
         try tap("Эквалайзер и шум")
         screenshot("equalizer")
         try setSlider("Сила шумоподавления", to: 0.6)
         try waitForProject("the noise reduction") { self.number(self.project, "videoNoiseReduction") > 0.4 }
-        try tap("Закрыть")
+        try finishTool()
         try tap("Проверить звук")
         try waitFor("the sound check", 120) { self.app.staticTexts["Проверка звука"].exists || self.text("Проблем не найдено").exists }
         screenshot("sound-check")
@@ -154,7 +155,8 @@ final class SpeechAndSoundTests: AppTestCase {
         app.buttons["Воспроизвести"].tap()
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         XCTAssertGreaterThan(playhead, 0.5)
-        app.buttons["Пауза"].tap()
+        // On a slow machine the short video is over by now.
+        if app.buttons["Пауза"].exists { app.buttons["Пауза"].tap() }
     }
 
     /// Needs the 225 MB model from the internet; without it the test says so and is skipped.

@@ -6,6 +6,8 @@ final class DesignTests: AppTestCase {
     private static let tabs = ["ic_video", "ic_text", "ic_music", "ic_layers", "ic_filter"]
 
     private func checkTabs(file: StaticString = #filePath, line: UInt = #line) {
+        // The system zooms the app in when it starts.
+        settle(app.buttons["tool.ic_video"])
         let frames = Self.tabs.map { app.buttons["tool." + $0].frame }
         for (name, f) in zip(Self.tabs, frames) {
             XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(f), "\(name) is outside the screen: \(f)", file: file, line: line)
@@ -100,6 +102,111 @@ final class DesignTests: AppTestCase {
         try waitFor("the pauses", 120) { self.app.buttons["cuts.apply"].exists }
         designShot("23-pauses")
         try tap("Отмена")
+    }
+
+    private func waitForStage(_ what: String, _ fits: @escaping (Pixels) -> Bool) throws {
+        try waitFor(what, 60) { self.stage.screenshot().image.cgImage.flatMap(Pixels.init).map(fits) ?? false }
+    }
+
+    /// Takes a picture while a finger is on the screen: when it touches is not known, so of several ones the most different is kept.
+    private func shot(_ name: String, during press: () -> Void) {
+        let places: [CGPoint] = (0..<120).map { (n: Int) -> CGPoint in
+            CGPoint(x: 0.05 + 0.1 * Double(n % 10), y: 0.04 + 0.08 * Double(n / 10))
+        }
+        func look(_ s: XCUIScreenshot) -> [Double] {
+            guard let image = s.image.cgImage, let p = Pixels(image) else { return places.map { _ in 0 } }
+            return places.map { Double(p.brightness(at: $0)) }
+        }
+        let before: [Double] = look(XCUIScreen.main.screenshot())
+        func difference(_ s: XCUIScreenshot) -> Double {
+            var sum = 0.0
+            for (now, then) in zip(look(s), before) { sum += abs(now - then) }
+            return sum
+        }
+        var shots: [XCUIScreenshot] = []
+        let timer = Timer(timeInterval: 0.7, repeats: true) { _ in MainActor.assumeIsolated { shots.append(XCUIScreen.main.screenshot()) } }
+        RunLoop.main.add(timer, forMode: .common)
+        press()
+        timer.invalidate()
+        let best = shots.max { difference($0) < difference($1) }
+        XCTAssertNotNil(best, "No picture was taken in time: \(name)")
+        if let best { designShot(name, of: best) }
+    }
+
+    /// What every mode leaves of the screen for the picture.
+    func testModes() throws {
+        try launch(with: ["speech.mp4"], files: ["overlay": ["green.mp4"]])
+        try waitForPicture()
+        app.buttons["editor.format"].tap()
+        try tap("9:16")
+        // The paused video takes the new shape by itself, with bars.
+        try waitForStage("the video with bars") { $0.brightness(at: CGPoint(x: 0.5, y: 0.08)) < 20 && $0.brightness(at: CGPoint(x: 0.5, y: 0.4)) > 30 }
+        designShot("31-small-window")
+        XCTAssertLessThanOrEqual(stage.frame.maxY, app.frame.height * 0.62, "A window lies over the video")
+        try closeWindow()
+        try open("Видео")
+        try tap("Скорость")
+        designShot("05-speed")
+        try closeWindow()
+
+        let open = stage.frame.height
+        app.buttons["panel.handle"].tap()
+        designShot("33-panel-folded")
+        XCTAssertGreaterThan(stage.frame.height, open * 1.5)
+        checkTabs()
+        app.buttons["panel.handle"].tap()
+        try waitFor("the panel") { abs(self.stage.frame.height - open) < 1 }
+
+        try openMore("Маска")
+        try waitForFocusMode()
+        try tap("Эллипс")
+        try waitForStage("the masked video") { $0.brightness(at: CGPoint(x: 0.04, y: 0.42)) < 20 && $0.brightness(at: CGPoint(x: 0.96, y: 0.58)) < 20 }
+        designShot("06-mask")
+        XCTAssertGreaterThanOrEqual(stage.frame.height, app.frame.height * 0.6)
+        app.buttons["focus.close"].tap()
+        try openMore("Приближение")
+        try waitForFocusMode()
+        stage.pinch(withScale: 1.6, velocity: 1)
+        designShot("28-zoom")
+        XCTAssertGreaterThanOrEqual(stage.frame.height, app.frame.height * 0.6)
+        app.buttons["focus.close"].tap()
+        try tap("Кадр")
+        try waitForFocusMode()
+        try tap("1:1")
+        designShot("29-frame")
+        app.buttons["focus.close"].tap()
+
+        try openMore("Цвет")
+        let slider = app.sliders.firstMatch
+        try waitFor("the sliders") { slider.exists && slider.isHittable }
+        let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        shot("30-slider-held") { thumb.press(forDuration: 0.3, thenDragTo: thumb.withOffset(CGVector(dx: 60, dy: 0)), withVelocity: 200, thenHoldForDuration: 4) }
+        try finishTool()
+
+        try self.open("Видео поверх")
+        try tap("Добавить видео из галереи")
+        try tap("Из «Файлов»")
+        try waitForProject("a window", 240) { self.list("overlays").count == 1 }
+        app.buttons["stage.expand"].tap()
+        try waitForFocusMode()
+        designShot("32-arrange")
+        XCTAssertGreaterThanOrEqual(stage.frame.height, app.frame.height * 0.6)
+        app.buttons["focus.done"].tap()
+        try tap("Хромакей")
+        try tap("Убрать цвет фона")
+        try tap("Взять цвет с видео")
+        let surface = app.descendants(matching: .any)["chroma.surface"]
+        try waitFor("the frame of the window") { surface.exists }
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45)).tap()
+        designShot("25-chroma-pick")
+        let place = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+        shot("26-chroma-pick-loupe") { place.press(forDuration: 0.3, thenDragTo: place.withOffset(CGVector(dx: 30, dy: 10)), withVelocity: 200, thenHoldForDuration: 4) }
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45)).tap()
+        app.buttons["chroma.result"].tap()
+        designShot("27-chroma-result")
+        app.buttons["focus.done"].tap()
+        try finishTool()
     }
 
     func testEmptyScreenAndThemes() throws {
