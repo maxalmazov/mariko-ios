@@ -549,6 +549,8 @@ struct OverlayItem: Codable, Identifiable, Equatable {
     var dispW: Double
     var dispH: Double
     var hasAudio: Bool
+    /// `file` is a picture: it has no length of its own, no speed and no sound. Projects from before do not have it.
+    var isPhoto = false
     /// Window center (fractions of the frame), width (fraction of the frame width), rotation and opacity.
     var cx: Double = 0.72
     var cy: Double = 0.3
@@ -590,6 +592,7 @@ struct OverlayItem: Codable, Identifiable, Equatable {
         dispW = try c.decode(Double.self, forKey: .dispW)
         dispH = try c.decode(Double.self, forKey: .dispH)
         hasAudio = try c.decodeIfPresent(Bool.self, forKey: .hasAudio) ?? false
+        isPhoto = try c.decodeIfPresent(Bool.self, forKey: .isPhoto) ?? false
         cx = try c.decodeIfPresent(Double.self, forKey: .cx) ?? 0.72
         cy = try c.decodeIfPresent(Double.self, forKey: .cy) ?? 0.3
         scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 0.4

@@ -163,13 +163,7 @@ struct PixelColors: Sendable {
 extension OverlayItem {
     /// The frame of the window's file at `local` seconds, cut the way the window shows it, without any effect.
     func plainFrame(at local: Double, maxSide: CGFloat = 640) async throws -> CGImage {
-        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        gen.appliesPreferredTrackTransform = true
-        gen.maximumSize = CGSize(width: maxSide, height: maxSide)
-        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.05, preferredTimescale: 600)
-        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.05, preferredTimescale: 600)
-        let time = srcStart + min(max(0, local), max(0, duration - 0.02)) * speed
-        let image = try await gen.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+        let image = isPhoto ? try await photo(maxSide: maxSide) : try await videoFrame(at: local, maxSide: maxSide)
         let w = CGFloat(image.width), h = CGFloat(image.height)
         var r = CGRect(x: cropL * w, y: cropT * h, width: max(1, (cropR - cropL) * w), height: max(1, (cropB - cropT) * h))
         if shape == 2 {
@@ -177,6 +171,22 @@ extension OverlayItem {
             r = CGRect(x: r.midX - side / 2, y: r.midY - side / 2, width: side, height: side)
         }
         return image.cropping(to: r) ?? image
+    }
+
+    private func photo(maxSide: CGFloat) async throws -> CGImage {
+        let url = url
+        guard let image = await Task.detached(operation: { PhotoCache.decode(url, maxSide: Int(maxSide)) }).value else { throw CocoaError(.fileReadCorruptFile) }
+        return image
+    }
+
+    private func videoFrame(at local: Double, maxSide: CGFloat) async throws -> CGImage {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: maxSide, height: maxSide)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.05, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.05, preferredTimescale: 600)
+        let time = srcStart + min(max(0, local), max(0, duration - 0.02)) * speed
+        return try await gen.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
     }
 }
 
