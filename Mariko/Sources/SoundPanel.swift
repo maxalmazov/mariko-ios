@@ -6,8 +6,6 @@ struct SoundPanel: View {
     @State private var importing = false
     @State private var origVol: Double = 100
     @State private var trackVol: Double = 100
-    @State private var trackSoundOpen = false
-    @State private var videoSoundOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -27,10 +25,6 @@ struct SoundPanel: View {
         .onChange(of: ed.selectedAudio) { _, _ in syncTrackVol() }
         // Undo moves the slider back too.
         .onChange(of: ed.project.origVolPct) { _, v in origVol = v }
-        .sheet(isPresented: $trackSoundOpen) {
-            if let i = ed.selectedAudio { TrackSoundSheet(ed: ed, index: i) }
-        }
-        .sheet(isPresented: $videoSoundOpen) { VideoSoundSheet(ed: ed) }
     }
 
     private func syncTrackVol() {
@@ -85,9 +79,9 @@ struct SoundPanel: View {
             ed.setOrigVolume(origVol)
             ed.rebuild()
         }
-        SoundProcessingRow(title: localized("Video sound processing"), current: ed.project.videoFx) { k in ed.setVideoFx(k) }
+        SoundProcessingRow(title: localized("Video sound processing"), current: ed.project.videoFx) { ed.open(.videoProcessing) }
             .padding(.top, 4)
-        SecondaryButton(icon: "ic_volume", label: localized("Equalizer and noise")) { videoSoundOpen = true }
+        SecondaryButton(icon: "ic_volume", label: localized("Equalizer and noise")) { ed.open(.videoSound) }
         SecondaryButton(icon: "ic_check", label: localized("Check the sound")) { ed.checkSound() }
             .accessibilityHint(localized("Looks for noise, quiet speech, distortion and uneven loudness"))
         if ed.project.audios.isEmpty {
@@ -131,9 +125,9 @@ struct SoundPanel: View {
             ed.updateTrack(i) { $0.volPct = trackVol }
         }
         FadeSliders(ed: ed, index: i, track: a)
-        SoundProcessingRow(title: localized("Track sound processing"), current: a.fx) { k in ed.updateTrack(i) { $0.fx = k } }
+        SoundProcessingRow(title: localized("Track sound processing"), current: a.fx) { ed.open(.trackProcessing(i)) }
             .padding(.top, 4)
-        SecondaryButton(icon: "ic_volume", label: localized("Equalizer, noise, volume keys")) { trackSoundOpen = true }
+        SecondaryButton(icon: "ic_volume", label: localized("Equalizer, noise, volume keys")) { ed.open(.trackSound(i)) }
         SwitchRow(title: localized("Mute the video sound"), subtitle: localized("While this track plays"),
                   isOn: Binding(get: { a.muteVideo }, set: { v in ed.updateTrack(i) { $0.muteVideo = v } }))
             .padding(.top, 4)
@@ -238,18 +232,25 @@ struct DuckingSliders: View {
 struct SoundProcessingRow: View {
     let title: String
     let current: Int
+    let onOpen: () -> Void
+
+    var body: some View {
+        ListRow(icon: "ic_volume", title: title, subtitle: localized(AudioFxKind.names[current]), trailing: "ic_forward", action: onOpen)
+    }
+}
+
+/// The kinds of sound processing; the chosen one is heard at once.
+struct SoundProcessingChoices: View {
+    let current: Int
     let onPick: (Int) -> Void
-    @State private var open = false
 
     private let icons = ["ic_close", "ic_mic", "ic_volume", "ic_music", "ic_style"]
 
     var body: some View {
-        ListRow(icon: "ic_volume", title: title, subtitle: localized(AudioFxKind.names[current]), trailing: "ic_forward") { open = true }
-        .sheet(isPresented: $open) {
-            ActionSheetView(content: ActionSheetContent(title: localized("Sound processing"), actions: AudioFxKind.names.indices.map { k in
-                SheetAction(icon: icons[k], title: localized(AudioFxKind.names[k]), subtitle: localized(AudioFxKind.descriptions[k]),
-                            selected: k == current) { onPick(k) }
-            }))
+        VStack(spacing: Metrics.gap) {
+            ForEach(AudioFxKind.names.indices, id: \.self) { k in
+                ListRow(icon: icons[k], title: localized(AudioFxKind.names[k]), subtitle: localized(AudioFxKind.descriptions[k]), selected: k == current) { onPick(k) }
+            }
         }
     }
 }

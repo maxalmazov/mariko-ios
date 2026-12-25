@@ -8,21 +8,11 @@ import SwiftUI
 struct VideoPanel: View {
     @ObservedObject var ed: Editor
     let onPickVideo: () -> Void
-    @State private var cropOpen = false
     @State private var fillers: FillerChoice?
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var photoFilesOpen = false
-    @State private var reframeOpen = false
-    @State private var clipVolumeOpen = false
-    @State private var speedCurveOpen = false
-    @State private var effect: ClipEffect?
     @State private var moreOpen = false
     @State private var transcriptOpen = false
-
-    private enum ClipEffect: String, Identifiable {
-        case color, mask, stabilize, zoom, backdrop
-        var id: String { rawValue }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -56,18 +46,6 @@ struct VideoPanel: View {
             }
         }
         .sheet(isPresented: $transcriptOpen) { TranscriptSheet(ed: ed) }
-        .sheet(isPresented: $reframeOpen) { ReframeSheet(ed: ed) }
-        .sheet(isPresented: $clipVolumeOpen) { ClipVolumeSheet(ed: ed) }
-        .sheet(isPresented: $speedCurveOpen) { SpeedCurveSheet(ed: ed) }
-        .sheet(item: $effect) { e in
-            switch e {
-            case .color: ColorSheet(ed: ed, target: .clip)
-            case .mask: MaskSheet(ed: ed, target: .clip)
-            case .stabilize: StabilizeSheet(ed: ed)
-            case .zoom: ZoomSheet(ed: ed)
-            case .backdrop: BackdropSheet(ed: ed)
-            }
-        }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             ed.addPhotos(items)
@@ -76,7 +54,6 @@ struct VideoPanel: View {
         .fileImporter(isPresented: $photoFilesOpen, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { ed.addPhotoFiles(urls) }
         }
-        .fullScreenCover(isPresented: $cropOpen) { CropScreen(ed: ed) }
         .sheet(item: $fillers) { FillerSheet(ed: ed, choice: $0) }
     }
 
@@ -101,20 +78,20 @@ struct VideoPanel: View {
     }
 
     /// Constant speeds first; the curve editor is one step further.
-    private func speedSheet(_ cur: Double) {
-        let curved = ed.selectedClipIndex.map { ed.project.clips[$0].speedCurve.count >= 2 } ?? false
+    private func speedWindow() {
+        let ed = ed
+        func isCurved() -> Bool { ed.selectedClipIndex.map { ed.project.clips[$0].speedCurve.count >= 2 } ?? false }
+        func speed() -> Double { ed.selectedClipIndex.map { ed.project.clips[$0].speed } ?? 1 }
         ed.sheet = ActionSheetContent(title: localized("Speed"), actions: SpeedFmt.values.map { v in
             SheetAction(icon: "ic_speed", title: SpeedFmt.label(v),
                         subtitle: v < 1 ? localized("Slow motion") : v > 1 ? localized("Fast forward") : localized("Normal"),
-                        selected: !curved && abs(v - cur) < 0.01) {
-                if curved { ed.setSpeedCurve([]) }
+                        selected: !isCurved() && abs(v - speed()) < 0.01, keepsOpen: true) {
+                if isCurved() { ed.setSpeedCurve([]) }
                 ed.setSpeed(v)
             }
         } + [
-            SheetAction(icon: "ic_speed", title: localized("Speed curve…"), subtitle: curved ? localized("On") : localized("Faster and slower inside the part"),
-                        selected: curved) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { speedCurveOpen = true }
-            },
+            SheetAction(icon: "ic_speed", title: localized("Speed curve…"),
+                        subtitle: isCurved() ? localized("On") : localized("Faster and slower inside the part"), selected: isCurved()) { ed.open(.speedCurve) },
         ])
     }
 
@@ -132,18 +109,18 @@ struct VideoPanel: View {
         switch action {
         case .split: return make("ic_cut", localized("Split")) { ed.splitClip() }
         case .speed:
-            return make("ic_speed", localized("Speed %@", c.speedCurve.count >= 2 ? "∿" : SpeedFmt.label(c.speed))) { speedSheet(c.speed) }
-        case .volume: return make("ic_volume", localized("Volume %d%%", Int(c.volPct)), enabled: c.hasAudio) { clipVolumeOpen = true }
-        case .frame: return make("ic_crop", localized(c.hasCrop ? "Frame: changed" : "Frame")) { cropOpen = true }
+            return make("ic_speed", localized("Speed %@", c.speedCurve.count >= 2 ? "∿" : SpeedFmt.label(c.speed))) { speedWindow() }
+        case .volume: return make("ic_volume", localized("Volume %d%%", Int(c.volPct)), enabled: c.hasAudio) { ed.open(.volume) }
+        case .frame: return make("ic_crop", localized(c.hasCrop ? "Frame: changed" : "Frame")) { ed.open(.frame(.clip)) }
         case .filters: return make("ic_filter", localized("Filters")) { ed.panel = .filters }
         case .duplicate: return make("ic_overlay", localized("Duplicate")) { ed.duplicateClip() }
         case .delete: return make("ic_delete", localized("Delete"), danger: true) { ed.deleteClip() }
-        case .color: return make("ic_style", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color }
-        case .mask: return make("ic_mask", localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask }
-        case .backdrop: return make("ic_overlay", localized(ed.project.backdrop(of: c).kind == .black ? "Background" : "Background: on")) { effect = .backdrop }
-        case .stabilize: return make("ic_steady", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { effect = .stabilize }
-        case .zoom: return make("ic_add", localized(c.zoomKeys.isEmpty ? "Zoom the picture" : "Zoom: on")) { effect = .zoom }
-        case .reframe: return make("ic_face", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true }
+        case .color: return make("ic_style", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { ed.open(.color(.clip)) }
+        case .mask: return make("ic_mask", localized(c.mask.isOn ? "Mask: on" : "Mask")) { ed.open(.mask(.clip)) }
+        case .backdrop: return make("ic_overlay", localized(ed.project.backdrop(of: c).kind == .black ? "Background" : "Background: on")) { ed.open(.backdrop) }
+        case .stabilize: return make("ic_steady", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { ed.open(.stabilize) }
+        case .zoom: return make("ic_add", localized(c.zoomKeys.isEmpty ? "Zoom the picture" : "Zoom: on")) { ed.open(.zoom) }
+        case .reframe: return make("ic_face", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { ed.open(.reframe) }
         case .pauses: return make("ic_cut", localized("Cut pauses")) { pausesSheet() }
         case .fillers: return make("ic_text", localized("Remove filler words")) { fillers = ed.fillerChoice() }
         case .transcript: return make("ic_list", localized("Edit by text"), enabled: ed.cueCount > 0) { transcriptOpen = true }
@@ -153,27 +130,24 @@ struct VideoPanel: View {
         case .freeze: return make("ic_pause", localized("Freeze frame")) { ed.freezeFrame() }
         case .transition:
             let title = i == 0 ? localized("Appearance") : localized("Transition before the part")
-            return make("ic_video", localized(c.trans == 0 ? "Transition" : Transitions.names[safe: c.trans] ?? "Transition")) { transitionSheet(c, title: title, isFirst: i == 0) }
+            return make("ic_video", localized(c.trans == 0 ? "Transition" : Transitions.names[safe: c.trans] ?? "Transition")) { transitionWindow(title: title, isFirst: i == 0) }
         }
     }
 
-    private func transitionSheet(_ c: Clip, title: String, isFirst: Bool) {
+    private func transitionWindow(title: String, isFirst: Bool) {
+        let ed = ed
         // Before the first part there is no picture to dissolve from.
         let modes = Transitions.names.indices.filter { !isFirst || $0 != Dissolve.mode }
-        ed.sheet = ActionSheetContent(title: title, actions: modes.map { k in
-            SheetAction(icon: "ic_video", title: localized(Transitions.names[k]), selected: k == c.trans) {
-                if k == 0 {
-                    ed.setTransition(0)
-                    return
-                }
-                ed.sheet = ActionSheetContent(title: localized("Length"), actions: Transitions.lengths.indices.map { q in
-                    SheetAction(icon: "ic_speed", title: localized(Transitions.lengthNames[q]),
-                                selected: abs(Transitions.lengths[q] - c.transDur) < 0.01 && c.trans == k) {
-                        ed.setTransition(k, length: Transitions.lengths[q])
-                    }
-                })
+        func current() -> (mode: Int, length: Double) { ed.selectedClipIndex.map { (ed.project.clips[$0].trans, ed.project.clips[$0].transDur) } ?? (0, 0.5) }
+        func lengths() -> [SheetAction] {
+            Transitions.lengths.indices.map { q in
+                SheetAction(icon: "ic_speed", title: localized(Transitions.lengthNames[q]), selected: abs(Transitions.lengths[q] - current().length) < 0.01,
+                            keepsOpen: true) { ed.setTransition(current().mode, length: Transitions.lengths[q]) }
             }
-        })
+        }
+        ed.sheet = ActionSheetContent(title: title, actions: modes.map { k in
+            SheetAction(icon: "ic_video", title: localized(Transitions.names[k]), selected: k == current().mode, keepsOpen: true) { ed.setTransition(k) }
+        }, more: { current().mode == 0 ? nil : ActionSheetContent.More(title: localized("Length"), actions: lengths) })
     }
 
     private func pausesSheet() {
@@ -217,214 +191,6 @@ struct FillerSheet: View {
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear { on = Set(choice.words.filter { !SmartCut.isWeak($0) }) }
-    }
-}
-
-// MARK: - Frame crop
-
-/// What the frame screen crops: the part under the playhead or a window over the video.
-enum CropTarget {
-    case clip
-    case overlay(Int)
-}
-
-struct CropScreen: View {
-    @ObservedObject var ed: Editor
-    var target: CropTarget = .clip
-    @Environment(\.dismiss) private var dismiss
-    @State private var frame: UIImage?
-    @State private var rect: [Double] = [0, 0, 1, 1]
-    @State private var lock: Double = 0
-    @State private var all = false
-    @State private var dragStart: [Double]?
-
-    /// The video being cropped: its file, frame size, current crop and the source time to show.
-    private struct Source {
-        let url: URL
-        let dispW: Double
-        let dispH: Double
-        let crop: [Double]
-        let time: Double
-        let sharedFileParts: Int
-        var isPhoto = false
-    }
-
-    private var clip: Source? {
-        switch target {
-        case .clip:
-            guard let i = ed.selectedClipIndex else { return nil }
-            let c = ed.project.clips[i]
-            return Source(url: c.url, dispW: c.dispW, dispH: c.dispH, crop: [c.cropL, c.cropT, c.cropR, c.cropB],
-                          time: c.timeMap.source(local: ed.pos - ed.offset(of: i)),
-                          sharedFileParts: ed.project.clips.filter { $0.file == c.file }.count, isPhoto: c.isPhoto)
-        case .overlay(let i):
-            guard let o = ed.project.overlays[safe: i] else { return nil }
-            return Source(url: o.url, dispW: o.dispW, dispH: o.dispH, crop: [o.cropL, o.cropT, o.cropR, o.cropB],
-                          time: o.srcStart + max(0, min(o.duration, ed.pos - o.start)) * o.speed, sharedFileParts: 1)
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            WindowTitle(title: localized("Frame"), onClose: { dismiss() })
-                .padding(.horizontal, Metrics.padding)
-                .padding(.top, 6)
-            GeometryReader { geo in
-                if let c = clip {
-                    let aspect = c.dispW / max(1, c.dispH)
-                    let fit = geo.size.width / max(1, geo.size.height) > aspect
-                        ? CGSize(width: geo.size.height * aspect, height: geo.size.height)
-                        : CGSize(width: geo.size.width, height: geo.size.width / aspect)
-                    ZStack(alignment: .topLeading) {
-                        if let frame {
-                            Image(uiImage: frame).resizable().frame(width: fit.width, height: fit.height)
-                        } else {
-                            Color.black.frame(width: fit.width, height: fit.height)
-                        }
-                        cropOverlay(size: fit)
-                    }
-                    .frame(width: fit.width, height: fit.height)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                }
-            }
-            .padding(16)
-            VStack(alignment: .leading, spacing: 8) {
-                MText(localized("Drag the corners and sides of the frame, or move it whole. Proportions can be locked:"), size: TextSize.secondary, color: Theme.text2)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        let names = [localized("Free"), localized("As is"), "9:16", "1:1", "4:5", "16:9", localized("Reset")]
-                        let vals: [Double] = [0, (clip?.dispW ?? 1) / max(1, clip?.dispH ?? 1), 9.0 / 16, 1, 0.8, 16.0 / 9, -1]
-                        ForEach(names.indices, id: \.self) { k in
-                            Chip(label: names[k], selected: vals[k] >= 0 && abs(lock - vals[k]) < 0.001 && k > 0) {
-                                if vals[k] < 0 {
-                                    rect = [0, 0, 1, 1]
-                                    lock = 0
-                                } else {
-                                    lock = vals[k]
-                                    applyLock()
-                                }
-                            }
-                        }
-                    }
-                }
-                if let c = clip, c.sharedFileParts > 1 {
-                    Chip(label: localized("For all parts of this video"), selected: all) { all.toggle() }
-                }
-                PrimaryButton(label: localized("Done"), fullWidth: true) {
-                    switch target {
-                    case .clip: ed.setCrop(rect, all: all)
-                    case .overlay(let i): ed.updateOverlay(i) { o in
-                        o.cropL = rect[0]
-                        o.cropT = rect[1]
-                        o.cropR = rect[2]
-                        o.cropB = rect[3]
-                    }
-                    }
-                    dismiss()
-                }
-                .padding(.top, 4)
-            }
-            .padding(14)
-        }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .onAppear(perform: load)
-    }
-
-    private func load() {
-        guard let c = clip else { return }
-        rect = c.crop
-        all = c.sharedFileParts > 1
-        let t = c.time
-        Task {
-            if c.isPhoto {
-                let url = c.url
-                if let img = await Task.detached(operation: { PhotoCache.decode(url, maxSide: 1280) }).value {
-                    frame = UIImage(cgImage: img)
-                }
-                return
-            }
-            let gen = AVAssetImageGenerator(asset: AVURLAsset(url: c.url))
-            gen.appliesPreferredTrackTransform = true
-            gen.maximumSize = CGSize(width: 1280, height: 1280)
-            gen.requestedTimeToleranceBefore = .zero
-            gen.requestedTimeToleranceAfter = .zero
-            if let img = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)).image {
-                frame = UIImage(cgImage: img)
-            }
-        }
-    }
-
-    /// Keeps the crop at the locked aspect (in frame pixels), centered on the current crop.
-    private func applyLock() {
-        guard lock > 0, let c = clip else { return }
-        let fw = c.dispW, fh = c.dispH
-        var w = (rect[2] - rect[0]) * fw, h = (rect[3] - rect[1]) * fh
-        if w / h > lock { w = h * lock } else { h = w / lock }
-        if w > fw { w = fw; h = w / lock }
-        if h > fh { h = fh; w = h * lock }
-        let cx = (rect[0] + rect[2]) / 2 * fw, cy = (rect[1] + rect[3]) / 2 * fh
-        let l = max(0, min(fw - w, cx - w / 2)), t = max(0, min(fh - h, cy - h / 2))
-        rect = [l / fw, t / fh, (l + w) / fw, (t + h) / fh]
-    }
-
-    private func cropOverlay(size: CGSize) -> some View {
-        let r = CGRect(x: rect[0] * size.width, y: rect[1] * size.height,
-                       width: (rect[2] - rect[0]) * size.width, height: (rect[3] - rect[1]) * size.height)
-        return ZStack(alignment: .topLeading) {
-            // Darken outside the crop.
-            Path { p in
-                p.addRect(CGRect(origin: .zero, size: size))
-                p.addRect(r)
-            }
-            .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
-            Rectangle()
-                .stroke(Color.white, lineWidth: 2)
-                .frame(width: r.width, height: r.height)
-                .offset(x: r.minX, y: r.minY)
-                .contentShape(Rectangle())
-                .gesture(drag(size: size, edges: [true, true, true, true]))
-            ForEach(0..<4, id: \.self) { k in
-                let left = k == 0 || k == 3, top = k < 2
-                Circle()
-                    .fill(Theme.accent)
-                    .frame(width: 22, height: 22)
-                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                    .offset(x: (left ? r.minX : r.maxX) - 11, y: (top ? r.minY : r.maxY) - 11)
-                    .gesture(drag(size: size, edges: [left, top, !left, !top]))
-            }
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-    }
-
-    /// edges: which of left, top, right, bottom move. All four means moving the whole frame.
-    private func drag(size: CGSize, edges: [Bool]) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { v in
-                if dragStart == nil { dragStart = rect }
-                guard let s = dragStart else { return }
-                let dx = Double(v.translation.width / size.width), dy = Double(v.translation.height / size.height)
-                var n = s
-                let minSize = 0.08
-                if edges.allSatisfy({ $0 }) {
-                    let w = s[2] - s[0], h = s[3] - s[1]
-                    let l = max(0, min(1 - w, s[0] + dx)), t = max(0, min(1 - h, s[1] + dy))
-                    n = [l, t, l + w, t + h]
-                } else {
-                    if edges[0] { n[0] = max(0, min(s[2] - minSize, s[0] + dx)) }
-                    if edges[1] { n[1] = max(0, min(s[3] - minSize, s[1] + dy)) }
-                    if edges[2] { n[2] = min(1, max(s[0] + minSize, s[2] + dx)) }
-                    if edges[3] { n[3] = min(1, max(s[1] + minSize, s[3] + dy)) }
-                    if lock > 0, let c = clip {
-                        // Keep proportions: the height follows the width.
-                        let w = (n[2] - n[0]) * c.dispW
-                        let h = w / lock / c.dispH
-                        if edges[1] { n[1] = max(0, n[3] - h) } else { n[3] = min(1, n[1] + h) }
-                    }
-                }
-                rect = n
-            }
-            .onEnded { _ in dragStart = nil }
     }
 }
 
@@ -532,13 +298,6 @@ struct OverlayPanel: View {
     @State private var vol: Double = 100
     @State private var inT: Double = 0
     @State private var outT: Double = 1
-    @State private var cropOpen = false
-    @State private var effect: OverlayEffect?
-
-    private enum OverlayEffect: String, Identifiable {
-        case color, chroma, mask
-        var id: String { rawValue }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -556,18 +315,6 @@ struct OverlayPanel: View {
             sync()
         }
         .onChange(of: ed.selectedOverlay) { _, _ in sync() }
-        .sheet(item: $effect) { e in
-            if let i = current {
-                switch e {
-                case .color: ColorSheet(ed: ed, target: .overlay(i))
-                case .chroma: ChromaSheet(ed: ed, index: i)
-                case .mask: MaskSheet(ed: ed, target: .overlay(i))
-                }
-            }
-        }
-        .fullScreenCover(isPresented: $cropOpen) {
-            if let i = current { CropScreen(ed: ed, target: .overlay(i)) }
-        }
     }
 
     @ViewBuilder private func overlayMotion(_ i: Int, _ o: OverlayItem) -> some View {
@@ -616,9 +363,9 @@ struct OverlayPanel: View {
             ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
                 ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
             },
-            ContextAction(id: "color", icon: "ic_style", label: localized("Adjust")) { effect = .color },
-            ContextAction(id: "chroma", icon: "ic_filter", label: localized(o.chroma.on ? "Chroma: on" : "Chroma key")) { effect = .chroma },
-            ContextAction(id: "mask", icon: "ic_mask", label: localized("Mask")) { effect = .mask },
+            ContextAction(id: "color", icon: "ic_style", label: localized("Adjust")) { ed.open(.color(.overlay(i))) },
+            ContextAction(id: "chroma", icon: "ic_filter", label: localized(o.chroma.on ? "Chroma: on" : "Chroma key")) { ed.open(.chroma(i)) },
+            ContextAction(id: "mask", icon: "ic_mask", label: localized("Mask")) { ed.open(.mask(.overlay(i))) },
             ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateOverlay(i) },
             ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteOverlay(i) },
         ])
@@ -663,10 +410,10 @@ struct OverlayPanel: View {
             ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(o.speed))) {
                 ed.sheet = ActionSheetContent(title: localized("Window speed"), actions: SpeedFmt.values.map { v in
                     SheetAction(icon: "ic_speed", title: v == 1 ? localized("Normal speed") : SpeedFmt.label(v),
-                                selected: abs(o.speed - v) < 0.001) { ed.setOverlaySpeed(i, v) }
+                                selected: abs((ed.project.overlays[safe: i]?.speed ?? 1) - v) < 0.001, keepsOpen: true) { ed.setOverlaySpeed(i, v) }
                 })
             },
-            ContextAction(id: "frame", icon: "ic_crop", label: localized(o.hasCrop ? "Frame changed" : "Window frame")) { cropOpen = true },
+            ContextAction(id: "frame", icon: "ic_crop", label: localized(o.hasCrop ? "Frame changed" : "Window frame")) { ed.open(.frame(.overlay(i))) },
         ])
         overlayMotion(i, o)
         SectionLabel(text: localized("Window filter"))

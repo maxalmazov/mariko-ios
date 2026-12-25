@@ -151,44 +151,36 @@ extension Clip {
 
 /// Speed curve editor: presets first, then five points to drag up (faster) or down (slower).
 /// Changes apply when a finger is lifted, so the preview plays the new timing.
-struct SpeedCurveSheet: View {
+struct SpeedCurveControls: View {
     @ObservedObject var ed: Editor
-    @Environment(\.dismiss) private var dismiss
     @State private var curve: [Double] = Array(repeating: 1, count: SpeedCurve.nodes)
     @State private var dragging: Int?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                WindowTitle(title: localized("Speed curve"), onClose: { dismiss() })
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Chip(label: localized("Constant"), selected: currentCurve.isEmpty) { ed.setSpeedCurve([]); sync() }
-                        ForEach(SpeedCurve.presets.indices, id: \.self) { k in
-                            let p = SpeedCurve.presets[k]
-                            Chip(label: localized(p.name), selected: currentCurve == p.curve) { ed.setSpeedCurve(p.curve); sync() }
-                        }
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Chip(label: localized("Constant"), selected: currentCurve.isEmpty) { ed.setSpeedCurve([]); sync() }
+                    ForEach(SpeedCurve.presets.indices, id: \.self) { k in
+                        let p = SpeedCurve.presets[k]
+                        Chip(label: localized(p.name), selected: currentCurve == p.curve) { ed.setSpeedCurve(p.curve); sync() }
                     }
                 }
-                graph
-                    .frame(height: 180)
-                MText(localized("Drag a point up to speed up, down to slow down. The part gets longer or shorter."),
-                      size: TextSize.secondary, color: Theme.text2)
-                if let i = ed.selectedClipIndex {
-                    MText(localized("Length: %@", TimeFmt.clock(ed.project.clips[i].duration)), size: TextSize.secondary, color: Theme.text2)
-                }
-                SwitchRow(title: localized("Keep the voice pitch"), subtitle: localized("Otherwise the pitch follows the speed"),
-                          isOn: Binding(get: { ed.project.preservePitch }, set: { v in
-                              ed.pushUndo()
-                              ed.project.preservePitch = v
-                              ed.clipsChanged()
-                          }))
             }
-            .padding(18)
+            graph
+                .frame(height: 180)
+            MText(localized("Drag a point up to speed up, down to slow down. The part gets longer or shorter."),
+                  size: TextSize.secondary, color: Theme.text2)
+            if let i = ed.selectedClipIndex {
+                MText(localized("Length: %@", TimeFmt.clock(ed.project.clips[i].duration)), size: TextSize.secondary, color: Theme.text2)
+            }
+            SwitchRow(title: localized("Keep the voice pitch"), subtitle: localized("Otherwise the pitch follows the speed"),
+                      isOn: Binding(get: { ed.project.preservePitch }, set: { v in
+                          ed.pushUndo()
+                          ed.project.preservePitch = v
+                          ed.clipsChanged()
+                      }))
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.large])
         .onAppear(perform: sync)
     }
 

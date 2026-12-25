@@ -141,98 +141,74 @@ struct NoiseControl: View {
 }
 
 /// Advanced sound of a track: equalizer, noise reduction, volume keys.
-struct TrackSoundSheet: View {
+struct TrackSoundControls: View {
     @ObservedObject var ed: Editor
     let index: Int
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                WindowTitle(title: localized("Advanced sound"), onClose: { dismiss() })
-                if ed.project.audios.indices.contains(index) {
-                    let a = ed.project.audios[index]
-                    SectionLabel(text: localized("Equalizer"))
-                    EQControls(eq: a.eq) { e in ed.updateTrack(index) { $0.eq = e } }
-                    SectionLabel(text: localized("Noise"))
-                    NoiseControl(value: a.noiseReduction) { v in ed.updateTrack(index) { $0.noiseReduction = v } }
-                    VolumeKeyControls(count: a.volumeKeys.filter { $0.t >= -0.001 && $0.t <= a.duration + 0.001 }.count,
-                                      isActive: !a.volumeKeys.isEmpty,
-                                      current: AudioEnvelope.keyGain(a.volumeKeys, at: ed.pos - a.start),
-                                      onSet: { ed.setVolumeKey(track: index, pct: $0) },
-                                      onRemove: { ed.removeVolumeKey(track: index) },
-                                      onClear: { ed.updateTrack(index) { $0.volumeKeys.removeAll() } })
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            if ed.project.audios.indices.contains(index) {
+                let a = ed.project.audios[index]
+                SectionLabel(text: localized("Equalizer"))
+                EQControls(eq: a.eq) { e in ed.updateTrack(index) { $0.eq = e } }
+                SectionLabel(text: localized("Noise"))
+                NoiseControl(value: a.noiseReduction) { v in ed.updateTrack(index) { $0.noiseReduction = v } }
+                VolumeKeyControls(count: a.volumeKeys.filter { $0.t >= -0.001 && $0.t <= a.duration + 0.001 }.count,
+                                  isActive: !a.volumeKeys.isEmpty,
+                                  current: AudioEnvelope.keyGain(a.volumeKeys, at: ed.pos - a.start),
+                                  onSet: { ed.setVolumeKey(track: index, pct: $0) },
+                                  onRemove: { ed.removeVolumeKey(track: index) },
+                                  onClear: { ed.updateTrack(index) { $0.volumeKeys.removeAll() } })
             }
-            .padding(18)
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
     }
 }
 
 /// Advanced sound of the video's own track.
-struct VideoSoundSheet: View {
+struct VideoSoundControls: View {
     @ObservedObject var ed: Editor
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                WindowTitle(title: localized("Video sound: advanced"), onClose: { dismiss() })
-                SectionLabel(text: localized("Equalizer"))
-                EQControls(eq: ed.project.videoEq) { e in
-                    guard e != ed.project.videoEq else { return }
-                    ed.pushUndo()
-                    ed.project.videoEq = e
-                    ed.clipsChanged()
-                }
-                SectionLabel(text: localized("Noise"))
-                NoiseControl(value: ed.project.videoNoiseReduction) { v in
-                    guard v != ed.project.videoNoiseReduction else { return }
-                    ed.pushUndo()
-                    ed.project.videoNoiseReduction = v
-                    ed.clipsChanged()
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(text: localized("Equalizer"))
+            EQControls(eq: ed.project.videoEq) { e in
+                guard e != ed.project.videoEq else { return }
+                ed.pushUndo()
+                ed.project.videoEq = e
+                ed.clipsChanged()
             }
-            .padding(18)
+            SectionLabel(text: localized("Noise"))
+            NoiseControl(value: ed.project.videoNoiseReduction) { v in
+                guard v != ed.project.videoNoiseReduction else { return }
+                ed.pushUndo()
+                ed.project.videoNoiseReduction = v
+                ed.clipsChanged()
+            }
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
     }
 }
 
 /// Volume of one video part.
-struct ClipVolumeSheet: View {
+struct ClipVolumeControls: View {
     @ObservedObject var ed: Editor
-    @Environment(\.dismiss) private var dismiss
     @State private var v: Double = 100
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                WindowTitle(title: localized("Part volume"), onClose: { dismiss() })
-                SliderRow(title: localized("Volume"), range: 0...100, step: 5, value: $v, format: { "\(Int($0))%" }) { ed.setClipVolume(v) }
-                    .accessibilityLabel(localized("Part volume"))
-                MText(localized("Of the video sound volume set in Sound. Other parts keep theirs."), size: TextSize.secondary, color: Theme.text2)
-                if let i = ed.selectedClipIndex {
-                    let c = ed.project.clips[i]
-                    VolumeKeyControls(count: c.visibleVolumeKeys.count, isActive: !c.volumeKeys.isEmpty,
-                                      current: c.volumeKeyGain(at: ed.pos - ed.offset(of: i)),
-                                      onSet: { ed.setClipVolumeKey(pct: $0) },
-                                      onRemove: { ed.removeClipVolumeKey() },
-                                      onClear: { ed.updateClip { $0.volumeKeys.removeAll() } })
-                    MText(localized("The keys stay on their sound when you cut, trim, move or speed up the part."), size: TextSize.secondary, color: Theme.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            SliderRow(title: localized("Volume"), range: 0...100, step: 5, value: $v, format: { "\(Int($0))%" }) { ed.setClipVolume(v) }
+                .accessibilityLabel(localized("Part volume"))
+            MText(localized("Of the video sound volume set in Sound. Other parts keep theirs."), size: TextSize.secondary, color: Theme.text2)
+            if let i = ed.selectedClipIndex {
+                let c = ed.project.clips[i]
+                VolumeKeyControls(count: c.visibleVolumeKeys.count, isActive: !c.volumeKeys.isEmpty,
+                                  current: c.volumeKeyGain(at: ed.pos - ed.offset(of: i)),
+                                  onSet: { ed.setClipVolumeKey(pct: $0) },
+                                  onRemove: { ed.removeClipVolumeKey() },
+                                  onClear: { ed.updateClip { $0.volumeKeys.removeAll() } })
+                MText(localized("The keys stay on their sound when you cut, trim, move or speed up the part."), size: TextSize.secondary, color: Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(18)
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
         .onAppear { if let i = ed.selectedClipIndex { v = ed.project.clips[i].volPct } }
     }
 }
