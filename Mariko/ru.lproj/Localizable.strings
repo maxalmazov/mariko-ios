@@ -363,7 +363,6 @@
 "No need" = "Не надо";
 "Pieces cut: %d, shorter by %@ s" = "Вырезано кусков: %d, короче на %@ с";
 "Frame" = "Кадр";
-"Drag the corners and sides of the frame, or move it whole. Proportions can be locked:" = "Тяните углы и стороны рамки, двигайте её целиком. Пропорции можно зафиксировать:";
 "Free" = "Свободно";
 "For all parts of this video" = "Для всех частей этого видео";
 
@@ -758,8 +757,6 @@
 "Ellipse" = "Эллипс";
 "For videos shot on a green or blue screen" = "Для видео, снятых на зелёном или синем фоне";
 "Height" = "Высота";
-"Invert" = "Обратить";
-"Keep the outside instead" = "Оставить то, что снаружи";
 "Left – right" = "Влево – вправо";
 "Linear" = "Линейная";
 "Mask" = "Маска";
@@ -778,7 +775,7 @@
 "Stabilizing" = "Стабилизируем";
 "Strength" = "Сила";
 "Temperature, tint, highlights, shadows" = "Температура, оттенок, света, тени";
-"Tolerance" = "Допуск";
+"Tolerance" = "Порог";
 "Turn off" = "Выключить";
 "Up – down" = "Вверх – вниз";
 "Width" = "Ширина";
@@ -879,7 +876,6 @@
 "Edit by text" = "Монтаж по тексту";
 "Quick check in 480p" = "Быстрая проверка в 480p";
 "Makes a small draft to watch before saving" = "Делает небольшой черновик, чтобы посмотреть перед сохранением";
-"Move the mask with a finger on the video; resize and turn it with two fingers." = "Двигайте маску пальцем по видео, двумя пальцами меняйте размер и поворот.";
 "Drag to move, use two fingers to resize and turn. The sliders below set exact values." = "Перетащите, чтобы сдвинуть; двумя пальцами меняйте размер и поворот. Точные значения задают ползунки ниже.";
 "The volume here still follows the keys that stayed in the cut-off sound." = "Громкость здесь ещё следует ключам, которые остались в отрезанном звуке.";
 "The keys stay on their sound when you cut, trim, move or speed up the part." = "Ключи остаются на своём звуке, когда вы режете, обрезаете, двигаете или ускоряете часть.";
@@ -931,11 +927,9 @@
 "Zoom: on" = "Приближение: вкл.";
 "Pinch to zoom, drag to choose the place. The slider below sets the zoom too." = "Щипком приближайте, пальцем двигайте картинку. Приближение задаёт и ползунок ниже.";
 "Put the playhead on a video part: a photo has its own motion." = "Поставьте линию на часть с видео: у фото своё движение.";
-"Pinch the video to zoom and drag it to choose the place: a point is set at the playhead. The picture moves smoothly between points." = "Приближайте видео двумя пальцами и двигайте одним: точка появится там, где стоит линия. Между точками картинка движется плавно.";
 "Zoom at the playhead" = "Приближение у линии";
 "No points yet. One point zooms the whole part; add another one to change the zoom over time." = "Точек пока нет. Одна точка приближает всю часть; чтобы приближение менялось, добавьте ещё одну.";
 "The zoom here still follows the points that stayed in the cut-off video." = "Приближение здесь задают точки, оставшиеся в обрезанном видео.";
-"Points: %d. Tap one to go to it; drag it on the timeline to move it." = "Точек: %d. Коснитесь точки, чтобы перейти к ней; на таймлайне её можно двигать.";
 "Point here" = "Точка здесь";
 "Remove all points" = "Убрать все точки";
 "Remove point" = "Убрать точку";
@@ -960,9 +954,6 @@
 "Auto zoom is already like this" = "Автозум уже такой";
 "Closer places: %d. The points can be changed." = "Приближений: %d. Точки можно изменить.";
 "The removed color" = "Убираемый цвет";
-"Move a finger over the background in the window and lift it on the color to remove." = "Ведите пальцем по фону в окошке и отпустите на цвете, который нужно убрать.";
-"Do not pick" = "Не выбирать";
-"Pick the color on the video" = "Выбрать цвет на видео";
 "Remove the tint from the edges" = "Убрать отсвет с краёв";
 "A larger tolerance removes more shades. If edges of a face or clothes disappear, make it smaller." = "Чем больше допуск, тем больше оттенков убирается. Если пропадают края лица или одежды, уменьшите его.";
 "The frame could not be read" = "Не удалось прочитать кадр";
@@ -987,3 +978,30 @@
 "What to put over the video" = "Что положить поверх видео";
 "Your picture" = "Своя картинка";
 "Video on top" = "Видео поверх";
+
+/* Modes: arrange, focus, adjust */
+"Arrange" = "Расположение";
+"Shows the whole picture large, to move things on it." = "Показывает всю картинку крупно, чтобы двигать на ней предметы.";
+"Tap an object to choose it" = "Коснитесь предмета, чтобы выбрать его";
+"Tap an object to choose it, drag to move it, use two fingers to resize and turn." = "Коснитесь предмета, чтобы выбрать, ведите, чтобы сдвинуть, двумя пальцами меняйте размер и поворот.";
+"Nothing is chosen" = "Ничего не выбрано";
+"Next object" = "Следующий предмет";
+"Subtitle" = "Субтитр";
+"Fold the panel" = "Свернуть панель";
+"Unfold the panel" = "Развернуть панель";
+"Usual size of the picture" = "Обычный размер картинки";
+"Time" = "Время";
+"Take the color from the video" = "Взять цвет с видео";
+"Move a finger over the background and lift it on the color to remove." = "Ведите пальцем по фону и отпустите на цвете, который убрать.";
+"Result" = "Результат";
+"Remove the tint" = "Убрать оттенок";
+"Shape" = "Форма";
+"Turn and edge" = "Поворот и край";
+"Keep the outside" = "Оставить снаружи";
+"A line has no size: change its edge." = "У линии нет размера: меняйте её край.";
+"One finger moves the mask, two resize and turn it." = "Один палец двигает маску, два меняют размер и поворот.";
+"Points" = "Точки";
+"Pinch the video to zoom, drag it to choose the place." = "Разводите пальцы, чтобы приблизить, ведите, чтобы выбрать место.";
+"Drag the corners of the frame, or move it whole." = "Тяните углы рамки или двигайте её целиком.";
+"Drag the corners of the frame, or move it whole. Two fingers enlarge the picture." = "Тяните углы рамки или двигайте её целиком. Два пальца увеличивают картинку.";
+"%d by %d percent" = "%d на %d процентов";

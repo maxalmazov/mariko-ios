@@ -179,19 +179,16 @@ struct MaskHandles: View {
             .accessibilityElement()
             .accessibilityLabel(localized("Mask"))
             .accessibilityHint(localized("Drag to move, use two fingers to resize and turn. The sliders below set exact values."))
+            .accessibilityIdentifier("mask.surface")
         }
     }
 
     private func handle(vertical: Bool, _ mask: VideoMask, _ picture: PicturePlacement) -> some View {
-        let side = vertical ? CGPoint(x: 0, y: CGFloat(mask.h) * picture.size.height / 2)
-            : CGPoint(x: CGFloat(mask.w) * picture.size.width / 2, y: 0)
+        // On its side of the mask; outside it when the mask is so small that the dots would cover it.
+        let box = CGRect(x: 0, y: 0, width: CGFloat(mask.w) * picture.size.width, height: CGFloat(mask.h) * picture.size.height).outsideHandles
+        let side = vertical ? CGPoint(x: 0, y: box.height / 2) : CGPoint(x: box.width / 2, y: 0)
         let p = side.applying(mask.transform(on: picture))
-        return Circle()
-            .fill(Theme.accent)
-            .overlay(Circle().stroke(Color.white, lineWidth: 2))
-            .frame(width: 18, height: 18)
-            .frame(width: Metrics.touch, height: Metrics.touch)
-            .contentShape(Rectangle())
+        return PictureHandle()
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in live = begin().stretched(vertical: vertical, by: v.translation, on: picture) }
                 .updating($pulling) { _, state, _ in state = true })

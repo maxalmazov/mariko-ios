@@ -55,7 +55,7 @@ class AppTestCase: XCTestCase {
             try pickVideos()
         }
         // The simulators of the CI check and decode the videos without a graphics chip.
-        try waitForParts(videos.count, 180)
+        try waitForParts(videos.count, 400)
         Self.hasImported = true
     }
 
@@ -89,7 +89,7 @@ class AppTestCase: XCTestCase {
 
     func text(_ text: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
 
-    private func wait(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+    func wait(_ seconds: Double, _ condition: () -> Bool) -> Bool {
         let start = Date()
         while !condition() {
             let waited = Date().timeIntervalSince(start)
@@ -121,7 +121,24 @@ class AppTestCase: XCTestCase {
         try waitFor("«\(label)»", seconds, file: file, line: line) { self.find(label, in: query).exists }
         let e = find(label, in: query)
         try reveal(e, label, file: file, line: line)
+        settle(e)
         e.tap()
+    }
+
+    /// Waits until the element stands still: a tap on a window that is still rising goes past it.
+    func settle(_ e: XCUIElement) {
+        var last = CGRect.null
+        _ = wait(10) {
+            let now = e.exists ? e.frame : .null
+            defer { last = now }
+            return !now.isNull && now == last
+        }
+    }
+
+    /// Waits until a tool has the whole screen, and the picture its place.
+    func waitForFocusMode(file: StaticString = #filePath, line: UInt = #line) throws {
+        try waitFor("the tool on the whole screen", file: file, line: line) { self.app.buttons["focus.done"].exists }
+        settle(stage)
     }
 
     /// Scrolls the panel or window until the middle of the element can be touched.
@@ -145,6 +162,13 @@ class AppTestCase: XCTestCase {
 
     /// Scrolls what is open by about a tenth of the screen. The column changes: a slider or a row under the finger may take a drag.
     private func scroll(_ step: Int, isDown: Bool) {
+        // The list of a small window: a pull down on its title would close it.
+        let window = app.descendants(matching: .any)["window"]
+        if window.exists {
+            let f = window.frame, h = app.frame.height
+            let list = (top: (f.minY + 75) / h, bottom: (min(f.maxY, h) - 40) / h)
+            return drag(from: CGVector(dx: 0.6, dy: isDown ? list.bottom : list.top), to: CGVector(dx: 0.6, dy: isDown ? list.top : list.bottom))
+        }
         // A half-high window grows only after a long pull, and its list scrolls only then.
         if isSheetOpen, isDown, step == 0 { drag(from: CGVector(dx: 0.5, dy: 0.9), to: CGVector(dx: 0.5, dy: 0.25)) }
         let x = [0.35, 0.65, 0.22, 0.8][step % 4], screen = app.frame.size
@@ -169,6 +193,8 @@ class AppTestCase: XCTestCase {
 
     /// Upper edge of what scrolls: elements above it have been scrolled away.
     private var visibleTop: Double {
+        let window = app.descendants(matching: .any)["window"]
+        if window.exists { return window.frame.minY + 48 }
         let done = app.buttons["panel.done"]
         return !isSheetOpen && done.exists ? done.frame.maxY : app.frame.height * 0.3
     }
@@ -209,6 +235,20 @@ class AppTestCase: XCTestCase {
         try waitFor("the panel «\(tool)»") { self.app.buttons["panel.done"].exists }
     }
 
+    /// The check mark of the open tool: on the picture, or in the panel.
+    func finishTool(file: StaticString = #filePath, line: UInt = #line) throws {
+        let done = app.buttons["focus.done"].exists ? app.buttons["focus.done"] : app.buttons["panel.done"]
+        try waitFor("the check mark of the tool", 10, file: file, line: line) { done.exists && done.isHittable }
+        done.tap()
+        try waitFor("the tabs after the tool", 10, file: file, line: line) { self.app.buttons["tool.ic_video"].isHittable }
+    }
+
+    /// Closes the small window with choices; what was chosen in it is applied already.
+    func closeWindow(file: StaticString = #filePath, line: UInt = #line) throws {
+        try tap("Закрыть", file: file, line: line)
+        try waitFor("the closed window", 10, file: file, line: line) { !self.app.descendants(matching: .any)["window"].exists }
+    }
+
     /// The less used actions of a part, behind the three dots.
     func openMore(_ action: String) throws {
         try open("Видео")
@@ -232,7 +272,12 @@ class AppTestCase: XCTestCase {
         let s = app.sliders.matching(NSPredicate(format: "label == %@", title)).firstMatch
         try waitFor("the slider «\(title)»", 10, file: file, line: line) { s.exists }
         try reveal(s, title, file: file, line: line)
-        s.adjust(toNormalizedSliderPosition: position)
+        // The system puts the thumb only near the asked place.
+        for _ in 0..<4 {
+            settle(s)
+            s.adjust(toNormalizedSliderPosition: position)
+            if wait(3, { abs(s.normalizedSliderPosition - position) < 0.06 }) { return }
+        }
     }
 
     /// Answers the permission windows of the system.
@@ -381,11 +426,11 @@ class AppTestCase: XCTestCase {
     }
 
     /// A picture for docs/design-screens, under the name shared with the Android version.
-    func designShot(_ name: String) {
+    func designShot(_ name: String, after seconds: Double = 1, of image: XCUIScreenshot? = nil) {
         guard let folder = Self.screensFolder else { return }
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        if image == nil, seconds > 0 { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
         let dir = URL(fileURLWithPath: folder).appendingPathComponent("design")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent(name + ".png"))
+        try? (image ?? XCUIScreen.main.screenshot()).pngRepresentation.write(to: dir.appendingPathComponent(name + ".png"))
     }
 }

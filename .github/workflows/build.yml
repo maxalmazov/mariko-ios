@@ -110,7 +110,7 @@ jobs:
             -derivedDataPath build-tests \
             -clonedSourcePackagesDirPath .spm \
             -skipPackagePluginValidation \
-            test-without-building 2>&1 | tee test.log | grep -E "(✔ Test run|✘|Test run|error:|\*\* TEST)" || true
+            test-without-building 2>&1 | tee test.log | grep --line-buffered -E "(✔ Test run|✘|Test run|error:|\*\* TEST)" || true
           echo "Tests: $(( $(date +%s) - start )) s"
           # Results of the segment experiment (see docs/ease-of-use.md).
           grep -E "^SEGMENTS|DISSOLVE|BACKDROP|^PREVIEW|^KEYWORDS|✔ Test (joinedSegments|aSeparateSubtitleTrack)" test.log || true

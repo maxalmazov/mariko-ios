@@ -278,14 +278,12 @@ extension Editor {
 }
 
 /// Settings of the 9:16 face following for the selected part.
-struct ReframeSheet: View {
+struct ReframeControls: View {
     @ObservedObject var ed: Editor
-    @Environment(\.dismiss) private var dismiss
     @State private var offset: Double = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            WindowTitle(title: localized("Auto reframe 9:16"), onClose: { dismiss() })
+        VStack(alignment: .leading, spacing: 10) {
             MText(localized("The frame follows the most noticeable face: the largest one near the middle. It does not know who is speaking."),
                   size: TextSize.secondary, color: Theme.text2)
             if let i = ed.selectedClipIndex {
@@ -305,12 +303,7 @@ struct ReframeSheet: View {
                     }
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(18)
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium])
         .onAppear {
             if let i = ed.selectedClipIndex { offset = ed.project.clips[i].reframeOffset * 100 }
         }

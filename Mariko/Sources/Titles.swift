@@ -294,6 +294,14 @@ struct TitleOverlay: View {
         .onChange(of: touching) { _, now in
             if !now { commit() }
         }
+        .onReceive(ed.layerTouches) { touch in
+            guard case .title(let id) = touch.layer, let title = ed.project.titles.first(where: { $0.id == id }) else { return }
+            switch touch.phase {
+            case .move(let d): move(title, by: d)
+            case .pinch(let magnification, let degrees): resize(title, magnification, degrees)
+            case .end: commit()
+            }
+        }
     }
 
     /// The title with the values of the gesture in progress.
@@ -316,7 +324,7 @@ struct TitleOverlay: View {
         let editing = editedID == title.id
         if let r = TitleImages.render(drawn(title, editing: editing), canvas: canvas) {
             let look = TitleAnimation.look(title, at: t - title.start)
-            let selected = ed.selectedTitle == title.id && (ed.panel == .titles || editing)
+            let selected = ed.focus == nil ? ed.selectedTitle == title.id && (ed.panel == .titles || editing) : ed.arranged == .title(title.id)
             let rest = editing && liveZoom != nil ? (liveZoom ?? 1) / max(0.01, zoomStart ?? 1) : 1
             Image(decorative: r.image, scale: scale)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
@@ -335,7 +343,7 @@ struct TitleOverlay: View {
                 .onTapGesture {
                     ed.pause()
                     ed.selectedTitle = title.id
-                    ed.panel = .titles
+                    ed.selectOnVideo(.titles)
                 }
                 .accessibilityElement()
                 .accessibilityLabel(localized("Title: %@", title.text))
@@ -363,6 +371,7 @@ struct TitleOverlay: View {
     private func begin(_ title: TextTitle) {
         guard editedID != title.id else { return }
         ed.pause()
+        ed.setMoving(true)
         if ed.selectedTitle != title.id { ed.selectedTitle = title.id }
         editedID = title.id
     }
@@ -373,39 +382,46 @@ struct TitleOverlay: View {
             .onChanged { v in
                 if twoFingers { lockedDrag = v.startLocation }
                 guard lockedDrag != v.startLocation else { return }
-                begin(title)
-                if dragStart == nil { dragStart = (title.style.posXPct, title.style.posPct) }
-                guard let s = dragStart else { return }
-                livePos = (LiveTransform.position(from: s.x, moved: Double(v.translation.width), length: Double(size.width)),
-                           LiveTransform.position(from: s.y, moved: Double(v.translation.height), length: Double(size.height)))
+                move(title, by: v.translation)
             }
+    }
+
+    private func move(_ title: TextTitle, by d: CGSize) {
+        begin(title)
+        if dragStart == nil { dragStart = (title.style.posXPct, title.style.posPct) }
+        guard let s = dragStart else { return }
+        livePos = (LiveTransform.position(from: s.x, moved: Double(d.width), length: Double(size.width)),
+                   LiveTransform.position(from: s.y, moved: Double(d.height), length: Double(size.height)))
     }
 
     /// Pinch and turn as one gesture, so lifting the turn does not restart the resize (that was the jump).
     private func resize(_ title: TextTitle) -> some Gesture {
-        pinchAndTurn { magnification, degrees in
-            begin(title)
-            twoFingers = true
-            if let magnification {
-                if zoomStart == nil {
-                    let canvas = CGSize(width: size.width * scale, height: size.height * scale)
-                    zoomMax = SubtitleRenderer.maxScale(title.text, style: title.style, canvas: canvas)
-                    // The picture is drawn at most at the largest zoom, so the gesture starts from there.
-                    zoomStart = min(title.style.scale, zoomMax)
-                }
-                liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
-            }
-            if let degrees {
-                if rotateStart == nil { rotateStart = title.style.rotDeg }
-                liveAngle = LiveTransform.angle(from: rotateStart ?? title.style.rotDeg, turn: degrees)
-            }
-        } onEnded: {
+        pinchAndTurn { resize(title, $0, $1) } onEnded: {
             if twoFingers { commit() }
+        }
+    }
+
+    private func resize(_ title: TextTitle, _ magnification: Double?, _ degrees: Double?) {
+        begin(title)
+        twoFingers = true
+        if let magnification {
+            if zoomStart == nil {
+                let canvas = CGSize(width: size.width * scale, height: size.height * scale)
+                zoomMax = SubtitleRenderer.maxScale(title.text, style: title.style, canvas: canvas)
+                // The picture is drawn at most at the largest zoom, so the gesture starts from there.
+                zoomStart = min(title.style.scale, zoomMax)
+            }
+            liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
+        }
+        if let degrees {
+            if rotateStart == nil { rotateStart = title.style.rotDeg }
+            liveAngle = LiveTransform.angle(from: rotateStart ?? title.style.rotDeg, turn: degrees)
         }
     }
 
     /// Saves what the gesture set, as one undo step, and clears the gesture.
     private func commit() {
+        ed.setMoving(false)
         if let id = editedID, let old = ed.project.titles.first(where: { $0.id == id }) {
             let new = shown(old)
             if new.style != old.style {

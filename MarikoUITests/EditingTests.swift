@@ -67,6 +67,7 @@ final class EditingTests: AppTestCase {
         screenshot("speed-list")
         try tap("2×")
         try waitForProject("double speed") { abs(self.number(self.clips.first, "duration") - length / 2) < 0.02 }
+        try closeWindow()
         try seek(to: 1)
         try expectPreview(Int(playhead * 60), tolerance: 7)
         try tap("Скорость")
@@ -74,7 +75,7 @@ final class EditingTests: AppTestCase {
         try tap("Монтаж")
         screenshot("speed-curve")
         try waitForProject("a speed curve") { (self.clips.first?["speedCurve"] as? [Any])?.count ?? 0 >= 2 }
-        try tap("Закрыть")
+        try finishTool()
         app.buttons["Отменить"].tap()
         try waitForProject("undo of the curve") { (self.clips.first?["speedCurve"] as? [Any])?.isEmpty ?? true }
         app.buttons["Отменить"].tap()
@@ -87,7 +88,7 @@ final class EditingTests: AppTestCase {
         try tap("Кадр")
         try tap("1:1")
         screenshot("crop")
-        try tap("Готово")
+        try finishTool()
         try waitForProject("a square crop") {
             let c = self.clips.first
             return abs((self.number(c, "cropR") - self.number(c, "cropL")) * 1280 - (self.number(c, "cropB") - self.number(c, "cropT")) * 720) < 4
@@ -117,7 +118,7 @@ final class EditingTests: AppTestCase {
             Pixels(self.stage.screenshot().image.cgImage!).map { $0.brightness(at: CGPoint(x: 0.5, y: 0.2)) > before + 20 } ?? false
         }
         screenshot("color")
-        try tap("Закрыть")
+        try finishTool()
     }
 
     func testMaskByFinger() throws {
@@ -137,16 +138,23 @@ final class EditingTests: AppTestCase {
         // The next touch is a new gesture. It begins away from the dots on the sides.
         s.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.42)).press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.42)), withVelocity: 200, thenHoldForDuration: 0.1)
         try waitForProject("a mask moved again") { self.number(self.clips.first?["mask"] as? [String: Any], "cx") > 0.45 }
-        try tap("Закрыть")
+        try finishTool()
+        // Everything done in the tool is one step.
         app.buttons["Отменить"].tap()
-        app.buttons["Отменить"].tap()
-        try waitForProject("undo of the pinch") { abs(self.number(self.clips.first?["mask"] as? [String: Any], "w") - w) < 0.001 }
+        try waitForProject("undo of the mask") { self.number(self.clips.first?["mask"] as? [String: Any], "kind") == 0 }
+        // Close takes back what was changed.
+        try openMore("Маска")
+        try tap("Эллипс")
+        try waitForProject("another mask") { self.number(self.clips.first?["mask"] as? [String: Any], "kind") == 2 }
+        app.buttons["focus.close"].tap()
+        try waitForProject("the project from before") { self.number(self.clips.first?["mask"] as? [String: Any], "kind") == 0 }
     }
 
     func testZoomByFinger() throws {
         try launch(with: ["second.mp4"])
         try seek(to: 1)
         try openMore("Приближение")
+        try waitForFocusMode()
         screenshot("zoom-open")
         stage.pinch(withScale: 1.8, velocity: 1)
         try waitForProject("a zoom point") { (self.clips.first?["zoomKeys"] as? [Any])?.count == 1 }
@@ -159,8 +167,7 @@ final class EditingTests: AppTestCase {
         try waitForProject("a moved zoom") {
             self.number((self.clips.first?["zoomKeys"] as? [[String: Any]])?.first, "cx") < self.number(key, "cx") - 0.02
         }
-        try tap("Закрыть")
-        app.buttons["Отменить"].tap()
+        try finishTool()
         app.buttons["Отменить"].tap()
         try waitForProject("undo of the zoom") { (self.clips.first?["zoomKeys"] as? [Any])?.isEmpty ?? true }
     }
@@ -181,9 +188,9 @@ final class EditingTests: AppTestCase {
         try waitForParts(4)
         screenshot("photo")
         // The photo is turned by its orientation tag: red is at the top left.
-        let c = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: CGPoint(x: 0.3, y: 0.3))
-        XCTAssertGreaterThan(c.r, c.g + 60)
-        XCTAssertGreaterThan(c.r, c.b + 60)
+        try waitFor("the photo", 60) {
+            Pixels(self.stage.screenshot().image.cgImage!).map { let c = $0.color(at: CGPoint(x: 0.3, y: 0.3)); return c.r > c.g + 60 && c.r > c.b + 60 } ?? false
+        }
     }
 
     func testWindowWithChromaKey() throws {
@@ -191,7 +198,7 @@ final class EditingTests: AppTestCase {
         try open("Видео поверх")
         try tap("Добавить видео из галереи")
         try tap("Из «Файлов»")
-        try waitForProject("a window", 60) { self.list("overlays").count == 1 }
+        try waitForProject("a window", 240) { self.list("overlays").count == 1 }
         screenshot("window")
         let o = list("overlays")[0]
         // A corner of the window is green until the key is on.
@@ -202,19 +209,64 @@ final class EditingTests: AppTestCase {
         try tap("Хромакей")
         try tap("Убрать цвет фона")
         try waitForProject("the key") { (self.list("overlays").first?["chroma"] as? [String: Any])?["on"] as? Bool == true }
-        try tap("Выбрать цвет на видео")
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        try tap("Взять цвет с видео")
+        let surface = app.descendants(matching: .any)["chroma.surface"]
+        try waitFor("the frame of the window") { surface.exists }
+        // The window alone, as large as the screen: its left side is green.
+        try waitFor("the green frame", 30) {
+            Pixels(XCUIScreen.main.screenshot().image.cgImage!).map { let c = $0.color(at: CGPoint(x: 0.15, y: 0.4)); return c.g > c.r + 60 } ?? false
+        }
         screenshot("picking")
-        stage.coordinate(withNormalizedOffset: CGVector(dx: corner.x, dy: corner.y)).tap()
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.45)).tap()
         try waitForProject("the picked color") {
             let c = Int(self.number((self.list("overlays").first?["chroma"] as? [String: Any]), "color"))
             return c != 0x00B140 && (c >> 8) & 0xFF > 120
         }
+        app.buttons["chroma.result"].tap()
+        screenshot("result")
+        app.buttons["focus.done"].tap()
+        try waitFor("the tool in the panel") { self.app.buttons["panel.done"].isHittable }
         try waitFor("the window without its green", 20) {
             Pixels(self.stage.screenshot().image.cgImage!).map { let c = $0.color(at: corner); return c.g - c.r < 60 } ?? false
         }
         screenshot("keyed")
-        try tap("Закрыть")
+        try finishTool()
+    }
+
+    /// A small window is moved, resized and turned on the large picture without touching it.
+    func testArrangeByFinger() throws {
+        try launch(with: ["second.mp4"], files: ["overlay": ["green.mp4"]])
+        try open("Видео поверх")
+        try tap("Добавить видео из галереи")
+        try tap("Из «Файлов»")
+        try waitForProject("a window", 240) { self.list("overlays").count == 1 }
+        try setSlider("Размер", to: 0.07)
+        try waitForProject("a small window") { self.number(self.list("overlays").first, "scale") < 0.16 }
+        let before = list("overlays")[0], small = stage.frame
+        app.buttons["stage.expand"].tap()
+        let surface = app.descendants(matching: .any)["arrange.surface"]
+        try waitFor("the arrangement") { surface.exists }
+        try waitForFocusMode()
+        XCTAssertGreaterThanOrEqual(stage.frame.width, app.frame.width - 1)
+        XCTAssertGreaterThan(stage.frame.width, small.width)
+        let picture = stage.frame
+        // From an empty place in the lower left corner.
+        let from = stage.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.85))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: picture.width * 0.2, dy: -picture.height * 0.2)), withVelocity: 200, thenHoldForDuration: 0.2)
+        try waitForProject("a moved window") { abs(self.number(self.list("overlays").first, "cx") - self.number(before, "cx") - 0.2) < 0.06 }
+        let moved = list("overlays")[0]
+        surface.pinch(withScale: 2, velocity: 1)
+        try waitForProject("a larger window") { self.number(self.list("overlays").first, "scale") > self.number(moved, "scale") * 1.3 }
+        XCTAssertEqual(stage.frame, picture, "The picture stays in its place")
+        screenshot("arranged")
+        // Each gesture is a step of its own.
+        app.buttons["focus.undo"].tap()
+        try waitForProject("undo of the pinch") { abs(self.number(self.list("overlays").first, "scale") - self.number(moved, "scale")) < 0.001 }
+        app.buttons["focus.done"].tap()
+        try waitFor("the same panel") { self.app.buttons["panel.back"].exists }
+        settle(stage)
+        XCTAssertEqual(stage.frame, small)
+        XCTAssertEqual(number(list("overlays").first, "cx"), number(moved, "cx"), accuracy: 0.0001)
     }
 
     func testTitleStickerAndUndo() throws {
@@ -272,6 +324,7 @@ final class EditingTests: AppTestCase {
         app.buttons["editor.format"].tap()
         try tap("9:16")
         try waitForProject("the vertical format") { self.number(self.project, "aspectIdx") == 1 }
+        try closeWindow()
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         func bar() throws -> (r: Int, g: Int, b: Int) {
             let c = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: CGPoint(x: 0.5, y: 0.1))
@@ -287,14 +340,15 @@ final class EditingTests: AppTestCase {
         screenshot("blurred")
         try setSlider("Сила размытия", to: 1)
         try waitForProject("the strength") { self.number(self.project["backdrop"] as? [String: Any], "strength") > 0.9 }
-        try tap("Закрыть")
+        try finishTool()
 
         // The second part appears through the first one.
         try seek(to: number(clips[0], "duration") + 0.5)
         try openMore("Переход")
         try tap("Наплыв")
         try tap("0,8 с")
-        try waitForProject("the dissolve") { self.number(self.clips.last, "trans") == 5 }
+        try waitForProject("the dissolve") { self.number(self.clips.last, "trans") == 5 && abs(self.number(self.clips.last, "transDur") - 0.8) < 0.001 }
+        try closeWindow()
         XCTAssertEqual(number(clips[0], "duration") + number(clips[1], "duration"), whole, accuracy: 0.001)
         // In its middle the preview still draws a full frame.
         try seek(to: number(clips[0], "duration") - 0.05)
@@ -309,7 +363,7 @@ final class EditingTests: AppTestCase {
         try waitForProject("the own background") { (self.clips.first?["backdrop"] as? [String: Any])?["kind"] as? String == "color" }
         XCTAssertEqual((project["backdrop"] as? [String: Any])?["kind"] as? String, "blur")
         screenshot("own-color")
-        try tap("Закрыть")
+        try finishTool()
 
         let v = try await FinishedVideo.read(try export(["720p", "30 к/с", "H.264"], name: "dissolve"), picture: FrameCode.inVerticalFrame)
         XCTAssertEqual(v.duration, whole, accuracy: 0.1)

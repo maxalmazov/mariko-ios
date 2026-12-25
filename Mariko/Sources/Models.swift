@@ -1347,6 +1347,8 @@ struct Project: Codable, Identifiable {
             p.clips[i].zoomKeys = []
             p.clips[i].filter = 0
             p.clips[i].filterPct = 0
+            p.clips[i].color = ColorAdjust()
+            p.clips[i].mask = VideoMask()
             p.clips[i].backdrop = nil
             p.clips[i].stillCrop = nil
             // A dissolve needs a second picture track. Before the first part there is nothing to dissolve from.
@@ -1373,6 +1375,9 @@ struct Project: Codable, Identifiable {
             p.overlays[i].shape = 0
             p.overlays[i].filter = 0
             p.overlays[i].filterPct = 0
+            p.overlays[i].color = ColorAdjust()
+            p.overlays[i].chroma = ChromaKey()
+            p.overlays[i].mask = VideoMask()
             p.overlays[i].rot = 0
             p.overlays[i].keys = []
             p.overlays[i].cropL = 0

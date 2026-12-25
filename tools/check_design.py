@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Checks that screens only assemble the shared components (docs/design.md, section 1).
 
-A view outside Components.swift and Theme.swift must not make a button, a filled background or a text size of its
+A view outside Components.swift, ModeComponents.swift and Theme.swift must not make a button, a filled background or a text size of its
 own. Exceptions stand in ALLOWED with their reasons."""
 import pathlib
 import re
 import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
-SHARED = {"Components.swift", "Theme.swift"}
+SHARED = {"Components.swift", "ModeComponents.swift", "Theme.swift"}
 
 RULES = [
     ("a button of its own", re.compile(r"\bButton\s*[({]|\bMenu\s*[({]|\.contextMenu\b|\.buttonStyle\(|\.alert\(|\.confirmationDialog\(")),
@@ -20,8 +20,6 @@ RULES = [
 ALLOWED = [
     ("Workspace.swift", ".fill(Theme.text2.opacity(0.5))", "the grabber over the timeline is a handle, not a button"),
     ("Tour.swift", ".background(Circle().fill(Theme.brandGradient))", "the picture of an introduction step"),
-    ("MaskGestures.swift", ".fill(Theme.accent)", "a handle of the mask on the video"),
-    ("ToolPanels.swift", ".fill(Theme.accent)", "a corner of the crop frame"),
     ("Panels.swift", "AppFont.extraBold(22)", "the letter on the tile Bold is a sample"),
     ("Panels.swift", "AppFont.regular(22).italic()", "the letter on the tile Italic is a sample"),
     ("Screens.swift", ".background(Capsule().fill(.black.opacity(0.6)))", "the length written over the picture of a project"),

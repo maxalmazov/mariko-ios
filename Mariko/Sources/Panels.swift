@@ -26,8 +26,13 @@ struct PanelHost: View {
     private var layerPanel: Bool { [.overlay, .titles, .stickers].contains(panel) }
 
     var body: some View {
+        // The panel itself stays alive under an open tool, so its scroll is the same after returning.
+        let contentHeight = max(120, maxHeight - Metrics.touch - 9)
         VStack(spacing: 0) {
-            PanelHeader(title: title, onBack: layerPanel ? { withAnimation(.easeInOut(duration: 0.2)) { ed.panel = .layers } } : nil) { close() }
+            header
+            if let tool = ed.adjust {
+                ToolControls(maxHeight: contentHeight) { AdjustContent(ed: ed, tool: tool) }.id(tool.title)
+            }
             ScrollView {
                 Group {
                     switch panel {
@@ -47,7 +52,8 @@ struct PanelHost: View {
             .scrollIndicators(.automatic)
             .scrollDismissesKeyboard(.interactively)
             // The same height for every tool, so switching tools does not move the preview or the timeline.
-            .frame(minHeight: 80, maxHeight: max(120, maxHeight - Metrics.touch - 9))
+            .frame(minHeight: isAside ? 0 : 80, maxHeight: contentHeight)
+            .stepsAside(isAside)
         }
         .padding(.horizontal, Metrics.padding)
         .padding(.top, 2)
@@ -55,8 +61,42 @@ struct PanelHost: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+    private var isAside: Bool { ed.adjust != nil || ed.isPanelFolded }
+
+    @ViewBuilder private var header: some View {
+        if let tool = ed.adjust {
+            PanelHeader(title: tool.title, onBack: { ed.closeAdjust(.discard) }) { ed.closeAdjust(.keep) }
+        } else {
+            PanelHeader(title: title, isFolded: ed.isPanelFolded, onFold: { ed.setPanelFolded($0) },
+                        onBack: layerPanel ? { withAnimation(ModeMotion.change) { ed.panel = .layers } } : nil) { close() }
+        }
+    }
+
     private func close() {
-        withAnimation(.easeInOut(duration: 0.22)) { ed.closePanel() }
+        withAnimation(ModeMotion.change) { ed.closePanel() }
+    }
+}
+
+/// The controls of the tool that is open in the panel.
+struct AdjustContent: View {
+    @ObservedObject var ed: Editor
+    let tool: AdjustTool
+
+    var body: some View {
+        switch tool {
+        case .color(let target): ColorControls(ed: ed, target: target)
+        case .chroma(let i): ChromaControls(ed: ed, index: i)
+        case .backdrop: BackdropControls(ed: ed)
+        case .stabilize: StabilizeControls(ed: ed)
+        case .reframe: ReframeControls(ed: ed)
+        case .volume: ClipVolumeControls(ed: ed)
+        case .speedCurve: SpeedCurveControls(ed: ed)
+        case .videoProcessing: SoundProcessingChoices(current: ed.project.videoFx) { ed.setVideoFx($0) }
+        case .videoSound: VideoSoundControls(ed: ed)
+        case .trackProcessing(let i):
+            if let track = ed.project.audios[safe: i] { SoundProcessingChoices(current: track.fx) { k in ed.updateTrack(i) { $0.fx = k } } }
+        case .trackSound(let i): TrackSoundControls(ed: ed, index: i)
+        }
     }
 }
 
@@ -84,7 +124,13 @@ extension Editor {
 
     /// A tool tab: opens its panel, or closes it when it is already open.
     func toggleTool(_ p: Panel) {
-        if openTab == p { closePanel() } else { panel = p }
+        if openTab != p {
+            panel = p
+        } else if isPanelFolded {
+            isPanelFolded = false
+        } else {
+            closePanel()
+        }
     }
 }
 

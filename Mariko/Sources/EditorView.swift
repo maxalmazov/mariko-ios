@@ -26,24 +26,57 @@ struct EditorView: View {
 
     var body: some View {
         GeometryReader { geo in
+            // The video is always the same view, so it neither starts again nor flashes when a mode changes. The other parts stay
+            // alive too: what does not help now takes no room.
+            let onlyPicture = ed.focus != nil
+            let isAside = keyboardUp || onlyPicture || ed.sheet != nil
             VStack(spacing: 0) {
-                topBar
-                StageView(ed: ed, onPickVideo: { chooseSource(overlay: false) })
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 6)
-                    // Between the short and the large screens the panel gives up a few points for it.
-                    .frame(minHeight: ed.panel != nil && !keyboardUp ? 150 : 110, maxHeight: .infinity)
-                if !keyboardUp {
+                VStack(spacing: 0) {
+                    ZStack {
+                        topBar.stepsAside(onlyPicture)
+                        if let tool = ed.focus { focusTop(tool) }
+                    }
+                    .fadesWhileHeld()
+                    .zIndex(1)
+                    StageView(ed: ed, onPickVideo: { chooseSource(overlay: false) })
+                        .padding(.horizontal, onlyPicture ? 0 : 10)
+                        .padding(.bottom, onlyPicture ? 0 : 6)
+                }
+                // Between the short and the large screens the panel gives up a few points for the video.
+                .frame(minHeight: 56 + (ed.panel != nil && !keyboardUp ? 150 : 110), maxHeight: .infinity)
+                .overlay { if ed.sheet != nil { closesSmallWindow } }
+                VStack(spacing: 0) {
                     controls
                     WorkspaceHandle(ed: ed)
-                    TimelineView(ed: ed, foldsOtherLanes: isShort(geo) && ed.panel != nil, onAddClip: { chooseSource(overlay: false) })
+                    TimelineView(ed: ed, foldsOtherLanes: ed.panel != nil && (isShort(geo) || ed.adjust != nil || ed.isPanelFolded),
+                                 onAddClip: { chooseSource(overlay: false) })
                 }
+                .fadesWhileHeld()
+                .stepsAside(isAside)
                 bottomArea(maxPanelHeight: geo.size.height * (keyboardUp ? 0.62 : panelShare))
                     // The panel takes its share only while the rest fits: on a small iPhone the tool tabs were pushed below the screen.
                     .layoutPriority(1)
+                    .stepsAside(onlyPicture || ed.sheet != nil)
+                if let tool = ed.focus {
+                    FocusBottom(ed: ed, tool: tool, maxHeight: FocusBottom.barHeight(of: tool, screen: geo))
+                        .layoutPriority(1)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let content = ed.sheet {
+                    SmallWindow(content: content, maxHeight: geo.size.height * 0.4) { closeSmallWindow() }
+                        .id(content.id)
+                        .layoutPriority(1)
+                        .transition(.move(edge: .bottom))
+                }
             }
-            .animation(.easeInOut(duration: 0.25), value: ed.prefs.workspace)
-            .animation(.easeOut(duration: 0.2), value: keyboardUp)
+            .environment(\.heldControl, ed.held)
+            .environment(\.hold, { ed.held = $0 })
+            .watchesTouches()
+            // Also when the slider itself is gone, for example because Undo has changed the panel.
+            .onReceive(TouchWatch.lifted) { if ed.held != nil { ed.held = nil } }
+            .animation(ModeMotion.change, value: ed.prefs.workspace)
+            .animation(ModeMotion.change, value: keyboardUp)
+            .animation(ModeMotion.change, value: ed.sheet?.id)
             .background(Theme.bg.ignoresSafeArea())
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
@@ -75,7 +108,6 @@ struct EditorView: View {
         .onChange(of: ed.tourRequested) { _, asked in if asked { showSettings = false } }
         .sheet(isPresented: $showTimelineOptions) { TimelineOptionsSheet(ed: ed) }
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
-        .sheet(item: $ed.sheet) { ActionSheetView(content: $0) }
         .sheet(item: $ed.importFailure) { ImportErrorView(failure: $0) }
         .sheet(item: $ed.exported, onDismiss: { ed.discardExport() }) { ExportResultView(video: $0) }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: VideoImporter.fileTypes, allowsMultipleSelection: true) { r in
@@ -141,6 +173,23 @@ struct EditorView: View {
         geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom < 700
     }
 
+    private var closesSmallWindow: some View {
+        Color.white.opacity(0.001)
+            .contentShape(Rectangle())
+            .onTapGesture { closeSmallWindow() }
+            .accessibilityElement()
+            .accessibilityLabel(localized("Close"))
+            .accessibilityAddTraits(.isButton)
+    }
+
+    private func closeSmallWindow() { ed.sheet = nil }
+
+    private func focusTop(_ tool: FocusTool) -> some View {
+        FocusTopBar(title: tool.title, onClose: tool == .arrange ? nil : { ed.closeFocus(.discard) }, canUndo: ed.canUndo, onUndo: { ed.undo() }) {
+            ed.closeFocus(.keep)
+        }
+    }
+
     private var topBar: some View {
         HStack(spacing: 0) {
             Image("Logo").resizable().scaledToFit().frame(width: 30, height: 30).padding(.trailing, 8)
@@ -199,7 +248,7 @@ struct EditorView: View {
                 IconButton(icon: "ic_list", label: localized("Timeline view")) { showTimelineOptions = true }
                 Chip(label: localized(OutputSpec.aspectLabels[ed.project.aspectIdx])) {
                     ed.sheet = ActionSheetContent(title: localized("Frame format"), actions: OutputSpec.aspectDescriptions.indices.map { i in
-                        SheetAction(icon: "ic_crop", title: localized(OutputSpec.aspectDescriptions[i]), selected: i == ed.project.aspectIdx) {
+                        SheetAction(icon: "ic_crop", title: localized(OutputSpec.aspectDescriptions[i]), selected: i == ed.project.aspectIdx, keepsOpen: true) {
                             ed.setAspect(i)
                         }
                     })
@@ -219,21 +268,17 @@ struct EditorView: View {
     private func chooseSource(overlay: Bool) {
         ed.sheet = ActionSheetContent(title: overlay ? localized("Video over the main one") : localized("Add video"), actions: [
             SheetAction(icon: "ic_video", title: localized("From the gallery"), subtitle: localized("Photos and videos on the phone")) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    if overlay { showOverlayPicker = true } else { showPicker = true }
-                }
+                if overlay { showOverlayPicker = true } else { showPicker = true }
             },
             SheetAction(icon: "ic_list", title: localized("From files"), subtitle: localized("Any format: MP4, MOV, MKV, AVI, WebM, WMV…")) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    #if DEBUG
-                    if let urls = DebugMedia.files(overlay ? .overlay : .video) {
-                        ed.addVideoFiles(urls, overlay: overlay)
-                        return
-                    }
-                    #endif
-                    filesForOverlay = overlay
-                    showFiles = true
+                #if DEBUG
+                if let urls = DebugMedia.files(overlay ? .overlay : .video) {
+                    ed.addVideoFiles(urls, overlay: overlay)
+                    return
                 }
+                #endif
+                filesForOverlay = overlay
+                showFiles = true
             },
         ])
     }
@@ -259,17 +304,17 @@ struct EditorView: View {
                 PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { chooseSource(overlay: false) },
                           onPickOverlay: { chooseSource(overlay: true) })
             }
-            // The tool tabs stay visible (except while typing); the open one is marked.
-            if !keyboardUp {
+            // The tool tabs stay visible, except while typing and while a tool is open in the panel; the open one is marked.
             ToolTabs(items: Self.tools.map { ToolTabs<Panel>.Item(id: $0.0, icon: $0.1, label: localized($0.2)) },
                      selected: ed.openTab, compact: ed.panel != nil) { p in
-                withAnimation(.easeInOut(duration: 0.22)) { ed.toggleTool(p) }
+                withAnimation(ModeMotion.change) { ed.toggleTool(p) }
             }
             .padding(.horizontal, 6)
             .padding(.top, 2)
             .padding(.bottom, 4)
             .background(Theme.surface.opacity(ed.panel != nil ? 1 : 0).ignoresSafeArea(edges: .bottom))
-            }
+            .fadesWhileHeld()
+            .stepsAside(keyboardUp || ed.adjust != nil)
         }
         .frame(maxWidth: .infinity)
         .panelLook()
