@@ -2,6 +2,8 @@
 """Puts the screenshots of every UI test on one small picture and prints it into the log as base64, so the run can be
 looked at without downloading artifacts. Lines: SHEET <name> <part> <data>.
 
+The pictures of the folder "design" are printed one by one, larger. Lines: DESIGN <prefix>/<name> <part> <data>.
+
 Usage: contact_sheets.py <folder with PNG files> <prefix>     Needs pillow."""
 import base64, collections, io, pathlib, sys
 from PIL import Image, ImageDraw
@@ -30,3 +32,11 @@ for name, files in groups.items():
     text = base64.b64encode(data.getvalue()).decode()
     for i in range(0, len(text), 6000):
         print(f"SHEET {prefix}.{name} {i // 6000} {text[i:i + 6000]}")
+for f in sorted((folder / "design").glob("*.png")):
+    im = Image.open(f).convert("RGB")
+    im = im.resize((540, round(im.height * 540 / im.width)), Image.LANCZOS)
+    data = io.BytesIO()
+    im.save(data, "JPEG", quality=80)
+    text = base64.b64encode(data.getvalue()).decode()
+    for i in range(0, len(text), 6000):
+        print(f"DESIGN {prefix}/{f.stem} {i // 6000} {text[i:i + 6000]}")

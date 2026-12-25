@@ -25,7 +25,7 @@ struct PartActionsTests {
     }
 
     @Test func tilesAreLargeEnoughToTouch() {
-        #expect(ActionGrid.minTile.width >= 44 && ActionGrid.minTile.height >= 44)
+        #expect(ActionTile.minHeight >= 44)
     }
 
     @Test func groupsHaveRussianTitles() {

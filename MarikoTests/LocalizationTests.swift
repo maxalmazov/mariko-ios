@@ -29,8 +29,8 @@ struct LocalizationTests {
         return out
     }
 
-    @Test func overlayToolIsCalledNalozhenie() {
-        #expect(localized("Overlay") == "\u{41D}\u{430}\u{43B}\u{43E}\u{436}\u{435}\u{43D}\u{438}\u{435}")
+    @Test func aVideoOverTheMainOneIsNamedInOneWay() {
+        #expect(localized("Overlay") == "\u{412}\u{438}\u{434}\u{435}\u{43E} \u{43F}\u{43E}\u{432}\u{435}\u{440}\u{445}")
         // The old name of the tool ("Поверх" as a label) appears nowhere.
         let old = "\u{41F}\u{43E}\u{432}\u{435}\u{440}\u{445}"
         #expect(!allRussianTexts.contains { $0.contains(old) })

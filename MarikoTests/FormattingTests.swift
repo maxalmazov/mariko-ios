@@ -7,9 +7,11 @@ import Testing
 struct FormattingTests {
     @Test func timeFormats() {
         #expect(TimeFmt.clock(65.9) == "1:05")
-        #expect(TimeFmt.tenths(65.42) == "1:05.4")
+        #expect(TimeFmt.tenths(65.42) == "1:05,4")
         #expect(TimeFmt.precise(65.427) == "1:05,42")
         #expect(TimeFmt.clock(-3) == "0:00")
+        #expect(TimeFmt.decimal(1.44) == "1,4")
+        #expect(TimeFmt.decimal(-0.5, places: 2) == "-0,50")
     }
 
     @Test func speedLabels() {
