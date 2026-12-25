@@ -5,7 +5,6 @@ struct SoundPanel: View {
     @ObservedObject var ed: Editor
     @State private var importing = false
     @State private var origVol: Double = 100
-    @State private var trackVol: Double = 100
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -18,17 +17,9 @@ struct SoundPanel: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { r in
             if case .success(let url) = r { ed.addMusic(from: url) }
         }
-        .onAppear {
-            origVol = ed.project.origVolPct
-            syncTrackVol()
-        }
-        .onChange(of: ed.selectedAudio) { _, _ in syncTrackVol() }
+        .onAppear { origVol = ed.project.origVolPct }
         // Undo moves the slider back too.
         .onChange(of: ed.project.origVolPct) { _, v in origVol = v }
-    }
-
-    private func syncTrackVol() {
-        if let i = ed.selectedAudio, ed.project.audios.indices.contains(i) { trackVol = ed.project.audios[i].volPct }
     }
 
     // MARK: - Recording
@@ -61,6 +52,15 @@ struct SoundPanel: View {
     // MARK: - Main content
 
     @ViewBuilder private var content: some View {
+        let selected = ed.selectedAudio.flatMap { ed.project.audios.indices.contains($0) ? $0 : nil }
+        if let i = selected { TrackActions(ed: ed, index: i) }
+        if !ed.project.audios.isEmpty {
+            SectionLabel(text: localized("Tracks"))
+            ForEach(ed.project.audios.indices, id: \.self) { i in trackRow(i) }
+            if selected == nil {
+                MText(localized("Select a track to set it up."), size: TextSize.secondary, color: Theme.text2)
+            }
+        }
         SectionLabel(text: localized("Add"))
         ActionGrid(actions: [
             ContextAction(id: "music", icon: "ic_music", label: localized("Music from a file")) {
@@ -88,19 +88,11 @@ struct SoundPanel: View {
             MText(localized("Added tracks appear on the timeline under the video. To move a track, select it and drag it."),
                   size: TextSize.secondary, color: Theme.text2)
                 .padding(.top, 8)
-        } else {
-            SectionLabel(text: localized("Tracks"))
-            ForEach(ed.project.audios.indices, id: \.self) { i in trackCard(i) }
-            if let i = ed.selectedAudio, ed.project.audios.indices.contains(i) {
-                selectedTrack(i)
-            } else {
-                MText(localized("Select a track to set it up."), size: TextSize.secondary, color: Theme.text2).padding(.top, 6)
-            }
         }
     }
 
-    /// Track card: the selected one is framed and checked.
-    private func trackCard(_ i: Int) -> some View {
+    /// The selected track is framed and checked; a second tap leaves it.
+    private func trackRow(_ i: Int) -> some View {
         let a = ed.project.audios[i]
         let sel = ed.selectedAudio == i
         return ListRow(icon: a.voice ? "ic_mic" : "ic_music", title: a.name,
@@ -109,65 +101,122 @@ struct SoundPanel: View {
                        selected: sel) { ed.selectedAudio = sel ? nil : i }
         .padding(.top, 4)
     }
+}
 
-    @ViewBuilder private func selectedTrack(_ i: Int) -> some View {
-        let a = ed.project.audios[i]
-        SectionLabel(text: localized("Selected: %@", a.name.count > 18 ? String(a.name.prefix(17)) + "…" : a.name))
-        ContextBar(title: a.name, actions: [
-            ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitTrack(i) },
-            ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
-                ed.updateTrack(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
-            },
-            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateTrack(i) },
-            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteTrack(i) },
-        ])
-        SliderRow(title: localized("Track volume"), range: 0...200, value: $trackVol, format: { "\(Int($0))%" }) {
-            ed.updateTrack(i) { $0.volPct = trackVol }
-        }
-        FadeSliders(ed: ed, index: i, track: a)
-        SoundProcessingRow(title: localized("Track sound processing"), current: a.fx) { ed.open(.trackProcessing(i)) }
-            .padding(.top, 4)
-        SecondaryButton(icon: "ic_volume", label: localized("Equalizer, noise, volume keys")) { ed.open(.trackSound(i)) }
-        SwitchRow(title: localized("Mute the video sound"), subtitle: localized("While this track plays"),
-                  isOn: Binding(get: { a.muteVideo }, set: { v in ed.updateTrack(i) { $0.muteVideo = v } }))
-            .padding(.top, 4)
-        SwitchRow(title: localized("Repeat until the end of the video"), subtitle: localized("After the track ends"),
-                  isOn: Binding(get: { a.loop }, set: { v in ed.updateTrack(i) { $0.loop = v } }))
-        MText(a.loop ? localized("The track loops until the end of the video.")
-              : (a.muteVideo ? localized("While the track plays, the video sound is off; when it ends, the video sound comes back.")
-                 : localized("The track plays over the video sound, once.")), size: TextSize.caption, color: Theme.text2)
-        if !a.voice { duckingControls(i, a) }
+/// The selected music or voice with its actions.
+private struct TrackActions: View {
+    @ObservedObject var ed: Editor
+    let index: Int
 
-        SectionLabel(text: localized("Track subtitles"))
-        ActionGrid(actions: [
-            ContextAction(id: "tracksubs", icon: "ic_mic", label: localized(a.cues.isEmpty ? "Create from speech" : "Create again")) { ed.recognizeTrack(i) },
-            ContextAction(id: "cleartracksubs", icon: "ic_delete", label: localized("Remove"), danger: true, enabled: !a.cues.isEmpty) {
-                ed.updateTrack(i, rebuildPlayer: false) { $0.cues.removeAll(); $0.subs = false }
-            },
-        ])
-        if !a.cues.isEmpty {
-            MText(localized("Where this track plays, show the subtitles of:"), size: TextSize.secondary, color: Theme.text2).padding(.top, 6)
-            Segmented(names: [localized("Track"), localized("Video")], selected: a.subs ? 0 : 1) { k in
-                ed.updateTrack(i, rebuildPlayer: false) { $0.subs = k == 0 }
-            }
-            MText(a.subs ? localized("The video subtitles are hidden in these places. Edit the text in the \"Subtitles\" tab.")
-                  : localized("The track subtitles are kept, but the video subtitles are shown now."), size: TextSize.caption, color: Theme.text2)
+    var body: some View {
+        let a = ed.project.audios[index]
+        SelectedLine(text: localized("%@ · from %@ to %@", a.name, TimeFmt.precise(a.start), TimeFmt.precise(min(ed.total, a.end(total: ed.total)))))
+        ObjectActions(kind: a.voice ? .voice : .music) { tile($0, a) }
+    }
+
+    private func tile(_ action: ObjectAction, _ a: AudioTrack) -> ContextAction {
+        let i = index
+        switch action {
+        case .split: return action.tile { ed.splitTrack(i) }
+        case .start: return action.tile { ed.updateTrack(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) } }
+        case .duplicate: return action.tile { ed.duplicateTrack(i) }
+        case .volume: return action.tile(value: "\(Int(a.volPct))%") { ed.open(.trackVolume(i)) }
+        case .processing: return action.tile(isOn: a.fx != 0 || a.eq != EQ() || a.noiseReduction > 0.01) { ed.open(.trackProcessing(i)) }
+        case .points: return action.tile(isOn: !a.volumeKeys.isEmpty) { ed.open(.trackPoints(i)) }
+        case .delete: return action.tile { ed.deleteTrack(i) }
+        case .fades: return action.tile(isOn: a.fadeIn > 0.01 || a.fadeOut > 0.01) { ed.open(.trackFades(i)) }
+        case .duck: return action.tile(isOn: a.duck) { ed.open(.trackDucking(i)) }
+        case .playback: return action.tile(isOn: a.loop || a.muteVideo) { ed.open(.trackPlayback(i)) }
+        case .trackSubtitles: return action.tile(isOn: !a.cues.isEmpty) { ed.open(.trackSubtitles(i)) }
+        default:
+            assertionFailure("\(action) does not belong to a track")
+            return action.tile(isEnabled: false) {}
         }
     }
 }
 
-extension SoundPanel {
-    /// Ducking settings of a music track.
-    @ViewBuilder func duckingControls(_ i: Int, _ a: AudioTrack) -> some View {
-        SwitchRow(title: localized("Quieter under speech"), subtitle: localized("Lowers the music while someone speaks"),
-                  isOn: Binding(get: { a.duck }, set: { v in ed.updateTrack(i) { $0.duck = v } }))
-            .padding(.top, 4)
-        if a.duck {
-            DuckingSliders(ed: ed, index: i, track: a)
-            MText(Ducking.speechIntervals(in: ed.project).isEmpty
-                  ? localized("No speech yet: create subtitles first. Without subtitles the music is not changed.")
-                  : localized("Speech is taken from the video subtitles and voice recordings; edit the subtitles and the music follows."),
-                  size: TextSize.caption, color: Theme.text2)
+// MARK: - Tools of a track
+
+struct TrackVolumeControls: View {
+    @ObservedObject var ed: Editor
+    let index: Int
+    @State private var volume: Double = 100
+
+    var body: some View {
+        if let a = ed.project.audios[safe: index] {
+            SliderRow(title: localized("Track volume"), range: 0...200, value: $volume, format: { "\(Int($0))%" }) {
+                ed.updateTrack(index) { $0.volPct = volume }
+            }
+            .onAppear { volume = a.volPct }
+            .onChange(of: a.volPct) { _, now in volume = now }
+        }
+    }
+}
+
+struct TrackPlaybackControls: View {
+    @ObservedObject var ed: Editor
+    let index: Int
+
+    var body: some View {
+        if let a = ed.project.audios[safe: index] {
+            VStack(alignment: .leading, spacing: 8) {
+                SwitchRow(title: localized("Repeat until the end of the video"), subtitle: localized("After the track ends"),
+                          isOn: Binding(get: { a.loop }, set: { v in ed.updateTrack(index) { $0.loop = v } }))
+                SwitchRow(title: localized("Mute the video sound"), subtitle: localized("While this track plays"),
+                          isOn: Binding(get: { a.muteVideo }, set: { v in ed.updateTrack(index) { $0.muteVideo = v } }))
+                MText(a.loop ? localized("The track loops until the end of the video.")
+                      : (a.muteVideo ? localized("While the track plays, the video sound is off; when it ends, the video sound comes back.")
+                         : localized("The track plays over the video sound, once.")), size: TextSize.caption, color: Theme.text2)
+            }
+        }
+    }
+}
+
+/// Subtitles made from the speech of a track.
+struct TrackSubtitleControls: View {
+    @ObservedObject var ed: Editor
+    let index: Int
+
+    var body: some View {
+        if let a = ed.project.audios[safe: index] {
+            VStack(alignment: .leading, spacing: 8) {
+                ActionGrid(actions: [
+                    ContextAction(id: "tracksubs", icon: "ic_mic", label: localized(a.cues.isEmpty ? "Create from speech" : "Create again")) { ed.recognizeTrack(index) },
+                    ContextAction(id: "cleartracksubs", icon: "ic_delete", label: localized("Remove"), danger: true, enabled: !a.cues.isEmpty) {
+                        ed.updateTrack(index, rebuildPlayer: false) { $0.cues.removeAll(); $0.subs = false }
+                    },
+                ])
+                if !a.cues.isEmpty {
+                    MText(localized("Where this track plays, show the subtitles of:"), size: TextSize.secondary, color: Theme.text2)
+                    Segmented(names: [localized("Track"), localized("Video")], selected: a.subs ? 0 : 1) { k in
+                        ed.updateTrack(index, rebuildPlayer: false) { $0.subs = k == 0 }
+                    }
+                    MText(a.subs ? localized("The video subtitles are hidden in these places. Edit the text in the \"Subtitles\" tab.")
+                          : localized("The track subtitles are kept, but the video subtitles are shown now."), size: TextSize.caption, color: Theme.text2)
+                }
+            }
+        }
+    }
+}
+
+/// Ducking settings of a music track.
+struct TrackDuckingControls: View {
+    @ObservedObject var ed: Editor
+    let index: Int
+
+    var body: some View {
+        if let a = ed.project.audios[safe: index] {
+            VStack(alignment: .leading, spacing: 8) {
+                SwitchRow(title: localized("Quieter under speech"), subtitle: localized("Lowers the music while someone speaks"),
+                          isOn: Binding(get: { a.duck }, set: { v in ed.updateTrack(index) { $0.duck = v } }))
+                if a.duck {
+                    DuckingSliders(ed: ed, index: index, track: a)
+                    MText(Ducking.speechIntervals(in: ed.project).isEmpty
+                          ? localized("No speech yet: create subtitles first. Without subtitles the music is not changed.")
+                          : localized("Speech is taken from the video subtitles and voice recordings; edit the subtitles and the music follows."),
+                          size: TextSize.caption, color: Theme.text2)
+                }
+            }
         }
     }
 }

@@ -97,6 +97,8 @@ struct PhotoSource: Sendable {
 
 /// A video window drawn over the main clip.
 struct OverlayLayer: Sendable {
+    /// Set for a photo: drawn from the image instead of a video frame.
+    var photo: URL? = nil
     let trackID: CMPersistentTrackID
     let orientation: CGImagePropertyOrientation
     /// Window start on the timeline: keyframe times count from it.
@@ -143,7 +145,9 @@ final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         self.subtitles = subtitles
         self.stickers = stickers
         // A photo part has no video frames to wait for.
-        self.requiredSourceTrackIDs = ([main, dissolve?.other].compactMap { $0 }.filter { $0.photo == nil }.map(\.trackID) + overlays.map(\.trackID)).map { NSNumber(value: $0) }
+        let parts: [CMPersistentTrackID] = [main, dissolve?.other].compactMap { $0 }.filter { $0.photo == nil }.map(\.trackID)
+        let windows: [CMPersistentTrackID] = overlays.filter { $0.photo == nil }.map(\.trackID)
+        self.requiredSourceTrackIDs = (parts + windows).map { NSNumber(value: $0) }
     }
 }
 
@@ -379,8 +383,14 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         return (f.outputImage ?? main).cropped(to: frame)
     }
 
-    private func drawOverlay(_ o: OverlayLayer, _ buf: CVPixelBuffer, size: CGSize, time: Double) -> CIImage? {
-        var v = Self.oriented(buf, o.orientation)
+    /// The picture of a window before anything is done to it; nil when its frame did not come.
+    private static func source(of o: OverlayLayer, _ request: AVAsynchronousVideoCompositionRequest, size: CGSize) -> CIImage? {
+        if let photo = o.photo { return PhotoCache.image(photo, maxSide: Int(max(size.width, size.height) * 1.5)).map { CIImage(cgImage: $0) } }
+        return request.sourceFrame(byTrackID: o.trackID).map { oriented($0, o.orientation) }
+    }
+
+    private func drawOverlay(_ o: OverlayLayer, _ source: CIImage, size: CGSize, time: Double) -> CIImage? {
+        var v = source
         let st = o.state(at: time)
         if o.hasCrop {
             let w = v.extent.width, h = v.extent.height
@@ -446,7 +456,7 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                     image = Self.mix(image, d, other, time: t, frame: frame)
                 }
                 for o in inst.overlays {
-                    if let buf = request.sourceFrame(byTrackID: o.trackID), let ov = drawOverlay(o, buf, size: size, time: t) {
+                    if let source = Self.source(of: o, request, size: size), let ov = drawOverlay(o, source, size: size, time: t) {
                         image = ov.composited(over: image)
                     }
                 }
@@ -622,6 +632,12 @@ enum CompositionBuilder {
             let speed = SpeedFmt.clamped(o.speed)
             let len = min(o.duration, total.seconds - start, (o.srcDuration - o.srcStart) / speed)
             guard len > 0.05 else { continue }
+            if o.isPhoto {
+                // The compositor draws it from the image: nothing to put on a track.
+                layout.overlays.append(.init(range: CMTimeRange(start: cm(start), duration: cm(len)), trackID: kCMPersistentTrackID_Invalid,
+                                             orientation: .up, overlayIndex: index))
+                continue
+            }
             let asset = AVURLAsset(url: o.url)
             guard let src = try await asset.loadTracks(withMediaType: .video).first,
                   let t = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
@@ -770,7 +786,7 @@ enum CompositionBuilder {
         let overlays: [(range: CMTimeRange, layer: OverlayLayer)] = layout.overlays.compactMap { slot in
             guard project.overlays.indices.contains(slot.overlayIndex) else { return nil }
             let o = project.overlays[slot.overlayIndex]
-            return (slot.range, OverlayLayer(trackID: slot.trackID, orientation: slot.orientation, start: slot.range.start.seconds,
+            return (slot.range, OverlayLayer(photo: o.isPhoto ? o.url : nil, trackID: slot.trackID, orientation: slot.orientation, start: slot.range.start.seconds,
                                              motion: o.keys, fixed: MotionState(cx: o.cx, cy: o.cy, scale: o.scale, rot: o.rot, alpha: o.alpha),
                                              shape: o.shape, filter: o.filter, filterPct: o.filterPct,
                                              crop: [o.cropL, o.cropT, o.cropR, o.cropB],

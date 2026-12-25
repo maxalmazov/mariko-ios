@@ -49,6 +49,10 @@ struct CutReviewSheet: View {
                 ed.stopPreview()
                 ed.pendingCuts = nil
             }
+            HStack(spacing: Metrics.gap) {
+                Chip(label: localized("All"), selected: off.isEmpty) { off = [] }
+                Chip(label: localized("None of them"), selected: chosen.isEmpty) { off = Set(items.map(\.id)) }
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Metrics.gap) {
                     if cuts.pauses {
@@ -118,6 +122,8 @@ struct CutReviewSheet: View {
 struct TranscriptToken: Identifiable, Equatable {
     let id: Int
     let clipID: UUID
+    /// Number of the subtitle line in its part.
+    let line: Int
     /// Clip-local time.
     let start: Double
     let end: Double
@@ -142,11 +148,11 @@ enum Transcript {
                     let next = k + 1 < w.count ? st[k + 1] : q.end
                     let e = min(next, q.end, s + SmartCut.estimatedDuration(ofWord: w[k]))
                     if let p = prevEnd, s - p >= pauseThreshold {
-                        out.append(TranscriptToken(id: n, clipID: c.id, start: p, end: s, text: String(format: "%.1f", s - p), isPause: true, isFiller: false))
+                        out.append(TranscriptToken(id: n, clipID: c.id, line: qi, start: p, end: s, text: String(format: "%.1f", s - p), isPause: true, isFiller: false))
                         n += 1
                     }
                     let filler = fillers.contains { $0.cueIndex == qi && k >= $0.wordIdx && k < $0.wordIdx + $0.take }
-                    out.append(TranscriptToken(id: n, clipID: c.id, start: s, end: max(s + 0.05, e), text: w[k], isPause: false, isFiller: filler))
+                    out.append(TranscriptToken(id: n, clipID: c.id, line: qi, start: s, end: max(s + 0.05, e), text: w[k], isPause: false, isFiller: filler))
                     n += 1
                     prevEnd = max(s + 0.05, e)
                 }
@@ -183,13 +189,19 @@ struct TranscriptSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            WindowTitle(title: localized("Transcript"), onClose: { dismiss() })
+            WindowTitle(title: localized("Edit by text"), onClose: { dismiss() })
             ScrollView {
                 if tokens.isEmpty {
                     MText(localized("No words with timings yet: create subtitles first."), color: Theme.text2)
                 } else {
-                    FlowLayout(spacing: 4) {
-                        ForEach(tokens) { t in token(t) }
+                    LazyVStack(alignment: .leading, spacing: Metrics.gap) {
+                        MText(localized("Tap a word to select it, then another one to select everything between them. Filler words are underlined; ⏸ is a long pause."),
+                              size: TextSize.secondary, color: Theme.text2)
+                        ForEach(lines) { line in
+                            if let part = line.part { SectionLabel(text: localized("Part %d", part)).padding(.top, 4) }
+                            MText(TimeFmt.clock(line.time), size: TextSize.caption, color: Theme.text2)
+                            FlowLayout(spacing: 4) { ForEach(line.tokens) { t in token(t) } }
+                        }
                     }
                 }
             }
@@ -200,6 +212,28 @@ struct TranscriptSheet: View {
         .preferredColorScheme(.dark)
         .presentationDetents([.large])
         .onAppear { tokens = Transcript.tokens(of: ed.project, pauseThreshold: ed.prefs.layers.pauseThreshold) }
+    }
+
+    /// The words of one subtitle; the first line of a part has its number.
+    private struct Line: Identifiable {
+        let id: Int
+        let part: Int?
+        let time: Double
+        var tokens: [TranscriptToken]
+    }
+
+    private var lines: [Line] {
+        var out: [Line] = []
+        for t in tokens {
+            if let last = out.last?.tokens.last, last.clipID == t.clipID, last.line == t.line {
+                out[out.count - 1].tokens.append(t)
+                continue
+            }
+            let isNewPart = out.last?.tokens.last?.clipID != t.clipID
+            let i = ed.project.clips.firstIndex { $0.id == t.clipID } ?? 0
+            out.append(Line(id: t.id, part: isNewPart ? i + 1 : nil, time: ed.offset(of: i) + t.start, tokens: [t]))
+        }
+        return out
     }
 
     private func token(_ t: TranscriptToken) -> some View {
@@ -226,24 +260,22 @@ struct TranscriptSheet: View {
 
     private var actions: some View {
         let chosen = selection.map { r in tokens.filter { r.contains($0.id) } } ?? []
-        // One under the other: side by side their names were cut on a small iPhone.
-        return VStack(spacing: Metrics.gap) {
-            HStack(spacing: Metrics.gap) {
-                SecondaryButton(icon: "ic_play", label: localized("Play")) {
-                    guard let first = chosen.first, let i = ed.project.clips.firstIndex(where: { $0.id == first.clipID }) else { return }
-                    ed.seek(to: ed.offset(of: i) + first.start, force: true)
-                    ed.togglePlay()
-                    dismiss()
-                }
-                .disabled(chosen.isEmpty)
-                if selection != nil {
-                    IconButton(icon: "ic_close", label: localized("Clear the selection")) {
-                        anchor = nil
-                        focus = nil
-                    }
-                }
+        let words = chosen.filter { !$0.isPause }.count
+        let length = Transcript.ranges(of: chosen).values.joined().reduce(0) { $0 + $1.b - $1.a }
+        return HStack(spacing: Metrics.gap) {
+            IconButton(icon: "ic_close", label: localized("Clear the selection")) {
+                anchor = nil
+                focus = nil
             }
-            SecondaryButton(icon: "ic_cut", label: localized("Remove selected"), danger: true) {
+            .disabled(chosen.isEmpty)
+            IconButton(icon: "ic_play", label: localized("Play")) {
+                guard let first = chosen.first, let i = ed.project.clips.firstIndex(where: { $0.id == first.clipID }) else { return }
+                ed.seek(to: ed.offset(of: i) + first.start, force: true)
+                ed.togglePlay()
+                dismiss()
+            }
+            .disabled(chosen.isEmpty)
+            PrimaryButton(label: chosen.isEmpty ? localized("Cut") : localized("Cut words: %d · %@ s", words, TimeFmt.decimal(length)), fullWidth: true) {
                 let ranges = Transcript.ranges(of: chosen)
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -251,6 +283,7 @@ struct TranscriptSheet: View {
                 }
             }
             .disabled(chosen.isEmpty)
+            .accessibilityIdentifier("transcript.cut")
         }
     }
 }

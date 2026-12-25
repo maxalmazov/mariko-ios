@@ -154,15 +154,15 @@ struct VolumeKeyControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: localized("Volume keys")).accessibilityAddTraits(.isHeader)
+            SectionLabel(text: localized("Volume points")).accessibilityAddTraits(.isHeader)
             MText(status, size: TextSize.secondary, color: Theme.text2).fixedSize(horizontal: false, vertical: true)
             SliderRow(title: localized("Volume at the playhead"), range: 0...100, step: 5, value: $pct, format: { "\(Int($0))%" }) {}
             HStack(spacing: 8) {
-                SecondaryButton(icon: "ic_add", label: localized("Key here")) { onSet(pct) }
-                SecondaryButton(icon: "ic_close", label: localized("Remove key"), danger: true, action: onRemove)
+                SecondaryButton(icon: "ic_add", label: localized("Point here")) { onSet(pct) }
+                SecondaryButton(icon: "ic_close", label: localized("Remove point"), danger: true, action: onRemove)
             }
             if isActive {
-                SecondaryButton(icon: "ic_delete", label: localized("Remove all keys"), danger: true, action: onClear)
+                SecondaryButton(icon: "ic_delete", label: localized("Remove all points"), danger: true, action: onClear)
             }
         }
     }

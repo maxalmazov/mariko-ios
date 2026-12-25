@@ -13,17 +13,11 @@ struct PanelHost: View {
         switch panel {
         case .video: return localized("Video")
         case .sound: return localized("Sound")
-        case .overlay: return localized("Overlay")
         case .filters: return localized("Filters")
-        case .stickers: return localized("Stickers")
-        case .titles: return localized("Text")
-        case .layers: return localized("Layers")
+        case .layers: return LayersPanel.title(ed)
         default: return localized("Subtitles")
         }
     }
-
-    /// Overlay, text and stickers are opened from the page of layers.
-    private var layerPanel: Bool { [.overlay, .titles, .stickers].contains(panel) }
 
     var body: some View {
         // The panel itself stays alive under an open tool, so its scroll is the same after returning.
@@ -40,11 +34,8 @@ struct PanelHost: View {
                     case .captions: SubTabs(ed: ed, tab: 0) { CaptionsPanel(ed: ed) }
                     case .style: SubTabs(ed: ed, tab: 1) { StylePanel(ed: ed) }
                     case .sound: SoundPanel(ed: ed)
-                    case .overlay: OverlayPanel(ed: ed, onPick: onPickOverlay)
                     case .filters: FiltersPanel(ed: ed)
-                    case .stickers: StickersPanel(ed: ed)
-                    case .titles: TitlesPanel(ed: ed)
-                    case .layers: LayersPanel(ed: ed)
+                    case .layers: LayersPanel(ed: ed, onPickVideo: onPickOverlay)
                     }
                 }
                 .padding(.bottom, 12)
@@ -54,12 +45,16 @@ struct PanelHost: View {
             // The same height for every tool, so switching tools does not move the preview or the timeline.
             .frame(minHeight: isAside ? 0 : 80, maxHeight: contentHeight)
             .stepsAside(isAside)
+            // Another page starts at its top.
+            .id(page)
         }
         .padding(.horizontal, Metrics.padding)
         .padding(.top, 2)
         .panelLook()
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
+
+    private var page: String { "\(panel)" + (panel == .layers ? "\(ed.openLayer as Any)\(ed.isStickerLibraryOpen)" : "") }
 
     private var isAside: Bool { ed.adjust != nil || ed.isPanelFolded }
 
@@ -68,7 +63,7 @@ struct PanelHost: View {
             PanelHeader(title: tool.title, onBack: { ed.closeAdjust(.discard) }) { ed.closeAdjust(.keep) }
         } else {
             PanelHeader(title: title, isFolded: ed.isPanelFolded, onFold: { ed.setPanelFolded($0) },
-                        onBack: layerPanel ? { withAnimation(ModeMotion.change) { ed.panel = .layers } } : nil) { close() }
+                        onBack: panel == .layers && LayersPanel.isInnerPage(ed) ? { withAnimation(ModeMotion.change) { ed.select(nil) } } : nil) { close() }
         }
     }
 
@@ -93,9 +88,24 @@ struct AdjustContent: View {
         case .speedCurve: SpeedCurveControls(ed: ed)
         case .videoProcessing: SoundProcessingChoices(current: ed.project.videoFx) { ed.setVideoFx($0) }
         case .videoSound: VideoSoundControls(ed: ed)
-        case .trackProcessing(let i):
-            if let track = ed.project.audios[safe: i] { SoundProcessingChoices(current: track.fx) { k in ed.updateTrack(i) { $0.fx = k } } }
-        case .trackSound(let i): TrackSoundControls(ed: ed, index: i)
+        case .trackVolume(let i): TrackVolumeControls(ed: ed, index: i)
+        case .trackProcessing(let i): TrackProcessingControls(ed: ed, index: i)
+        case .trackFades(let i): if let track = ed.project.audios[safe: i] { FadeSliders(ed: ed, index: i, track: track) }
+        case .trackPoints(let i): TrackPointControls(ed: ed, index: i)
+        case .trackDucking(let i): TrackDuckingControls(ed: ed, index: i)
+        case .trackPlayback(let i): TrackPlaybackControls(ed: ed, index: i)
+        case .trackSubtitles(let i): TrackSubtitleControls(ed: ed, index: i)
+        case .photo: if let i = ed.selectedClipIndex, ed.project.clips[i].isPhoto { PhotoControls(ed: ed, clip: ed.project.clips[i]) }
+        case .windowLook(let i): WindowLookControls(ed: ed, index: i)
+        case .windowMotion(let i): WindowMotionControls(ed: ed, index: i)
+        case .windowTrim(let i): WindowTrimControls(ed: ed, index: i)
+        case .windowFilters(let i): WindowFilterControls(ed: ed, index: i)
+        case .windowVolume(let i): WindowVolumeControls(ed: ed, index: i)
+        case .stickerLook: StickerLookControls(ed: ed)
+        case .stickerMotion: StickerMotionControls(ed: ed)
+        case .titleText: TitleTextControls(ed: ed)
+        case .titleLook: TitleLookControls(ed: ed)
+        case .titleAppear: TitleAppearanceControls(ed: ed)
         }
     }
 }
@@ -103,11 +113,7 @@ struct AdjustContent: View {
 extension Editor {
     /// The tab the open panel belongs to.
     var openTab: Panel? {
-        switch panel {
-        case .style: return .captions
-        case .overlay, .titles, .stickers: return .layers
-        default: return panel
-        }
+        panel == .style ? .captions : panel
     }
 
     /// Closes the bottom panel; leaving the subtitle editor drops empty lines.
@@ -120,11 +126,14 @@ extension Editor {
         }
         hideKeyboard()
         panel = nil
+        // The next time the tab shows the list again.
+        select(nil)
     }
 
     /// A tool tab: opens its panel, or closes it when it is already open.
     func toggleTool(_ p: Panel) {
         if openTab != p {
+            if p == .layers { select(nil) }
             panel = p
         } else if isPanelFolded {
             isPanelFolded = false
@@ -197,15 +206,8 @@ struct CaptionsPanel: View {
                 .onChange(of: activeID) { _, _ in syncDraft() }
                 .onAppear { syncDraft() }
 
-            ContextBar(title: ed.activeCue == nil ? localized("No subtitle at the playhead") : localized("Subtitle at the playhead"), actions: [
-                ContextAction(id: "add", icon: "ic_add", label: localized("Add")) { ed.addCue(); syncDraft(); editing = true },
-                ContextAction(id: "split", icon: "ic_cut", label: localized("Split"), enabled: ed.activeCue != nil) { ed.splitCue(); syncDraft() },
-                ContextAction(id: "merge", icon: "ic_list", label: localized("Join next"), enabled: ed.activeCue != nil) { ed.mergeCueWithNext(); syncDraft() },
-                ContextAction(id: "style", icon: "ic_style", label: localized("Style")) { ed.panel = .style },
-                ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true, enabled: ed.activeCue != nil) {
-                    ed.deleteCue(); syncDraft()
-                },
-            ])
+            SelectedLine(text: ed.activeCue == nil ? localized("No subtitle at the playhead") : localized("Subtitle at the playhead"))
+            ObjectActions(kind: .subtitle, tile: tile)
 
             if let r = ed.activeCue {
                 let q = ed.cue(r)
@@ -222,39 +224,11 @@ struct CaptionsPanel: View {
                       subtitle: ed.project.burn ? localized("They will be burned into the final video") : localized("The final video will have no subtitles"),
                       isOn: Binding(get: { ed.project.burn }, set: { ed.project.burn = $0; ed.scheduleAutosave() }))
             if ed.cueCount > 0 { KeywordSearch(ed: ed) }
-            // Former overflow menu, grouped: working with the whole text, timing, files, recognition.
-            ToolGroup(title: localized("All subtitles"), actions: [
-                ContextAction(id: "list", icon: "ic_list", label: localized("List of all subtitles"), enabled: ed.cueCount > 0) { showList = true },
-                ContextAction(id: "alltext", icon: "ic_text", label: localized("Edit all text"), enabled: ed.cueCount > 0) {
-                    allText = ed.allTexts.joined(separator: "\n")
-                    editAll = true
-                },
-                ContextAction(id: "transcript", icon: "ic_cut", label: localized("Transcript"), enabled: ed.cueCount > 0) { transcriptOpen = true },
-                ContextAction(id: "shift", icon: "ic_forward", label: localized("Word highlight shift"), enabled: ed.cueCount > 0) { shiftOpen = true },
-            ])
-            ToolGroup(title: localized("File and recognition"), actions: [
-                ContextAction(id: "savesrt", icon: "ic_save", label: localized("Save .srt"), enabled: ed.cueCount > 0) {
-                    srtFile = SrtDocument(text: ed.srtText())
-                },
-                ContextAction(id: "loadsrt", icon: "ic_download", label: localized("Load .srt")) {
-                    #if DEBUG
-                    if let url = DebugMedia.files(.srt)?.first {
-                        importSrt(from: url)
-                        return
-                    }
-                    #endif
-                    importing = true
-                },
-                ContextAction(id: "recognize", icon: "ic_mic", label: localized("Recognize speech again"), enabled: ed.cueCount > 0) { askRecognize() },
-                ContextAction(id: "clear", icon: "ic_delete", label: localized("Clear all subtitles"), danger: true, enabled: ed.cueCount > 0) {
-                    confirmClear = true
-                },
-            ])
         }
         .sheet(isPresented: $showList) { CueListView(ed: ed) }
         .sheet(isPresented: $transcriptOpen) { TranscriptSheet(ed: ed) }
         .sheet(isPresented: $editAll) { allTextEditor }
-        .dialog(localized("Word highlight shift"), isPresented: $shiftOpen,
+        .dialog(localized("Highlight shift"), isPresented: $shiftOpen,
                 message: localized("If the highlighted word runs ahead of the voice, shift it later. If it lags, shift it earlier."), actions: [
                     DialogAction(label: localized("Earlier by 100 ms")) { ed.shiftWords(ms: -100) },
                     DialogAction(label: localized("Later by 100 ms")) { ed.shiftWords(ms: 100) },
@@ -273,6 +247,40 @@ struct CaptionsPanel: View {
         .fileExporter(isPresented: Binding(get: { srtFile != nil }, set: { if !$0 { srtFile = nil } }),
                       document: srtFile, contentType: UTType(filenameExtension: "srt") ?? .plainText,
                       defaultFilename: "subtitles.srt") { _ in }
+    }
+
+    private func tile(_ action: ObjectAction) -> ContextAction {
+        let hasCue = ed.activeCue != nil, hasCues = ed.cueCount > 0
+        switch action {
+        case .add: return action.tile { ed.addCue(); syncDraft(); editing = true }
+        case .split: return action.tile(isEnabled: hasCue) { ed.splitCue(); syncDraft() }
+        case .merge: return action.tile(isEnabled: hasCue) { ed.mergeCueWithNext(); syncDraft() }
+        case .delete: return action.tile(isEnabled: hasCue) { ed.deleteCue(); syncDraft() }
+        case .list: return action.tile(isEnabled: hasCues) { showList = true }
+        case .allText:
+            return action.tile(isEnabled: hasCues) {
+                allText = ed.allTexts.joined(separator: "\n")
+                editAll = true
+            }
+        case .transcript: return action.tile(isEnabled: hasCues) { transcriptOpen = true }
+        case .shift: return action.tile(isEnabled: hasCues) { shiftOpen = true }
+        case .save: return action.tile(isEnabled: hasCues) { srtFile = SrtDocument(text: ed.srtText()) }
+        case .load:
+            return action.tile {
+                #if DEBUG
+                if let url = DebugMedia.files(.srt)?.first {
+                    importSrt(from: url)
+                    return
+                }
+                #endif
+                importing = true
+            }
+        case .recognize: return action.tile(isEnabled: hasCues) { askRecognize() }
+        case .clear: return action.tile(isEnabled: hasCues) { confirmClear = true }
+        default:
+            assertionFailure("\(action) does not belong to a subtitle")
+            return action.tile(isEnabled: false) {}
+        }
     }
 
     private func importSrt(from url: URL) {
@@ -316,7 +324,7 @@ struct CaptionsPanel: View {
 
     private var allTextEditor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            WindowTitle(title: localized("All subtitle text"), closeLabel: localized("Cancel"), onClose: { editAll = false })
+            WindowTitle(title: localized("All text"), closeLabel: localized("Cancel"), onClose: { editAll = false })
             MText(localized("One line is one subtitle. Lines can be changed, but not added or removed."), size: TextSize.secondary, color: Theme.text2)
             TextEditor(text: $allText)
                 .scrollContentBackground(.hidden)

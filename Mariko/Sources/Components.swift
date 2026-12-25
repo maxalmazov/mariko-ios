@@ -270,6 +270,8 @@ struct ContextAction: Identifiable {
     let label: String
     var danger = false
     var enabled = true
+    /// The object is already changed by this action.
+    var isOn = false
     /// False for a button that shows only its icon; the label is still read by VoiceOver.
     var showsLabel = true
     let perform: () -> Void
@@ -319,15 +321,32 @@ struct ActionTile: View {
     }
 }
 
-/// Equal tiles in four columns, or in three when a name does not fit into a quarter of the width: words are never
-/// broken or cut.
+/// Tiles in up to four columns, or up to three when a name does not fit: words are never broken or cut. There are no empty
+/// places: the tiles are shared out among the rows, and each row takes the whole width.
 struct TileLayout: Layout {
     static let spacing: CGFloat = Metrics.gap
     let labels: [String]
 
+    /// How many tiles each row has: 5 are 3 and 2, 8 are 4 and 4, or 3, 3 and 2 in three columns.
+    static func rows(_ count: Int, columns: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let n = (count + columns - 1) / columns
+        return (0..<n).map { count / n + ($0 < count % n ? 1 : 0) }
+    }
+
+    static func cell(_ row: Int, width: CGFloat) -> CGFloat { max(1, (width - CGFloat(row - 1) * spacing) / CGFloat(row)) }
+
     static func columns(for labels: [String], width: CGFloat) -> Int {
-        let room = (width - 3 * spacing) / 4 - 2 * ActionTile.inset
-        return labels.allSatisfy { fits($0, in: room) } ? 4 : 3
+        func fit(_ columns: Int) -> Bool {
+            var k = 0
+            for row in rows(labels.count, columns: columns) {
+                let room = cell(row, width: width) - 2 * ActionTile.inset
+                for label in labels[k..<(k + row)] where !fits(label, in: room) { return false }
+                k += row
+            }
+            return true
+        }
+        return fit(4) ? 4 : fit(3) ? 3 : 2
     }
 
     /// The label takes at most two lines and every word of it is whole.
@@ -344,30 +363,32 @@ struct TileLayout: Layout {
         return lines <= 2
     }
 
-    private func grid(_ width: CGFloat, _ subviews: Subviews) -> (columns: Int, cell: CGFloat, rows: [CGFloat]) {
-        let n = Self.columns(for: labels, width: width)
-        let cell = max(1, (width - CGFloat(n - 1) * Self.spacing) / CGFloat(n))
-        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: cell, height: nil)).height }
-        let rows = stride(from: 0, to: heights.count, by: n).map { heights[$0..<min($0 + n, heights.count)].max() ?? 0 }
-        return (n, cell, rows)
+    /// Rows with the height of their highest tile.
+    private func grid(_ width: CGFloat, _ subviews: Subviews) -> [(range: Range<Int>, cell: CGFloat, height: CGFloat)] {
+        let names = labels.count == subviews.count ? labels : labels + Array(repeating: "", count: max(0, subviews.count - labels.count))
+        var k = 0
+        return Self.rows(subviews.count, columns: Self.columns(for: names, width: width)).map { n in
+            let cell = Self.cell(n, width: width), range = k..<(k + n)
+            k += n
+            return (range, cell, range.map { subviews[$0].sizeThatFits(ProposedViewSize(width: cell, height: nil)).height }.max() ?? 0)
+        }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 340, height: 0)).width
         guard width.isFinite, !subviews.isEmpty else { return .zero }
         let g = grid(width, subviews)
-        return CGSize(width: width, height: g.rows.reduce(0, +) + CGFloat(g.rows.count - 1) * Self.spacing)
+        return CGSize(width: width, height: g.reduce(0) { $0 + $1.height } + CGFloat(g.count - 1) * Self.spacing)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let g = grid(bounds.width, subviews)
         var y = bounds.minY
-        for (r, height) in g.rows.enumerated() {
-            for c in 0..<g.columns where r * g.columns + c < subviews.count {
-                subviews[r * g.columns + c].place(at: CGPoint(x: bounds.minX + CGFloat(c) * (g.cell + Self.spacing), y: y),
-                                                  proposal: ProposedViewSize(width: g.cell, height: height))
+        for row in grid(bounds.width, subviews) {
+            for (c, k) in row.range.enumerated() {
+                subviews[k].place(at: CGPoint(x: bounds.minX + CGFloat(c) * (row.cell + Self.spacing), y: y),
+                                  proposal: ProposedViewSize(width: row.cell, height: row.height))
             }
-            y += height + Self.spacing
+            y += row.height + Self.spacing
         }
     }
 }
@@ -377,25 +398,12 @@ struct ActionGrid: View {
     let actions: [ContextAction]
 
     var body: some View {
-        TileLayout(labels: actions.filter(\.showsLabel).map(\.label)) {
+        TileLayout(labels: actions.map { $0.showsLabel ? $0.label : "" }) {
             ForEach(actions) { a in
-                ActionTile(icon: a.icon, label: a.label, danger: a.danger, showsLabel: a.showsLabel, action: a.perform)
+                ActionTile(icon: a.icon, label: a.label, danger: a.danger, selected: a.isOn, showsLabel: a.showsLabel, action: a.perform)
                     .disabled(!a.enabled)
                     .accessibilityIdentifier("action.\(a.id)")
             }
-        }
-    }
-}
-
-/// What is selected, in one line, and what can be done with it.
-struct ContextBar: View {
-    let title: String
-    let actions: [ContextAction]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SelectedLine(text: title)
-            ActionGrid(actions: actions)
         }
     }
 }
@@ -1085,38 +1093,6 @@ struct ActionSheetContent: Identifiable {
         self.title = title
         self.actions = actions
         self.more = more
-    }
-}
-
-struct ActionSheetView: View {
-    let content: ActionSheetContent
-    @Environment(\.dismiss) private var dismiss
-    @State private var chosen: (() -> Void)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            WindowTitle(title: content.title, onClose: { dismiss() })
-                .padding(.horizontal, Metrics.padding)
-                .padding(.top, 14)
-            ScrollView {
-                VStack(spacing: Metrics.gap) {
-                    ForEach(content.actions()) { a in
-                        ListRow(icon: a.icon, title: a.title, subtitle: a.subtitle, danger: a.danger, selected: a.selected) {
-                            chosen = a.run
-                            dismiss()
-                        }
-                    }
-                }
-                .padding(.horizontal, Metrics.padding)
-                .padding(.vertical, 8)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Theme.surface)
-        .runsWhenClosed(chosen)
     }
 }
 

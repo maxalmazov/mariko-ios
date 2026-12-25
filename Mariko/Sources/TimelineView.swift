@@ -5,15 +5,19 @@ import UIKit
 enum TimelineFocus: Equatable {
     case video, subtitles, lane(TimelineLane)
 
-    init?(panel: Panel?) {
+    init?(panel: Panel?, layer: LayerRef? = nil) {
         switch panel {
         case .none: return nil
-        case .video, .filters, .layers: self = .video
+        case .video, .filters: self = .video
+        case .layers:
+            switch layer {
+            case .window: self = .lane(.overlays)
+            case .sticker: self = .lane(.stickers)
+            case .title: self = .lane(.titles)
+            case .subtitle, nil: self = .video
+            }
         case .captions, .style: self = .subtitles
         case .sound: self = .lane(.audio)
-        case .overlay: self = .lane(.overlays)
-        case .stickers: self = .lane(.stickers)
-        case .titles: self = .lane(.titles)
         }
     }
 }
@@ -90,7 +94,7 @@ struct TimelineView: View {
     private var foldH: CGFloat { focus == nil ? 9 : 5 }
 
     /// The only lane at full height while a panel is open on a short screen; nil: all of them, as the user has set.
-    private var focus: TimelineFocus? { foldsOtherLanes ? TimelineFocus(panel: ed.panel) : nil }
+    private var focus: TimelineFocus? { foldsOtherLanes ? TimelineFocus(panel: ed.panel, layer: ed.openLayer) : nil }
 
     /// A folded lane group shows all its items in one thin row. The compact workspace folds all of them.
     private func folded(_ lane: TimelineLane) -> Bool {
@@ -450,17 +454,17 @@ struct TimelineView: View {
                 if x < -tw { x += ((-tw - x) / tw).rounded(.down) * tw }
                 while x < min(r.maxX, w + tw) {
                     let local = Double(x + tw / 2 - x0) / pxPerSec
-                    let src = o.srcStart + max(0, min(o.duration, local))
+                    let src = o.isPhoto ? 0 : o.srcStart + max(0, min(o.duration, local)) * o.speed
                     if let img = film.frame(file: o.file, url: o.url, seconds: src) {
                         l.draw(Image(decorative: img, scale: 1), in: CGRect(x: x, y: r.minY, width: tw, height: r.height))
                     }
                     x += tw
                 }
                 l.fill(Path(CGRect(x: r.minX, y: r.maxY - 15, width: r.width, height: 15)), with: .color(.black.opacity(0.45)))
-                l.draw(Text(verbatim: localized("Window %d", i + 1) + "  " + TimeFmt.clock(o.duration)).font(AppFont.semibold(TextSize.caption)).foregroundColor(.white),
+                l.draw(Text(verbatim: ed.windowName(i) + "  " + TimeFmt.clock(o.duration)).font(AppFont.semibold(TextSize.caption)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.maxY - 7.5), anchor: .leading)
             } }
-            if ed.panel == .overlay && ed.selectedOverlay == i {
+            if ed.isOpen(.window(i)) {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
                 drawHandle(&ctx, edge: r.maxX, top: r.minY, bottom: r.maxY, left: false)
@@ -489,7 +493,7 @@ struct TimelineView: View {
                     }
                 }
             } }
-            if ed.panel == .stickers && ed.selectedSticker == s.id {
+            if ed.isOpen(.sticker(s.id)) {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
             }
         }
@@ -507,7 +511,7 @@ struct TimelineView: View {
                         .font(AppFont.regular(TextSize.caption)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
             } }
-            if ed.panel == .titles && ed.selectedTitle == title.id {
+            if ed.isOpen(.title(title.id)) {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
                 drawHandle(&ctx, edge: r.maxX, top: r.minY, bottom: r.maxY, left: false)
@@ -925,7 +929,7 @@ struct TimelineView: View {
                 return
             }
         }
-        if ed.panel == .titles, let i = ed.titleIndex {
+        if ed.panel == .layers, let i = ed.titleIndex {
             let r = titleRect(i, w, lanes: titleLanes)
             if p.y > r.minY - 6, p.y < r.maxY + 6 {
                 let nearStart = abs(p.x - r.minX) < 18, nearEnd = abs(p.x - r.maxX) < 18
@@ -947,7 +951,7 @@ struct TimelineView: View {
                 }
             }
         }
-        if ed.panel == .stickers, let i = ed.stickerIndex,
+        if ed.panel == .layers, let i = ed.stickerIndex,
            stickerRect(i, w, lanes: stickerLanes).insetBy(dx: 0, dy: -4).contains(p) {
             mode = .moveSticker
             ed.pause()
@@ -956,7 +960,7 @@ struct TimelineView: View {
             trackStart = ed.project.stickers[i].start
             return
         }
-        if ed.panel == .overlay, let i = ed.selectedOverlay, ed.project.overlays.indices.contains(i) {
+        if ed.panel == .layers, let i = ed.selectedOverlay, ed.project.overlays.indices.contains(i) {
             let r = overlayRect(i, w, lanes: overlayLanes)
             if p.y > r.minY - 8, p.y < r.maxY + 8, abs(p.x - r.minX) < 20 || abs(p.x - r.maxX) < 20 {
                 mode = abs(p.x - r.minX) < abs(p.x - r.maxX) ? .overlayTrimStart : .overlayTrimEnd
@@ -967,7 +971,7 @@ struct TimelineView: View {
                 return
             }
         }
-        if ed.panel == .overlay, let i = ed.selectedOverlay, ed.project.overlays.indices.contains(i),
+        if ed.panel == .layers, let i = ed.selectedOverlay, ed.project.overlays.indices.contains(i),
            overlayRect(i, w, lanes: overlayLanes).insetBy(dx: 0, dy: -4).contains(p) {
             mode = .moveOverlay
             ed.pause()
@@ -1087,31 +1091,27 @@ struct TimelineView: View {
         let t = timeAt(p.x, w)
         guard total > 0 else { return }
         ed.pause()
-        // Window: select it and open "Overlay".
+        // Window: select it on the page of layers.
         if p.y >= overlayY - 2 && p.y < stickerY {
             let oln = overlayLanes
             if let i = ed.project.overlays.indices.first(where: { overlayRect($0, w, lanes: oln).insetBy(dx: 0, dy: -2).contains(p) }) {
-                ed.selectedOverlay = i
-                ed.openPanel(.overlay)
+                ed.openLayer(.window(i))
                 return
             }
         }
-        // Sticker: select it and open "Stickers".
+        // Sticker: the same.
         if p.y >= stickerY - 2 && p.y < titleY {
             let sln = stickerLanes
             if let i = ed.project.stickers.indices.first(where: { stickerRect($0, w, lanes: sln).insetBy(dx: 0, dy: -2).contains(p) }) {
-                ed.selectedSticker = ed.project.stickers[i].id
-                ed.stickerTab = 0
-                ed.openPanel(.stickers)
+                ed.openLayer(.sticker(ed.project.stickers[i].id))
                 return
             }
         }
-        // Text title: select it and open "Text".
+        // Text title: the same.
         if p.y >= titleY - 2 && p.y < audioY {
             let tln = titleLanes
             if let i = ed.project.titles.indices.first(where: { titleRect($0, w, lanes: tln).insetBy(dx: 0, dy: -2).contains(p) }) {
-                ed.selectedTitle = ed.project.titles[i].id
-                ed.openPanel(.titles)
+                ed.openLayer(.title(ed.project.titles[i].id))
                 return
             }
         }

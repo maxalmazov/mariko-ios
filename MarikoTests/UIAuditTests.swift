@@ -50,27 +50,32 @@ struct TileLayoutTests {
 
     @Test func aLongWordTakesThreeColumns() {
         #expect(TileLayout.columns(for: ["Да", "Нет", "Звук"], width: 347) == 4)
-        #expect(TileLayout.columns(for: ["Да", "Стабилизация"], width: 347) == 3)
+        #expect(TileLayout.columns(for: ["Да", "Нет", "Звук", "Стабилизация"], width: 347) == 3)
         #expect(!TileLayout.fits("слово слово слово слово", in: 60))
         #expect(TileLayout.fits("Два слова", in: 60))
     }
 
-    /// Every action of a part is a whole word on every iPhone.
+    @Test func tilesFillTheirRows() {
+        #expect(TileLayout.rows(5, columns: 4) == [3, 2] && TileLayout.rows(8, columns: 4) == [4, 4] && TileLayout.rows(8, columns: 3) == [3, 3, 2])
+        #expect(TileLayout.rows(1, columns: 4) == [1] && TileLayout.rows(0, columns: 4).isEmpty)
+    }
+
+    /// Every action of every object is a whole word on every iPhone, in the panel and behind the three dots.
     @Test func noNameOfAnActionIsBroken() {
-        let names = ["Split", "Speed %@", "Volume %d%%", "Frame", "Frame: changed", "Filters", "Duplicate", "Delete", "Adjust", "Adjust: on", "Mask", "Mask: on",
-                     "Stabilize", "Stabilized", "Zoom the picture", "Zoom: on", "Auto reframe 9:16", "9:16 faces: on", "Cut pauses", "Remove filler words",
-                     "Edit by text", "Check the sound", "Move left", "Move right", "Freeze frame", "Transition", "Background", "Background: on", "Dissolve",
-                     "List of all subtitles", "Edit all text", "Transcript", "Word highlight shift", "Save .srt", "Load .srt", "Recognize speech again",
-                     "Clear all subtitles", "Add", "Join next", "Style", "Start here", "End here", "Chroma key", "Chroma: on", "Music from a file",
-                     "Record voice", "Video on top", "Text", "Sticker", "Key here", "Update key", "Remove key", "Remove motion", "Fly in from the left",
-                     "Fly in from the right", "Float up", "Zoom in", "Blink", "Window frame", "Frame changed", "Create from speech", "Create again", "Remove"]
-        for name in names.map({ NSLocalizedString($0, comment: "") }) {
+        let own = ["Music from a file", "Record voice", "Video on top", "Photo on top", "Text", "Sticker", "Key here", "Update key", "Remove key", "Remove motion",
+                   "Fly in from the left", "Fly in from the right", "Float up", "Zoom in", "Blink", "Create from speech", "Create again", "Remove"]
+        let names = ObjectAction.allCases.map(\.name) + [ObjectAction.speed.name + " 0,25×", ObjectAction.volume.name + " 200%"] + own.map { NSLocalizedString($0, comment: "") }
+        for name in names {
             for width in Self.widths {
-                let n = CGFloat(TileLayout.columns(for: [name], width: width))
-                let room = (width - (n - 1) * TileLayout.spacing) / n - 2 * ActionTile.inset
-                #expect(TileLayout.fits(name, in: room), "\(name) at \(width)")
+                let n = TileLayout.columns(for: [name, name, name, name], width: width)
+                #expect(TileLayout.fits(name, in: TileLayout.cell(TileLayout.rows(4, columns: n)[0], width: width) - 2 * ActionTile.inset), "\(name) at \(width)")
             }
         }
+    }
+
+    /// The bar of an object is one full row or two, with the three dots at the end.
+    @Test func theBarOfEveryObjectIsFull() {
+        for kind in ObjectKind.allCases { #expect([4, 8].contains(kind.bar.count + 1), "\(kind)") }
     }
 }
 
@@ -80,13 +85,20 @@ struct TimelineFocusTests {
         #expect(TimelineFocus(panel: nil) == nil)
         #expect(TimelineFocus(panel: .video) == .video && TimelineFocus(panel: .filters) == .video)
         #expect(TimelineFocus(panel: .captions) == .subtitles && TimelineFocus(panel: .style) == .subtitles)
-        #expect(TimelineFocus(panel: .sound) == .lane(.audio) && TimelineFocus(panel: .titles) == .lane(.titles))
+        #expect(TimelineFocus(panel: .sound) == .lane(.audio))
+        let id = UUID()
+        #expect(TimelineFocus(panel: .layers, layer: .title(id)) == .lane(.titles) && TimelineFocus(panel: .layers, layer: .sticker(id)) == .lane(.stickers))
+        #expect(TimelineFocus(panel: .layers, layer: .window(0)) == .lane(.overlays) && TimelineFocus(panel: .layers) == .video)
     }
 
     @MainActor @Test func layersOfEveryKindBelongToOneTab() {
         let ed = Editor()
-        for p in [Panel.layers, .overlay, .titles, .stickers] {
-            ed.panel = p
+        ed.project = TestMedia.project(file: "a.mp4", duration: 4)
+        ed.addTitle()
+        let title = LayerRef.title(ed.project.titles[0].id)
+        for layer in [nil, title] {
+            ed.select(layer)
+            ed.panel = .layers
             #expect(ed.openTab == .layers)
             ed.toggleTool(.layers)
             #expect(ed.panel == nil, "a second tap closes the panel")

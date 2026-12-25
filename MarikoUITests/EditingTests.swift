@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 /// Everything that changes the picture and the timeline.
@@ -110,7 +111,7 @@ final class EditingTests: AppTestCase {
         screenshot("black-and-white")
         app.buttons["Отменить"].tap()
 
-        try openMore("Цвет")
+        try openMore("Коррекция")
         let before = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).brightness(at: CGPoint(x: 0.5, y: 0.2))
         try setSlider("Экспозиция", to: 0.9)
         try waitForProject("the exposure") { self.number(self.clips.first?["color"] as? [String: Any], "exposure") > 0.8 }
@@ -195,10 +196,7 @@ final class EditingTests: AppTestCase {
 
     func testWindowWithChromaKey() throws {
         try launch(with: ["second.mp4"], files: ["overlay": ["green.mp4"]])
-        try open("Видео поверх")
-        try tap("Добавить видео из галереи")
-        try tap("Из «Файлов»")
-        try waitForProject("a window", 240) { self.list("overlays").count == 1 }
+        try addLayer("Видео")
         screenshot("window")
         let o = list("overlays")[0]
         // A corner of the window is green until the key is on.
@@ -233,15 +231,48 @@ final class EditingTests: AppTestCase {
         try finishTool()
     }
 
+    /// A photo over the video: drawn, moved, undone, saved with the project and exported.
+    func testPhotoOverTheVideo() throws {
+        try launch(with: ["second.mp4"], files: ["photo": ["photo.jpg"]])
+        try addLayer("Фото")
+        let o = list("overlays")[0]
+        XCTAssertEqual(o["isPhoto"] as? Bool, true)
+        XCTAssertEqual(clips.count, 1, "It is not a part of the video")
+        // The photo is turned by its orientation tag: red is at the top left.
+        let w = number(o, "scale"), place = CGPoint(x: number(o, "cx") - w * 0.3, y: number(o, "cy") - 0.05)
+        func isRed(_ p: Pixels, _ at: CGPoint) -> Bool { let c = p.color(at: at); return c.r > c.g + 60 && c.r > c.b + 60 }
+        try waitFor("the photo", 60) { self.stage.screenshot().image.cgImage.flatMap(Pixels.init).map { isRed($0, place) } ?? false }
+        screenshot("photo-layer")
+        let s = stage
+        s.coordinate(withNormalizedOffset: CGVector(dx: number(o, "cx"), dy: number(o, "cy")))
+            .press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: number(o, "cx") - 0.15, dy: number(o, "cy"))), withVelocity: 200, thenHoldForDuration: 0.1)
+        try waitForProject("a moved photo") { self.number(self.list("overlays").first, "cx") < self.number(o, "cx") - 0.08 }
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the move") { abs(self.number(self.list("overlays").first, "cx") - self.number(o, "cx")) < 0.001 }
+        // The project opens again with the photo, and the finished video has it.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        app.terminate()
+        launch(reset: false)
+        try openLayers()
+        try waitFor("the layer") { self.layerRows.count == 1 }
+        layerRows.firstMatch.tap()
+        try waitFor("the photo again", 60) { self.stage.screenshot().image.cgImage.flatMap(Pixels.init).map { isRed($0, place) } ?? false }
+        closePanel()
+        let file = try export(["720p", "30 к/с", "H.264"], name: "photo")
+        let images = AVAssetImageGenerator(asset: AVURLAsset(url: file))
+        let frame = try images.copyCGImage(at: CMTime(seconds: number(o, "start") + 1, preferredTimescale: 600), actualTime: nil)
+        XCTAssertTrue(isRed(try XCTUnwrap(Pixels(frame)), place), "The finished video has no photo")
+    }
+
     /// A small window is moved, resized and turned on the large picture without touching it.
     func testArrangeByFinger() throws {
         try launch(with: ["second.mp4"], files: ["overlay": ["green.mp4"]])
-        try open("Видео поверх")
-        try tap("Добавить видео из галереи")
-        try tap("Из «Файлов»")
-        try waitForProject("a window", 240) { self.list("overlays").count == 1 }
+        try addLayer("Видео")
+        try tap("Вид")
         try setSlider("Размер", to: 0.07)
         try waitForProject("a small window") { self.number(self.list("overlays").first, "scale") < 0.16 }
+        try finishTool()
+        settle(stage)
         let before = list("overlays")[0], small = stage.frame
         app.buttons["stage.expand"].tap()
         let surface = app.descendants(matching: .any)["arrange.surface"]
@@ -271,18 +302,22 @@ final class EditingTests: AppTestCase {
 
     func testTitleStickerAndUndo() throws {
         try launch(with: ["second.mp4"], files: ["sticker": ["anim.gif"]])
-        try open("Текст")
-        try tap("Добавить текст")
+        try addLayer("Текст")
         try waitForProject("a title") { self.list("titles").count == 1 }
         screenshot("title")
-        try open("Стикер")
+        try addLayer("Стикер")
         try tap("Мои / GIF")
         try tap("Добавить картинку или GIF")
         try tap("Из «Файлов»")
         try waitForProject("a sticker") { self.list("stickers").count == 1 }
-        screenshot("sticker")
         let x = number(list("stickers")[0], "cx")
         let s = stage
+        // A GIF is unpacked before it is drawn; its first picture is blue. There is nothing to drag until then.
+        let middle = CGPoint(x: x, y: number(list("stickers")[0], "cy"))
+        try waitFor("the drawn sticker", 120) {
+            self.stage.screenshot().image.cgImage.flatMap(Pixels.init).map { let c = $0.color(at: middle); return c.b > c.g + 80 && c.b > c.r + 80 } ?? false
+        }
+        screenshot("sticker")
         s.coordinate(withNormalizedOffset: CGVector(dx: x, dy: number(list("stickers")[0], "cy")))
             .press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: x - 0.2, dy: 0.25)), withVelocity: 200, thenHoldForDuration: 0.1)
         try waitForProject("a moved sticker") { self.number(self.list("stickers").first, "cx") < x - 0.1 }
@@ -308,7 +343,7 @@ final class EditingTests: AppTestCase {
 
     func testFacesInVerticalFrame() throws {
         try launch(with: ["face.mp4"])
-        try openMore("Авто-кадр 9:16")
+        try openMore("Следить за лицом")
         try tap("Найти лица")
         try waitForProject("a path", 240) { (self.clips.first?["reframe"] as? [Any])?.isEmpty == false }
         XCTAssertEqual(number(project, "aspectIdx"), 1)
@@ -366,6 +401,7 @@ final class EditingTests: AppTestCase {
         try finishTool()
 
         let v = try await FinishedVideo.read(try export(["720p", "30 к/с", "H.264"], name: "dissolve"), picture: FrameCode.inVerticalFrame)
+        keep(v.unreadable, as: "unreadable")
         XCTAssertEqual(v.duration, whole, accuracy: 0.1)
         // Outside the transition every frame of both files is at its place.
         let cut = Int((number(clips[0], "duration") * 30).rounded())

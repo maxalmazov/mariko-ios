@@ -75,8 +75,7 @@ final class DesignTests: AppTestCase {
 
     func testSubtitleScreens() throws {
         try launch(with: ["speech.mp4"], files: ["srt": ["subs.srt"]])
-        try open("Субтитры")
-        try tap("Загрузить .srt")
+        try openMore("Загрузить .srt", in: "Субтитры")
         try waitForProject("the lines") { (self.clips.first?["cues"] as? [Any])?.count == 3 }
         // The message lies at the top of the video, over no button.
         designShot("22-message")
@@ -93,7 +92,7 @@ final class DesignTests: AppTestCase {
         try tap("Оформление")
         designShot("09-subtitle-style")
         try tap("Текст и время")
-        try tap("Расшифровка")
+        try tap("Монтаж по тексту")
         try tap("заработали")
         designShot("24-transcript")
         try tap("Закрыть")
@@ -176,17 +175,14 @@ final class DesignTests: AppTestCase {
         designShot("29-frame")
         app.buttons["focus.close"].tap()
 
-        try openMore("Цвет")
+        try openMore("Коррекция")
         let slider = app.sliders.firstMatch
         try waitFor("the sliders") { slider.exists && slider.isHittable }
         let thumb = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         shot("30-slider-held") { thumb.press(forDuration: 0.3, thenDragTo: thumb.withOffset(CGVector(dx: 60, dy: 0)), withVelocity: 200, thenHoldForDuration: 4) }
         try finishTool()
 
-        try self.open("Видео поверх")
-        try tap("Добавить видео из галереи")
-        try tap("Из «Файлов»")
-        try waitForProject("a window", 240) { self.list("overlays").count == 1 }
+        try addLayer("Видео")
         app.buttons["stage.expand"].tap()
         try waitForFocusMode()
         designShot("32-arrange")
@@ -207,6 +203,57 @@ final class DesignTests: AppTestCase {
         designShot("27-chroma-result")
         app.buttons["focus.done"].tap()
         try finishTool()
+    }
+
+    /// The page "Слои" with every kind of layer, and what opens for each of them.
+    func testLayerScreens() throws {
+        try launch(with: ["speech.mp4"], files: ["overlay": ["green.mp4"], "photo": ["photo.jpg"]])
+        try waitForPicture()
+        try addLayer("Видео")
+        checkButtons("a video on top")
+        try waitForPicture()
+        designShot("13-layer-video")
+        try addLayer("Фото")
+        checkButtons("a photo on top")
+        designShot("34-layer-photo")
+        try addLayer("Текст")
+        checkButtons("a title")
+        designShot("14-layer-text")
+        try addLayer("Стикер")
+        try waitFor("the stickers") { self.app.buttons.matching(identifier: "sticker").firstMatch.exists }
+        designShot("16-sticker-library", after: 3)
+        app.buttons.matching(identifier: "sticker").firstMatch.tap()
+        try waitForProject("a sticker") { self.list("stickers").count == 1 }
+        checkButtons("a sticker")
+        designShot("15-layer-sticker")
+        try openLayers()
+        XCTAssertEqual(layerRows.count, 4)
+        checkButtons("the layers")
+        designShot("12-layers-list")
+        // A row opens its layer.
+        try reveal(layerRows.element(boundBy: 0), "the first layer")
+        layerRows.element(boundBy: 0).tap()
+        try waitFor("the opened layer") { self.app.buttons["panel.back"].exists }
+    }
+
+    func testWindows() throws {
+        try launch(with: ["speech.mp4"])
+        try waitForPicture()
+        app.buttons["editor.export"].tap()
+        try waitFor("the export window") { self.app.buttons["export.save"].exists }
+        settle(app.buttons["export.save"])
+        checkButtons("the export")
+        designShot("19-export")
+        try tap("Отмена")
+        app.buttons["editor.projects"].tap()
+        try waitFor("the projects") { self.app.buttons["project.rename"].exists }
+        checkButtons("the projects")
+        designShot("20-projects")
+        try tap("Закрыть")
+        try tap("Настройки")
+        try waitFor("the settings") { self.text("Распознавание речи").exists }
+        checkButtons("the settings")
+        designShot("21-settings")
     }
 
     func testEmptyScreenAndThemes() throws {

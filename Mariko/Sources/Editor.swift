@@ -6,7 +6,7 @@ import UIKit
 import os
 
 enum Panel: Hashable {
-    case video, captions, style, sound, layers, overlay, filters, stickers, titles
+    case video, captions, style, sound, layers, filters
 }
 
 /// The playhead time. Only the views that must follow it live (timeline, time label, preview layers)
@@ -136,12 +136,12 @@ final class Editor: ObservableObject {
     private var exportedFile: URL?
     /// Selected audio track (index in project.audios).
     @Published var selectedAudio: Int?
-    /// Selected window over the video (index in project.overlays).
-    @Published var selectedOverlay: Int?
-    /// Selected sticker id, and the stickers panel tab (0 settings, 1 library) and pack.
-    @Published var selectedSticker: UUID?
-    @Published var selectedTitle: UUID?
-    @Published var stickerTab = 1
+    /// The selected layer: a window, a title or a sticker. Nil: the page of layers shows the list of them.
+    @Published var selectedLayer: LayerRef?
+    /// The layer under the finger that is selected when it is lifted.
+    var movedLayer: LayerRef?
+    /// The page of layers shows the library of stickers, and its pack.
+    @Published var isStickerLibraryOpen = false
     @Published var stickerPack = 1
     /// Filters panel: color or style tab, and "apply to all parts".
     @Published var filterTab = 0
@@ -585,9 +585,7 @@ final class Editor: ObservableObject {
         if style != state.style { style = state.style }
         updateHistoryState()
         if let s = selectedAudio, s >= project.audios.count { selectedAudio = nil }
-        if let s = selectedOverlay, s >= project.overlays.count { selectedOverlay = nil }
-        if let id = selectedSticker, !project.stickers.contains(where: { $0.id == id }) { selectedSticker = nil }
-        if let id = selectedTitle, !project.titles.contains(where: { $0.id == id }) { selectedTitle = nil }
+        if openLayer == nil { selectedLayer = nil }
         pos = min(pos, total)
         clipsChanged()
     }
@@ -695,9 +693,7 @@ final class Editor: ObservableObject {
         viewZoom = ViewZoom()
         panel = nil
         selectedAudio = nil
-        selectedOverlay = nil
-        selectedSticker = nil
-        selectedTitle = nil
+        selectedLayer = nil
     }
 
     func newProject() {

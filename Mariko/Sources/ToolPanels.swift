@@ -11,7 +11,6 @@ struct VideoPanel: View {
     @State private var fillers: FillerChoice?
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var photoFilesOpen = false
-    @State private var moreOpen = false
     @State private var transcriptOpen = false
 
     var body: some View {
@@ -19,15 +18,9 @@ struct VideoPanel: View {
             if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
                 SelectedLine(text: partTitle(c, i))
-                ActionGrid(actions: PartActionLayout.main(isPhoto: c.isPhoto).map { contextAction($0, c, i) } + [
-                    ContextAction(id: "more", icon: "ic_more", label: localized("Other actions"), showsLabel: false) { moreOpen = true },
-                ])
-                if c.isPhoto {
-                    PhotoControls(ed: ed, clip: c)
-                } else {
-                    MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: TextSize.secondary, color: Theme.text2)
-                        .padding(.top, 4)
-                }
+                ObjectActions(kind: c.isPhoto ? .photo : .video) { tile($0, c, i) }
+                MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: TextSize.secondary, color: Theme.text2)
+                    .padding(.top, 4)
                 SecondaryButton(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
                     .padding(.top, 6)
                 addPhotoRow
@@ -35,14 +28,6 @@ struct VideoPanel: View {
                 MText(localized("No video yet."), color: Theme.text2)
                 SecondaryButton(icon: "ic_add", label: localized("Choose from the gallery"), action: onPickVideo)
                 addPhotoRow
-            }
-        }
-        .sheet(isPresented: $moreOpen) {
-            if let i = ed.selectedClipIndex {
-                let c = ed.project.clips[i]
-                MoreActionsSheet(groups: PartActionLayout.more(isPhoto: c.isPhoto).map { g in
-                    (title: g.group.title, actions: g.actions.map { contextAction($0, c, i) })
-                })
             }
         }
         .sheet(isPresented: $transcriptOpen) { TranscriptSheet(ed: ed) }
@@ -101,36 +86,36 @@ struct VideoPanel: View {
         return localized("Part %d of %d", i + 1, ed.project.clips.count) + " · " + size + (c.hasAudio ? "" : " · " + localized("no sound"))
     }
 
-    /// The button of one action for part `i`.
-    private func contextAction(_ action: PartAction, _ c: Clip, _ i: Int) -> ContextAction {
-        func make(_ icon: String, _ label: String, danger: Bool = false, enabled: Bool = true, _ run: @escaping () -> Void) -> ContextAction {
-            ContextAction(id: action.rawValue, icon: icon, label: label, danger: danger, enabled: enabled, perform: run)
-        }
+    /// The tile of one action for part `i`.
+    private func tile(_ action: ObjectAction, _ c: Clip, _ i: Int) -> ContextAction {
         switch action {
-        case .split: return make("ic_cut", localized("Split")) { ed.splitClip() }
-        case .speed:
-            return make("ic_speed", localized("Speed %@", c.speedCurve.count >= 2 ? "∿" : SpeedFmt.label(c.speed))) { speedWindow() }
-        case .volume: return make("ic_volume", localized("Volume %d%%", Int(c.volPct)), enabled: c.hasAudio) { ed.open(.volume) }
-        case .frame: return make("ic_crop", localized(c.hasCrop ? "Frame: changed" : "Frame")) { ed.open(.frame(.clip)) }
-        case .filters: return make("ic_filter", localized("Filters")) { ed.panel = .filters }
-        case .duplicate: return make("ic_overlay", localized("Duplicate")) { ed.duplicateClip() }
-        case .delete: return make("ic_delete", localized("Delete"), danger: true) { ed.deleteClip() }
-        case .color: return make("ic_style", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { ed.open(.color(.clip)) }
-        case .mask: return make("ic_mask", localized(c.mask.isOn ? "Mask: on" : "Mask")) { ed.open(.mask(.clip)) }
-        case .backdrop: return make("ic_overlay", localized(ed.project.backdrop(of: c).kind == .black ? "Background" : "Background: on")) { ed.open(.backdrop) }
-        case .stabilize: return make("ic_steady", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { ed.open(.stabilize) }
-        case .zoom: return make("ic_add", localized(c.zoomKeys.isEmpty ? "Zoom the picture" : "Zoom: on")) { ed.open(.zoom) }
-        case .reframe: return make("ic_face", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { ed.open(.reframe) }
-        case .pauses: return make("ic_cut", localized("Cut pauses")) { pausesSheet() }
-        case .fillers: return make("ic_text", localized("Remove filler words")) { fillers = ed.fillerChoice() }
-        case .transcript: return make("ic_list", localized("Edit by text"), enabled: ed.cueCount > 0) { transcriptOpen = true }
-        case .soundCheck: return make("ic_check", localized("Check the sound")) { ed.checkSound() }
-        case .left: return make("ic_back", localized("Move left"), enabled: i > 0) { ed.moveClip(-1) }
-        case .right: return make("ic_forward", localized("Move right"), enabled: i < ed.project.clips.count - 1) { ed.moveClip(1) }
-        case .freeze: return make("ic_pause", localized("Freeze frame")) { ed.freezeFrame() }
+        case .split: return action.tile { ed.splitClip() }
+        case .speed: return action.tile(value: c.speedCurve.count >= 2 ? "∿" : SpeedFmt.label(c.speed)) { speedWindow() }
+        case .volume: return action.tile(value: "\(Int(c.volPct))%", isEnabled: c.hasAudio) { ed.open(.volume) }
+        case .photo: return action.tile { ed.open(.photo) }
+        case .frame: return action.tile(isOn: c.hasCrop) { ed.open(.frame(.clip)) }
+        case .filters: return action.tile(isOn: c.filter != 0) { ed.panel = .filters }
+        case .duplicate: return action.tile { ed.duplicateClip() }
+        case .delete: return action.tile { ed.deleteClip() }
+        case .adjust: return action.tile(isOn: !c.color.isNeutral) { ed.open(.color(.clip)) }
+        case .mask: return action.tile(isOn: c.mask.isOn) { ed.open(.mask(.clip)) }
+        case .backdrop: return action.tile(isOn: ed.project.backdrop(of: c).kind != .black) { ed.open(.backdrop) }
+        case .stabilize: return action.tile(isOn: !c.stabilization.isEmpty) { ed.open(.stabilize) }
+        case .zoom: return action.tile(isOn: !c.zoomKeys.isEmpty) { ed.open(.zoom) }
+        case .followFace: return action.tile(isOn: c.reframeOn) { ed.open(.reframe) }
+        case .pauses: return action.tile(isEnabled: ed.project.clips.contains { $0.hasAudio && !$0.isPhoto }) { pausesSheet() }
+        case .fillers: return action.tile(isEnabled: ed.cueCount > 0) { fillers = ed.fillerChoice() }
+        case .transcript: return action.tile(isEnabled: ed.cueCount > 0) { transcriptOpen = true }
+        case .soundCheck: return action.tile { ed.checkSound() }
+        case .left: return action.tile(isEnabled: i > 0) { ed.moveClip(-1) }
+        case .right: return action.tile(isEnabled: i < ed.project.clips.count - 1) { ed.moveClip(1) }
+        case .freeze: return action.tile { ed.freezeFrame() }
         case .transition:
             let title = i == 0 ? localized("Appearance") : localized("Transition before the part")
-            return make("ic_video", localized(c.trans == 0 ? "Transition" : Transitions.names[safe: c.trans] ?? "Transition")) { transitionWindow(title: title, isFirst: i == 0) }
+            return action.tile(isOn: c.trans != 0) { transitionWindow(title: title, isFirst: i == 0) }
+        default:
+            assertionFailure("\(action) does not belong to a part")
+            return action.tile(isEnabled: false) {}
         }
     }
 
@@ -285,147 +270,6 @@ struct FiltersPanel: View {
 
     private func syncPct() {
         if let i = ed.selectedClipIndex { pct = ed.project.clips[i].filterPct }
-    }
-}
-
-// MARK: - Video overlay
-
-struct OverlayPanel: View {
-    @ObservedObject var ed: Editor
-    let onPick: () -> Void
-    @State private var size: Double = 40
-    @State private var alpha: Double = 100
-    @State private var vol: Double = 100
-    @State private var inT: Double = 0
-    @State private var outT: Double = 1
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if ed.project.overlays.isEmpty {
-                MText(localized("Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters."),
-                      size: TextSize.secondary, color: Theme.text2)
-                PrimaryButton(label: localized("Add a video from the gallery"), fullWidth: true, action: onPick)
-                    .padding(.top, 6)
-            } else if let i = current {
-                content(i)
-            }
-        }
-        .onAppear {
-            if ed.selectedOverlay == nil && !ed.project.overlays.isEmpty { ed.selectedOverlay = 0 }
-            sync()
-        }
-        .onChange(of: ed.selectedOverlay) { _, _ in sync() }
-    }
-
-    @ViewBuilder private func overlayMotion(_ i: Int, _ o: OverlayItem) -> some View {
-        let t = ed.pos - o.start
-        SectionLabel(text: localized("Window motion"))
-        MotionKeyTiles(hasKey: o.hasKey(near: t), hasMotion: !o.keys.isEmpty, onSet: { ed.setOverlayKey(i) }, onRemove: { ed.removeOverlayKey(i) },
-                       onClear: { ed.clearOverlayMotion(i) })
-        MText(o.keys.isEmpty
-              ? localized("Set a key, move further in time and move the window: it travels between the keys by itself.")
-              : localized("Keys: %d. Move, resize or turn the window at any moment: a key is created by itself.", o.keys.count),
-              size: TextSize.caption, color: Theme.text2)
-        MotionPresetTiles { ed.overlayMotionPreset(i, kind: $0) }
-    }
-
-    private var current: Int? {
-        guard let s = ed.selectedOverlay, ed.project.overlays.indices.contains(s) else { return ed.project.overlays.isEmpty ? nil : 0 }
-        return s
-    }
-
-    private func sync() {
-        guard let i = current else { return }
-        let o = ed.project.overlays[i]
-        size = o.scale * 100
-        alpha = o.alpha * 100
-        vol = o.volPct
-        inT = o.srcStart
-        outT = o.srcStart + o.srcSpan
-    }
-
-    private func fmt(_ v: Double) -> String { TimeFmt.decimal(v, places: 2) + " " + localized("s") }
-
-    @ViewBuilder private func content(_ i: Int) -> some View {
-        let o = ed.project.overlays[i]
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(ed.project.overlays.indices, id: \.self) { k in
-                    Chip(label: localized("Window %d", k + 1), selected: k == i) { ed.selectedOverlay = k }
-                }
-                Chip(label: localized("+ Add")) { onPick() }
-            }
-        }
-        MText(localized("On the video from %@ to %@ (length %@).", TimeFmt.precise(o.start), TimeFmt.precise(o.end), TimeFmt.precise(o.duration)),
-              size: TextSize.secondary, color: Theme.text2)
-        ContextBar(title: localized("Window %d", i + 1), actions: [
-            ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitOverlay(i) },
-            ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
-                ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
-            },
-            ContextAction(id: "color", icon: "ic_style", label: localized("Adjust")) { ed.open(.color(.overlay(i))) },
-            ContextAction(id: "chroma", icon: "ic_filter", label: localized(o.chroma.on ? "Chroma: on" : "Chroma key")) { ed.open(.chroma(i)) },
-            ContextAction(id: "mask", icon: "ic_mask", label: localized("Mask")) { ed.open(.mask(.overlay(i))) },
-            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateOverlay(i) },
-            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteOverlay(i) },
-        ])
-        SectionLabel(text: localized("Window"))
-        Segmented(names: [localized("Rect."), localized("Rounded"), localized("Circle")], selected: o.shape) { k in ed.updateOverlay(i) { $0.shape = k } }
-        SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
-            ed.updateOverlay(i) { o in
-                o.applyMotion(at: ed.pos - o.start)
-                o.scale = size / 100
-                if !o.keys.isEmpty { o.setKey(at: ed.pos - o.start) }
-            }
-        }
-        SliderRow(title: localized("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
-            ed.updateOverlay(i) { o in
-                o.applyMotion(at: ed.pos - o.start)
-                o.alpha = alpha / 100
-                if !o.keys.isEmpty { o.setKey(at: ed.pos - o.start) }
-            }
-        }
-        MText(localized("Drag the window on the video with a finger; pinch to resize, turn with two fingers."), size: TextSize.caption, color: Theme.text2)
-        if o.hasAudio {
-            SectionLabel(text: localized("Window sound"))
-            SliderRow(title: localized("Volume"), range: 0...200, value: $vol, format: { "\(Int($0))%" }) {
-                ed.updateOverlay(i) { $0.volPct = vol }
-            }
-            SwitchRow(title: localized("Mute the main video"), subtitle: localized("While the window plays"),
-                      isOn: Binding(get: { o.muteVideo }, set: { v in ed.updateOverlay(i) { $0.muteVideo = v } }))
-        }
-        SectionLabel(text: localized("Trim the video in the window"))
-        SliderRow(title: localized("Start"), range: 0...max(0.1, o.srcDuration - 0.3), step: 0.01, value: $inT, format: fmt) {
-            if outT - inT < 0.3 { inT = max(0, outT - 0.3) }
-            ed.pushUndo()
-            ed.trimOverlay(i, srcStart: inT, srcEnd: outT)
-        }
-        SliderRow(title: localized("End"), range: 0.3...max(0.4, o.srcDuration), step: 0.01, value: $outT, format: fmt) {
-            if outT - inT < 0.3 { outT = min(o.srcDuration, inT + 0.3) }
-            ed.pushUndo()
-            ed.trimOverlay(i, srcStart: inT, srcEnd: outT)
-        }
-        SectionLabel(text: localized("Speed and frame"))
-        ActionGrid(actions: [
-            ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(o.speed))) {
-                ed.sheet = ActionSheetContent(title: localized("Window speed"), actions: SpeedFmt.values.map { v in
-                    SheetAction(icon: "ic_speed", title: v == 1 ? localized("Normal speed") : SpeedFmt.label(v),
-                                selected: abs((ed.project.overlays[safe: i]?.speed ?? 1) - v) < 0.001, keepsOpen: true) { ed.setOverlaySpeed(i, v) }
-                })
-            },
-            ContextAction(id: "frame", icon: "ic_crop", label: localized(o.hasCrop ? "Frame changed" : "Window frame")) { ed.open(.frame(.overlay(i))) },
-        ])
-        overlayMotion(i, o)
-        SectionLabel(text: localized("Window filter"))
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 6) {
-                let thumb = FilmStrip.shared.frame(file: o.file, url: o.url, seconds: o.srcStart + 0.5)
-                ForEach(Array(Filters.colorNames.indices) + Filters.stylizedIDs, id: \.self) { id in
-                    FilterCell(image: thumb, id: id, selected: o.filter == id) { ed.updateOverlay(i) { $0.filter = id } }
-                }
-            }
-            .padding(.vertical, 4)
-        }
     }
 }
 

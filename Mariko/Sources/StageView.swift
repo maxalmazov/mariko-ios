@@ -143,7 +143,7 @@ struct OverlayHandles: View {
                 .fill(Color.white.opacity(0.001))
                 .overlay(
                     RoundedRectangle(cornerRadius: o.shape == 2 ? w / 2 : (o.shape == 1 ? min(w, h) * 0.12 : 0))
-                        .stroke(ed.panel == .overlay && ed.selectedOverlay == i && ed.focus == nil || ed.arranged == .window(i) ? Theme.accent : .clear, lineWidth: 2)
+                        .stroke(ed.isOpen(.window(i)) && ed.focus == nil || ed.arranged == .window(i) ? Theme.accent : .clear, lineWidth: 2)
                 )
                 .frame(width: w, height: h)
                 .rotationEffect(.degrees(st.rot))
@@ -152,8 +152,7 @@ struct OverlayHandles: View {
                 .onChange(of: isTouching) { _, now in if !now { finish() } }
                 .onTapGesture {
                     ed.pause()
-                    ed.selectedOverlay = i
-                    ed.selectOnVideo(.overlay)
+                    ed.selectOnVideo(.window(i))
                 }
                 .position(x: CGFloat(st.cx) * size.width, y: CGFloat(st.cy) * size.height)
                 .frame(width: size.width, height: size.height)
@@ -175,8 +174,7 @@ struct OverlayHandles: View {
         if start == nil {
             ed.pause()
             ed.pushUndo()
-            ed.selectedOverlay = i
-            ed.setMoving(true)
+            ed.setMoving(true, .window(i))
             start = o.motionState(at: ed.pos - o.start)
         }
         return start
@@ -321,7 +319,7 @@ struct SubtitleOverlay: View {
                     .gesture(dragGesture.simultaneously(with: resizeGesture).updating($touching) { _, state, _ in state = true })
                     .onTapGesture {
                         ed.pause()
-                        if ed.panel != .style { ed.selectOnVideo(.captions) }
+                        if ed.panel != .style { ed.selectOnVideo(.subtitle) }
                     }
                     .position(x: r.center.x / scale, y: r.center.y / scale)
             }

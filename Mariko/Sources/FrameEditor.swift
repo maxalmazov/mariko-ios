@@ -85,7 +85,7 @@ extension Editor {
             guard let o = project.overlays[safe: i] else { return nil }
             return CropSource(url: o.url, size: CGSize(width: o.dispW, height: o.dispH),
                               crop: CropFrame(left: o.cropL, top: o.cropT, right: o.cropR, bottom: o.cropB),
-                              time: o.srcStart + max(0, min(o.duration, pos - o.start)) * o.speed, parts: 1)
+                              time: o.srcStart + max(0, min(o.duration, pos - o.start)) * o.speed, parts: 1, isPhoto: o.isPhoto)
         }
     }
 

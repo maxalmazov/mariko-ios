@@ -319,7 +319,7 @@ extension Editor {
         guard project.overlays.indices.contains(i) else { return }
         pushUndo()
         project.overlays.remove(at: i)
-        selectedOverlay = project.overlays.isEmpty ? nil : max(0, i - 1)
+        selectedLayer = nil
         clipsChanged()
     }
 
