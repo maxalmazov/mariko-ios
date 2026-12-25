@@ -137,9 +137,12 @@ struct MaskHandles: View {
     @State private var start: VideoMask?
     @State private var live: VideoMask?
     @State private var twoFingers = false
-    @State private var dragLocked = false
-    /// Turns false also when the system cancels the touch, so the change is always saved.
+    /// Where the finger started that must not move the mask any more, since a second one joined it.
+    @State private var lockedDrag: CGPoint?
+    /// They turn false also when the system cancels the touch, so the change is always saved. The dots have their own:
+    /// with one for all, a finger on a dot during a pinch could leave it on.
     @GestureState private var touching = false
+    @GestureState private var pulling = false
 
     init(ed: Editor, target: EffectTarget, size: CGSize) {
         _ed = ObservedObject(wrappedValue: ed)
@@ -172,6 +175,7 @@ struct MaskHandles: View {
             }
             .frame(width: size.width, height: size.height)
             .onChange(of: touching) { _, now in if !now { commit() } }
+            .onChange(of: pulling) { _, now in if !now { commit() } }
             .accessibilityElement()
             .accessibilityLabel(localized("Mask"))
             .accessibilityHint(localized("Drag to move, use two fingers to resize and turn. The sliders below set exact values."))
@@ -190,7 +194,7 @@ struct MaskHandles: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in live = begin().stretched(vertical: vertical, by: v.translation, on: picture) }
-                .updating($touching) { _, state, _ in state = true })
+                .updating($pulling) { _, state, _ in state = true })
             // A handle past the edge of the preview stays reachable.
             .position(x: min(size.width - 14, max(14, p.x)), y: min(size.height - 14, max(14, p.y)))
     }
@@ -206,25 +210,25 @@ struct MaskHandles: View {
     private func move(_ picture: PicturePlacement) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { v in
-                if twoFingers { dragLocked = true }
-                guard !dragLocked else { return }
+                if twoFingers { lockedDrag = v.startLocation }
+                guard lockedDrag != v.startLocation else { return }
                 live = begin().moved(by: picture.fraction(of: v.translation))
             }
     }
 
     /// Pinch and turn as one gesture, from the mask as it was when the fingers touched.
     private func resize() -> some Gesture {
-        MagnifyGesture().simultaneously(with: RotateGesture())
-            .onChanged { v in
-                // What one finger already moved is kept when the second one joins.
-                if !twoFingers, let moved = live { start = moved }
-                twoFingers = true
-                var m = begin()
-                if let k = v.first?.magnification { m = m.scaled(by: Double(k)) }
-                if let r = v.second?.rotation { m = m.turned(by: r.degrees) }
-                live = m
-            }
-            .onEnded { _ in twoFingers = false }
+        pinchAndTurn { magnification, degrees in
+            // What one finger already moved is kept when the second one joins.
+            if !twoFingers, let moved = live { start = moved }
+            twoFingers = true
+            var m = begin()
+            if let magnification { m = m.scaled(by: magnification) }
+            if let degrees { m = m.turned(by: degrees) }
+            live = m
+        } onEnded: {
+            if twoFingers { commit() }
+        }
     }
 
     private func commit() {
@@ -232,6 +236,5 @@ struct MaskHandles: View {
         live = nil
         start = nil
         twoFingers = false
-        dragLocked = false
     }
 }
