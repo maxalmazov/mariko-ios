@@ -50,12 +50,23 @@ class AppTestCase: XCTestCase {
         try pickVideos()
         // Right after the simulator has started, its media services can stall on the first video. Only then: once more.
         if !Self.hasImported, !wait(120, { self.clips.count == videos.count }), app.buttons["Отмена"].exists {
-            print("UITEST the first import after the start of the simulator was repeated")
-            try tap("Отмена")
-            try pickVideos()
+            // It may end by itself just now.
+            app.buttons["Отмена"].tap()
+            if !wait(5, { self.clips.count == videos.count }) {
+                print("UITEST the first import after the start of the simulator was repeated")
+                try pickVideos()
+            }
         }
         // The simulators of the CI check and decode the videos without a graphics chip.
         try waitForParts(videos.count, 400)
+        // The same media services draw the first picture. What it shows is for the tests to check.
+        if !Self.hasImported {
+            let hasPicture = wait(120) {
+                guard let image = self.stage.screenshot().image.cgImage, let p = Pixels(image) else { return false }
+                return stride(from: 0.1, to: 0.95, by: 0.1).contains { p.brightness(at: CGPoint(x: $0, y: 0.25)) > 40 }
+            }
+            if !hasPicture { print("UITEST no first picture in 120 s") }
+        }
         Self.hasImported = true
     }
 
@@ -216,24 +227,43 @@ class AppTestCase: XCTestCase {
     }
 
     func open(_ tool: String) throws {
-        // Layers of each kind are opened from the page of the tab "Слои".
-        let layers = ["Видео поверх": "overlay", "Текст": "text", "Стикер": "sticker"]
-        if let layer = layers[tool] {
-            try open("Слои")
-            if app.buttons["panel.back"].exists { app.buttons["panel.back"].tap() }
-            let tile = app.buttons["action.layer." + layer]
-            try waitFor("the tile «\(tool)»", 10) { tile.exists }
-            tile.tap()
-            try waitFor("the panel «\(tool)»") { self.app.buttons["panel.back"].exists }
-            return
-        }
         let ids = ["Видео": "ic_video", "Субтитры": "ic_text", "Звук": "ic_music", "Слои": "ic_layers", "Фильтры": "ic_filter"]
         let tab = app.buttons["tool." + (ids[tool] ?? tool)]
         try waitFor("the tab «\(tool)»") { tab.exists }
         XCTAssertLessThanOrEqual(tab.frame.maxY, app.frame.maxY + 1, "The tool tabs are below the screen")
-        if !tab.isSelected { tab.tap() }
+        if !tab.isSelected {
+            settle(tab)
+            tab.tap()
+        }
         try waitFor("the panel «\(tool)»") { self.app.buttons["panel.done"].exists }
     }
+
+    /// The page of all layers: the tab "Слои" without a selected layer.
+    func openLayers() throws {
+        try open("Слои")
+        if app.buttons["panel.back"].exists { app.buttons["panel.back"].tap() }
+        try waitFor("the list of layers", 10) { self.app.buttons["action.layer.overlay"].exists }
+    }
+
+    /// Adds a layer with a tile of the page "Слои". A new layer opens at once; of the stickers the library is opened.
+    func addLayer(_ kind: String) throws {
+        let tiles = ["Видео": "overlay", "Фото": "photo", "Текст": "text", "Стикер": "sticker"]
+        try openLayers()
+        let tile = app.buttons["action.layer." + (tiles[kind] ?? kind)]
+        try reveal(tile, kind)
+        tile.tap()
+        guard ["Видео", "Фото"].contains(kind) else {
+            try waitFor("the page «\(kind)»") { self.app.buttons["panel.back"].exists }
+            return
+        }
+        let count = list("overlays").count
+        try tap("Из «Файлов»")
+        try waitForProject("a window", 240) { self.list("overlays").count == count + 1 }
+        try waitFor("the page «\(kind)»") { self.app.buttons["panel.back"].exists }
+    }
+
+    /// The rows of the list of layers.
+    var layerRows: XCUIElementQuery { app.buttons.matching(identifier: "layer.row") }
 
     /// The check mark of the open tool: on the picture, or in the panel.
     func finishTool(file: StaticString = #filePath, line: UInt = #line) throws {
@@ -249,9 +279,9 @@ class AppTestCase: XCTestCase {
         try waitFor("the closed window", 10, file: file, line: line) { !self.app.descendants(matching: .any)["window"].exists }
     }
 
-    /// The less used actions of a part, behind the three dots.
-    func openMore(_ action: String) throws {
-        try open("Видео")
+    /// The less used actions of an object, behind the three dots.
+    func openMore(_ action: String, in tool: String = "Видео") throws {
+        try open(tool)
         try tap("Другие действия")
         try tap(action)
     }
@@ -417,12 +447,16 @@ class AppTestCase: XCTestCase {
 
     // MARK: Pictures
 
-    func screenshot(_ title: String) {
+    func screenshot(_ title: String) { save(XCUIScreen.main.screenshot().pngRepresentation, as: title) }
+
+    /// Keeps a frame of a finished file beside the screenshots.
+    func keep(_ frame: CGImage?, as title: String) { if let frame { save(UIImage(cgImage: frame).pngData(), as: title) } }
+
+    private func save(_ picture: Data?, as title: String) {
         shot += 1
         guard let folder = Self.screensFolder else { return }
         let test = name.split(whereSeparator: { " ]".contains($0) }).last.map(String.init) ?? "test"
-        let file = URL(fileURLWithPath: folder).appendingPathComponent("\(test)-\(String(format: "%02d", shot))-\(title).png")
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: file)
+        try? picture?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(test)-\(String(format: "%02d", shot))-\(title).png"))
     }
 
     /// A picture for docs/design-screens, under the name shared with the Android version.

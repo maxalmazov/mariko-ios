@@ -6,8 +6,7 @@ final class SpeechAndSoundTests: AppTestCase {
     private var cues: [[String: Any]] { clips.first?["cues"] as? [[String: Any]] ?? [] }
 
     private func loadSubtitles() throws {
-        try open("Субтитры")
-        try tap("Загрузить .srt")
+        try openMore("Загрузить .srt", in: "Субтитры")
         try waitForProject("the lines of the file") { self.cues.count == 3 }
     }
 
@@ -69,8 +68,7 @@ final class SpeechAndSoundTests: AppTestCase {
 
     func testTypingATitle() throws {
         try launch(with: ["second.mp4"])
-        try open("Текст")
-        try tap("Добавить текст")
+        try addLayer("Текст")
         try waitForProject("a title") { self.list("titles").count == 1 }
         let f = field("Текст надписи")
         try reveal(f, "the title field")
@@ -79,7 +77,7 @@ final class SpeechAndSoundTests: AppTestCase {
         // Opening the keyboard is not an edit: Undo takes the title itself away.
         app.buttons["Отменить"].tap()
         try waitForProject("undo of the title") { self.list("titles").isEmpty }
-        try tap("Добавить текст")
+        try addLayer("Текст")
         try waitForProject("another title") { self.list("titles").count == 1 }
         if !app.keyboards.firstMatch.exists { f.tap() }
         f.typeText("Привет всем")
@@ -121,10 +119,10 @@ final class SpeechAndSoundTests: AppTestCase {
         app.buttons["Отменить"].tap()
         try waitForParts(1)
         try loadSubtitles()
-        try tap("Расшифровка")
+        try tap("Монтаж по тексту")
         try tap("заработали")
         screenshot("transcript")
-        try tap("Убрать выделенное")
+        try tap("Вырезать слова")
         try waitFor("the review") { self.app.buttons["cuts.apply"].exists }
         app.buttons["cuts.apply"].tap()
         try waitForProject("the word cut out") {
@@ -178,7 +176,7 @@ final class SpeechAndSoundTests: AppTestCase {
         print("UITEST recognized: \(all)")
         XCTAssertTrue(all.contains("погода") || all.contains("парк"), all)
         // The filler words of the speech can be cut now.
-        try openMore("Убрать слова-паразиты")
+        try openMore("Слова-паразиты")
         screenshot("fillers")
     }
 }
