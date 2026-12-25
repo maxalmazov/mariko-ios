@@ -17,22 +17,17 @@ struct PanelHost: View {
         case .filters: return localized("Filters")
         case .stickers: return localized("Stickers")
         case .titles: return localized("Text")
+        case .layers: return localized("Layers")
         default: return localized("Subtitles")
         }
     }
 
+    /// Overlay, text and stickers are opened from the page of layers.
+    private var layerPanel: Bool { [.overlay, .titles, .stickers].contains(panel) }
+
     var body: some View {
         VStack(spacing: 0) {
-            // One header for every tool: title on the left, "Done" on the right, a hairline under it.
-            HStack {
-                MText(title, size: TextSize.panelTitle, bold: true)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                IconButton(icon: "ic_check", tint: Theme.accent, label: localized("Done")) { close() }
-                    .accessibilityIdentifier("panel.done")
-            }
-            .frame(height: Metrics.touch)
-            Rectangle().fill(Theme.text2.opacity(0.15)).frame(height: 1).padding(.bottom, 8)
+            PanelHeader(title: title, onBack: layerPanel ? { withAnimation(.easeInOut(duration: 0.2)) { ed.panel = .layers } } : nil) { close() }
             ScrollView {
                 Group {
                     switch panel {
@@ -44,6 +39,7 @@ struct PanelHost: View {
                     case .filters: FiltersPanel(ed: ed)
                     case .stickers: StickersPanel(ed: ed)
                     case .titles: TitlesPanel(ed: ed)
+                    case .layers: LayersPanel(ed: ed)
                     }
                 }
                 .padding(.bottom, 12)
@@ -55,11 +51,7 @@ struct PanelHost: View {
         }
         .padding(.horizontal, Metrics.padding)
         .padding(.top, 2)
-        .background(
-            UnevenRoundedRectangle(topLeadingRadius: Metrics.radiusLarge, topTrailingRadius: Metrics.radiusLarge, style: .continuous)
-                .fill(Theme.surface)
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .panelLook()
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -69,6 +61,15 @@ struct PanelHost: View {
 }
 
 extension Editor {
+    /// The tab the open panel belongs to.
+    var openTab: Panel? {
+        switch panel {
+        case .style: return .captions
+        case .overlay, .titles, .stickers: return .layers
+        default: return panel
+        }
+    }
+
     /// Closes the bottom panel; leaving the subtitle editor drops empty lines.
     func closePanel() {
         if panel == .captions || panel == .style {
@@ -83,8 +84,7 @@ extension Editor {
 
     /// A tool tab: opens its panel, or closes it when it is already open.
     func toggleTool(_ p: Panel) {
-        let current: Panel? = panel == .style ? .captions : panel
-        if current == p { closePanel() } else { panel = p }
+        if openTab == p { closePanel() } else { panel = p }
     }
 }
 
@@ -135,18 +135,14 @@ struct CaptionsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if ed.cueCount == 0 {
-                MText(localized("No subtitles yet. The app recognizes speech right on the phone."), size: 13, color: Theme.text2)
-                PrimaryButton(label: localized("Create subtitles from speech"), height: 46, fullWidth: true) { askRecognize() }
+                MText(localized("No subtitles yet. The app recognizes speech right on the phone."), size: TextSize.secondary, color: Theme.text2)
+                PrimaryButton(label: localized("Create subtitles from speech"), fullWidth: true) { askRecognize() }
             }
             TextField("", text: $draft, prompt: Text(verbatim: localized("No subtitle here — tap \"Add\"")).foregroundColor(Theme.text2), axis: .vertical)
-                .font(AppFont.regular(16))
-                .foregroundStyle(Theme.text)
                 .lineLimit(1...3)
                 .focused($editing)
                 .disabled(ed.activeCue == nil)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall).fill(Theme.surface2))
+                .fieldLook()
                 .onChange(of: draft) { _, t in
                     guard let r = ed.activeCue, ed.cue(r).text != t else { return }
                     ed.updateCueText(t)
@@ -169,13 +165,11 @@ struct CaptionsPanel: View {
                 let q = ed.cue(r)
                 if !Cue.words(in: q.text).isEmpty { KeywordEditor(ed: ed, cue: q) }
                 VStack(alignment: .leading, spacing: 6) {
-                    MText(localized("Subtitle timing — drag the edges on the track or adjust with the buttons"), size: 11, color: Theme.text2)
+                    MText(localized("Subtitle timing — drag the edges on the track or adjust with the buttons"), size: TextSize.caption, color: Theme.text2)
                     timingRow(localized("Start"), q.start, start: true)
                     timingRow(localized("End"), q.end, start: false)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
+                .card()
             }
 
             SwitchRow(title: localized("Show subtitles on the video"),
@@ -214,26 +208,19 @@ struct CaptionsPanel: View {
         .sheet(isPresented: $showList) { CueListView(ed: ed) }
         .sheet(isPresented: $transcriptOpen) { TranscriptSheet(ed: ed) }
         .sheet(isPresented: $editAll) { allTextEditor }
-        .alert(localized("Word highlight shift"), isPresented: $shiftOpen) {
-            Button(localized("Earlier by 100 ms")) { ed.shiftWords(ms: -100) }
-            Button(localized("Later by 100 ms")) { ed.shiftWords(ms: 100) }
-            Button(localized("Cancel"), role: .cancel) {}
-        } message: {
-            Text(verbatim: localized("If the highlighted word runs ahead of the voice, shift it later. If it lags, shift it earlier."))
-        }
-        .alert(localized("Delete all subtitles?"), isPresented: $confirmClear) {
-            Button(localized("Delete"), role: .destructive) { ed.clearAllCues(); syncDraft() }
-            Button(localized("Cancel"), role: .cancel) {}
-        }
-        .alert(localized("Subtitles already exist"), isPresented: $confirmRecognize) {
-            if ed.project.clips.contains(where: { $0.cues.isEmpty }) {
-                Button(localized("Only new parts")) { ed.recognize(replaceAll: false) }
-            }
-            Button(localized("Replace all")) { ed.recognize(replaceAll: true) }
-            Button(localized("Cancel"), role: .cancel) {}
-        } message: {
-            Text(verbatim: localized("Current subtitles (and your edits) will be created again. You can undo with the arrow at the top."))
-        }
+        .dialog(localized("Word highlight shift"), isPresented: $shiftOpen,
+                message: localized("If the highlighted word runs ahead of the voice, shift it later. If it lags, shift it earlier."), actions: [
+                    DialogAction(label: localized("Earlier by 100 ms")) { ed.shiftWords(ms: -100) },
+                    DialogAction(label: localized("Later by 100 ms")) { ed.shiftWords(ms: 100) },
+                    .cancel(),
+                ])
+        .dialog(localized("Delete all subtitles?"), isPresented: $confirmClear, actions: [
+            DialogAction(label: localized("Delete"), kind: .danger) { ed.clearAllCues(); syncDraft() },
+            .cancel(),
+        ])
+        .dialog(localized("Subtitles already exist"), isPresented: $confirmRecognize,
+                message: localized("Current subtitles (and your edits) will be created again. You can undo with the arrow at the top."),
+                actions: recognizeAnswers)
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { r in
             if case .success(let url) = r { importSrt(from: url) }
         }
@@ -252,6 +239,12 @@ struct CaptionsPanel: View {
         }
     }
 
+    private var recognizeAnswers: [DialogAction] {
+        let hasNew = ed.project.clips.contains { $0.cues.isEmpty }
+        return (hasNew ? [DialogAction(label: localized("Only new parts")) { ed.recognize(replaceAll: false) }] : [])
+            + [DialogAction(label: localized("Replace all")) { ed.recognize(replaceAll: true) }, .cancel()]
+    }
+
     private func syncDraft() {
         guard let r = ed.activeCue else {
             draft = ""
@@ -263,8 +256,8 @@ struct CaptionsPanel: View {
 
     private func timingRow(_ label: String, _ value: Double, start: Bool) -> some View {
         HStack(spacing: 8) {
-            MText(label, size: 13, color: Theme.text2).frame(width: 64, alignment: .leading)
-            MText(TimeFmt.precise(value), size: 15, bold: true).monospacedDigit()
+            MText(label, size: TextSize.secondary, color: Theme.text2).frame(width: 52, alignment: .leading)
+            MText(TimeFmt.precise(value), bold: true).monospacedDigit()
             Spacer(minLength: 0)
             Chip(label: localized("−0.1 s")) { ed.nudge(start: start, delta: -0.1) }
             Chip(label: localized("+0.1 s")) { ed.nudge(start: start, delta: 0.1) }
@@ -276,29 +269,20 @@ struct CaptionsPanel: View {
     }
 
     private var allTextEditor: some View {
-        NavigationStack {
+        VStack(alignment: .leading, spacing: 8) {
+            WindowTitle(title: localized("All subtitle text"), closeLabel: localized("Cancel"), onClose: { editAll = false })
+            MText(localized("One line is one subtitle. Lines can be changed, but not added or removed."), size: TextSize.secondary, color: Theme.text2)
             TextEditor(text: $allText)
-                .font(AppFont.regular(16))
                 .scrollContentBackground(.hidden)
-                .padding(12)
-                .background(Theme.bg)
-                .navigationTitle(localized("All subtitle text"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(localized("Cancel")) { editAll = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(localized("Save")) {
-                            ed.replaceAllTexts(allText.components(separatedBy: "\n"))
-                            editAll = false
-                            syncDraft()
-                        }
-                    }
-                }
-                .safeAreaInset(edge: .top) {
-                    MText(localized("One line is one subtitle. Lines can be changed, but not added or removed."), size: 12, color: Theme.text2)
-                        .padding(.horizontal, 16)
-                }
+                .fieldLook()
+            PrimaryButton(label: localized("Save"), fullWidth: true) {
+                ed.replaceAllTexts(allText.components(separatedBy: "\n"))
+                editAll = false
+                syncDraft()
+            }
         }
+        .padding(Metrics.padding)
+        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
 }
@@ -323,27 +307,22 @@ struct CueListView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(Array(ed.project.globalCues().enumerated()), id: \.offset) { _, q in
-                    Button {
-                        ed.seek(to: q.start + 0.001)
-                        dismiss()
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            MText(TimeFmt.tenths(q.start), size: 13, color: Theme.accent, bold: true).monospacedDigit()
-                            MText(q.text, size: 15)
+        VStack(alignment: .leading, spacing: 8) {
+            WindowTitle(title: localized("All subtitles"), onClose: { dismiss() })
+            ScrollView {
+                LazyVStack(spacing: Metrics.gap) {
+                    ForEach(Array(ed.project.globalCues().enumerated()), id: \.offset) { _, q in
+                        ListRow(title: q.text, subtitle: TimeFmt.tenths(q.start), fill: Theme.surface) {
+                            ed.seek(to: q.start + 0.001)
+                            dismiss()
                         }
                     }
-                    .listRowBackground(Theme.surface)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.bg)
-            .navigationTitle(localized("All subtitles"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(localized("Done")) { dismiss() } } }
         }
+        .padding(.horizontal, Metrics.padding)
+        .padding(.top, 8)
+        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
 }
@@ -355,11 +334,12 @@ struct PresetCard: View {
     let style: StyleSettings
     var text: String = localized("Hello")
     var active: Int = -1
-    var selected = false
     @Environment(\.displayScale) private var scale
 
+    static let size = CGSize(width: 104, height: 64)
+
     var body: some View {
-        let w: CGFloat = 104, h: CGFloat = 64
+        let w = Self.size.width, h = Self.size.height
         var s = style
         s.sizePct = active >= 0 ? 17 : 20
         s.posPct = 50
@@ -367,13 +347,9 @@ struct PresetCard: View {
         s.rotDeg = 0
         s.maxWidthPct = 96
         return ZStack {
-            RoundedRectangle(cornerRadius: Metrics.radius)
-                .fill(LinearGradient(colors: [Color(argb: 0xFF5B7BA8), Color(argb: 0xFF2B3550)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            LinearGradient(colors: [Color(argb: 0xFF5B7BA8), Color(argb: 0xFF2B3550)], startPoint: .topLeading, endPoint: .bottomTrailing)
             if let r = SubtitleRenderer.render(text, style: s, canvas: CGSize(width: w * scale, height: h * scale), active: active) {
                 Image(decorative: r.image, scale: scale)
-            }
-            if selected {
-                RoundedRectangle(cornerRadius: Metrics.radius).stroke(Theme.accent, lineWidth: 2.5)
             }
         }
         .frame(width: w, height: h)
@@ -386,6 +362,7 @@ struct StylePanel: View {
     @State private var naming = false
     @State private var newName = ""
     @State private var deleting: StyleSettings.Named?
+    @State private var deletingFont: FontStore.Installed?
     @State private var userFonts: [FontStore.Installed] = []
     @State private var fontImport = false
 
@@ -409,40 +386,31 @@ struct StylePanel: View {
             }
             .padding(.top, 4)
         }
-        .alert(localized("Style name"), isPresented: $naming) {
-            TextField(localized("My style"), text: $newName)
-            Button(localized("Save")) {
+        .dialog(localized("Style name"), isPresented: $naming, placeholder: localized("My style"), text: $newName, actions: [
+            DialogAction(label: localized("Save")) {
                 let n = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !n.isEmpty else { return }
                 mine.removeAll { $0.name == n }
                 mine.append(.init(name: n, style: ed.style))
                 StyleSettings.saveMine(mine)
-            }
-            Button(localized("Cancel"), role: .cancel) {}
-        }
-        .alert(localized("Delete this style?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button(localized("Delete"), role: .destructive) {
-                if let d = deleting {
-                    mine.removeAll { $0.name == d.name }
-                    StyleSettings.saveMine(mine)
-                }
-                deleting = nil
-            }
-            Button(localized("Cancel"), role: .cancel) { deleting = nil }
-        } message: {
-            Text(verbatim: deleting?.name ?? "")
-        }
+            },
+            .cancel(),
+        ])
+        .dialog(localized("Delete this style?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                message: deleting?.name ?? "", actions: [
+                    DialogAction(label: localized("Delete"), kind: .danger) { [deleting = deleting] in
+                        mine.removeAll { $0.name == deleting?.name }
+                        StyleSettings.saveMine(mine)
+                    },
+                    .cancel(),
+                ])
     }
 
     private func card(_ style: StyleSettings, _ name: String, active: Int = -1, text: String = localized("Hello"), selected: Bool = false,
                       action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                PresetCard(style: style, text: text, active: active, selected: selected)
-                MText(name, size: 12, color: selected ? Theme.text : Theme.text2, bold: selected)
-            }
+        PictureTile(label: name, width: PresetCard.size.width, height: PresetCard.size.height, selected: selected, action: action) {
+            PresetCard(style: style, text: text, active: active)
         }
-        .buttonStyle(PressStyle())
     }
 
     @ViewBuilder private var templates: some View {
@@ -452,7 +420,7 @@ struct StylePanel: View {
             }
             Chip(label: localized("Outline"), selected: ed.style.outline) { ed.changeStyle { $0.outline.toggle() } }
         }
-        MText(localized("Templates: font, colors and word highlight at once"), size: 12, color: Theme.text2)
+        MText(localized("Templates: font, colors and word highlight at once"), size: TextSize.secondary, color: Theme.text2)
         FlowLayout(spacing: 8) {
             ForEach(Presets.templateNames.indices, id: \.self) { i in
                 card(Presets.template(ed.style, i), localized(Presets.templateNames[i]), active: 1, text: localized("This word")) {
@@ -460,9 +428,9 @@ struct StylePanel: View {
                 }
             }
         }
-        MText(localized("My styles"), size: 12, color: Theme.text2)
+        MText(localized("My styles"), size: TextSize.secondary, color: Theme.text2)
         FlowLayout(spacing: 6) {
-            ActionChip(icon: "ic_add", label: localized("Save current")) {
+            SecondaryButton(icon: "ic_add", label: localized("Save current")) {
                 newName = ""
                 naming = true
             }
@@ -472,7 +440,7 @@ struct StylePanel: View {
                     .simultaneousGesture(LongPressGesture().onEnded { _ in deleting = m })
             }
         }
-        MText(localized("Ready-made looks (appearance only)"), size: 12, color: Theme.text2)
+        MText(localized("Ready-made looks (appearance only)"), size: TextSize.secondary, color: Theme.text2)
         FlowLayout(spacing: 8) {
             ForEach(Presets.names.indices, id: \.self) { i in
                 card(Presets.look(ed.style, i), localized(Presets.names[i])) {
@@ -483,7 +451,7 @@ struct StylePanel: View {
     }
 
     @ViewBuilder private var highlight: some View {
-        MText(localized("The word being spoken is highlighted in the subtitle:"), size: 12, color: Theme.text2)
+        MText(localized("The word being spoken is highlighted in the subtitle:"), size: TextSize.secondary, color: Theme.text2)
         FlowLayout(spacing: 8) {
             ForEach(Presets.highlightNames.indices, id: \.self) { i in
                 let demo: StyleSettings = { var d = ed.style; d.hlMode = i; return d }()
@@ -493,39 +461,44 @@ struct StylePanel: View {
             }
         }
         if ed.style.hlMode != 0 && ed.style.hlMode != 5 {
-            MText(localized("Highlight color"), size: 13, color: Theme.text2).padding(.top, 6)
+            MText(localized("Highlight color"), size: TextSize.secondary, color: Theme.text2).padding(.top, 6)
             Swatches(selected: ed.style.hlColor) { c in ed.changeStyle { $0.hlColor = c } }
         }
         KeywordStyle(ed: ed)
     }
 
     @ViewBuilder private var font: some View {
-        TileGrid(columns: 3) {
+        TileLayout(labels: Presets.fonts.map { localized($0.0) }) {
             ForEach(Presets.fonts, id: \.1) { f in
-                Tile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.1), size: 22) as CTFont),
+                ActionTile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.1), size: 22) as CTFont),
                      label: localized(f.0), selected: f.1 == ed.style.family) {
                     ed.changeStyle { $0.family = f.1 }
                 }
             }
         }
-        MText(localized("Own fonts"), size: 13, color: Theme.text2).padding(.top, 6)
-        TileGrid(columns: 3) {
+        MText(localized("Own fonts"), size: TextSize.secondary, color: Theme.text2).padding(.top, 6)
+        TileLayout(labels: userFonts.map(\.name) + [localized("Own font")]) {
             ForEach(userFonts) { f in
-                Tile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.family), size: 22) as CTFont),
+                ActionTile(glyph: localized("Aa"), glyphFont: Font(SubtitleRenderer.font(probeStyle(f.family), size: 22) as CTFont),
                      label: f.name, selected: f.family == ed.style.family) {
                     ed.changeStyle { $0.family = f.family }
                 }
-                .contextMenu {
-                    Button(localized("Delete"), role: .destructive) {
+                .simultaneousGesture(LongPressGesture().onEnded { _ in deletingFont = f })
+                .accessibilityAction(named: localized("Delete")) { deletingFont = f }
+            }
+            ActionTile(icon: "ic_add", label: localized("Own font")) { fontImport = true }
+        }
+        .onAppear { userFonts = FontStore.installed() }
+        .dialog(localized("Delete this font?"), isPresented: Binding(get: { deletingFont != nil }, set: { if !$0 { deletingFont = nil } }),
+                message: deletingFont?.name ?? "", actions: [
+                    DialogAction(label: localized("Delete"), kind: .danger) { [deletingFont = deletingFont] in
+                        guard let f = deletingFont else { return }
                         FontStore.remove(f)
                         if ed.style.family == f.family { ed.changeStyle { $0.family = "sans-serif" } }
                         userFonts = FontStore.installed()
-                    }
-                }
-            }
-            Tile(glyph: "+", glyphFont: .system(size: 24, weight: .semibold), label: localized("Own font")) { fontImport = true }
-        }
-        .onAppear { userFonts = FontStore.installed() }
+                    },
+                    .cancel(),
+                ])
         .fileImporter(isPresented: $fontImport, allowedContentTypes: [.font, UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font]) { r in
             guard case .success(let url) = r else { return }
             let ok = url.startAccessingSecurityScopedResource()
@@ -539,32 +512,32 @@ struct StylePanel: View {
                 ed.showToast(error.localizedDescription)
             }
         }
-        HStack(spacing: 6) {
-            Tile(glyph: localized("B"), glyphFont: .system(size: 22, weight: .bold), label: localized("Bold"), selected: ed.style.bold) { ed.changeStyle { $0.bold.toggle() } }
-            Tile(glyph: localized("I"), glyphFont: .system(size: 22).italic(), label: localized("Italic"), selected: ed.style.italic) { ed.changeStyle { $0.italic.toggle() } }
+        TileLayout(labels: [localized("Bold"), localized("Italic")]) {
+            ActionTile(glyph: localized("B"), glyphFont: AppFont.extraBold(22), label: localized("Bold"), selected: ed.style.bold) { ed.changeStyle { $0.bold.toggle() } }
+            ActionTile(glyph: localized("I"), glyphFont: AppFont.regular(22).italic(), label: localized("Italic"), selected: ed.style.italic) { ed.changeStyle { $0.italic.toggle() } }
         }
         .padding(.top, 2)
         // One slider move or one -/+ press is one Undo step.
         FineSliderRow(title: localized("Text size (% of frame height)"), range: 2...16, step: 0.1, value: ed.style.sizePct,
-                      format: { String(format: "%.1f%%", $0) },
+                      format: { TimeFmt.decimal($0, places: 1) + "%" },
                       onChange: { v in ed.adjustStyle { $0.sizePct = v } },
                       onStep: { v in ed.changeStyle { $0.sizePct = v } },
                       onEnd: { ed.endStyleAdjustment() })
         // Scale enlarges the laid-out subtitle without changing its line breaks, like two fingers on the video.
         FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: ed.style.scale * 100,
-                      format: { String(format: "%.0f%%", $0) },
+                      format: { TimeFmt.decimal($0, places: 0) + "%" },
                       onChange: { v in ed.adjustStyle { $0.scale = v / 100 } },
                       onStep: { v in ed.changeStyle { $0.scale = v / 100 } },
                       onEnd: { ed.endStyleAdjustment() })
     }
 
     @ViewBuilder private var color: some View {
-        MText(localized("Text color"), size: 13, color: Theme.text2)
+        MText(localized("Text color"), size: TextSize.secondary, color: Theme.text2)
         Swatches(selected: ed.style.textColor) { c in ed.changeStyle { $0.textColor = c } }
     }
 
     @ViewBuilder private var background: some View {
-        MText(localized("Box color under the text (crossed out means no background)"), size: 13, color: Theme.text2)
+        MText(localized("Box color under the text (crossed out means no background)"), size: TextSize.secondary, color: Theme.text2)
         Swatches(selected: ed.style.boxOpacity == 0 ? nil : ed.style.boxColor, withNone: true,
                  onNone: { ed.changeStyle { $0.boxOpacity = 0 } }) { c in
             ed.changeStyle {
@@ -579,7 +552,7 @@ struct StylePanel: View {
     }
 
     @ViewBuilder private var outline: some View {
-        MText(localized("Outline color (crossed out means no outline)"), size: 13, color: Theme.text2)
+        MText(localized("Outline color (crossed out means no outline)"), size: TextSize.secondary, color: Theme.text2)
         Swatches(selected: ed.style.outline ? ed.style.outlineColor : nil, withNone: true,
                  onNone: { ed.changeStyle { $0.outline = false } }) { c in
             ed.changeStyle {
@@ -590,12 +563,12 @@ struct StylePanel: View {
     }
 
     @ViewBuilder private var position: some View {
-        MText(localized("Drag the subtitle on the video with a finger. With two fingers, change size and rotation, like in stories."), size: 12, color: Theme.text2)
-        TileGrid(columns: 4) {
+        MText(localized("Drag the subtitle on the video with a finger. With two fingers, change size and rotation, like in stories."), size: TextSize.secondary, color: Theme.text2)
+        TileLayout(labels: [localized("Top"), localized("Center"), localized("Bottom"), localized("Reset")]) {
             posTile("ic_up", localized("Top"), 12)
             posTile("ic_record", localized("Center"), 50)
             posTile("ic_down", localized("Bottom"), 80)
-            Tile(icon: "ic_undo", label: localized("Reset")) {
+            ActionTile(icon: "ic_undo", label: localized("Reset")) {
                 ed.changeStyle {
                     $0.posPct = 80
                     $0.posXPct = 50
@@ -627,7 +600,7 @@ struct StylePanel: View {
     }
 
     private func posTile(_ icon: String, _ label: String, _ v: Double) -> some View {
-        Tile(icon: icon, label: label, selected: abs(ed.style.posPct - v) < 3 && ed.style.posXPct == 50) {
+        ActionTile(icon: icon, label: label, selected: abs(ed.style.posPct - v) < 3 && ed.style.posXPct == 50) {
             ed.changeStyle {
                 $0.posPct = v
                 $0.posXPct = 50

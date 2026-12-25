@@ -57,12 +57,12 @@ struct FadeSliders: View {
     var body: some View {
         VStack(spacing: 4) {
             SliderRow(title: localized("Fade in"), range: 0...5, step: 0.1, value: $fadeIn,
-                      format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                      format: { localized("%@ s", TimeFmt.decimal($0)) }) {
                 ed.updateTrack(index) { $0.fadeIn = fadeIn }
             }
             .accessibilityLabel(localized("Fade in length"))
             SliderRow(title: localized("Fade out"), range: 0...5, step: 0.1, value: $fadeOut,
-                      format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                      format: { localized("%@ s", TimeFmt.decimal($0)) }) {
                 ed.updateTrack(index) { $0.fadeOut = fadeOut }
             }
             .accessibilityLabel(localized("Fade out length"))
@@ -95,11 +95,8 @@ struct EQControls: View {
                     }
                 }
             }
-            Button { withAnimation { fine.toggle() } } label: {
-                MText((fine ? "▾ " : "▸ ") + localized("Fine-tune"), size: 13, color: Theme.accent, bold: true)
-                    .frame(minHeight: 44)
-            }
-            .accessibilityLabel(localized("Fine-tune the equalizer"))
+            Chip(label: localized("Fine-tune"), selected: fine) { withAnimation { fine.toggle() } }
+                .accessibilityLabel(localized("Fine-tune the equalizer"))
             if fine {
                 band(localized("Low"), $low)
                 band(localized("Mid"), $mid)
@@ -136,7 +133,7 @@ struct NoiseControl: View {
                 onChange(v / 100)
             }
             .accessibilityLabel(localized("Noise reduction strength"))
-            MText(localized("Lowers steady background noise between sounds. Strong values can cut quiet words."), size: 11, color: Theme.text2)
+            MText(localized("Lowers steady background noise between sounds. Strong values can cut quiet words."), size: TextSize.caption, color: Theme.text2)
         }
         .onAppear { v = value * 100 }
         .onChange(of: value) { _, n in v = n * 100 }
@@ -152,11 +149,7 @@ struct TrackSoundSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    MText(localized("Advanced sound"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Advanced sound"), onClose: { dismiss() })
                 if ed.project.audios.indices.contains(index) {
                     let a = ed.project.audios[index]
                     SectionLabel(text: localized("Equalizer"))
@@ -187,11 +180,7 @@ struct VideoSoundSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    MText(localized("Video sound: advanced"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Video sound: advanced"), onClose: { dismiss() })
                 SectionLabel(text: localized("Equalizer"))
                 EQControls(eq: ed.project.videoEq) { e in
                     guard e != ed.project.videoEq else { return }
@@ -224,14 +213,10 @@ struct ClipVolumeSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    MText(localized("Part volume"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Part volume"), onClose: { dismiss() })
                 SliderRow(title: localized("Volume"), range: 0...100, step: 5, value: $v, format: { "\(Int($0))%" }) { ed.setClipVolume(v) }
                     .accessibilityLabel(localized("Part volume"))
-                MText(localized("Of the video sound volume set in Sound. Other parts keep theirs."), size: 12, color: Theme.text2)
+                MText(localized("Of the video sound volume set in Sound. Other parts keep theirs."), size: TextSize.secondary, color: Theme.text2)
                 if let i = ed.selectedClipIndex {
                     let c = ed.project.clips[i]
                     VolumeKeyControls(count: c.visibleVolumeKeys.count, isActive: !c.volumeKeys.isEmpty,
@@ -239,7 +224,7 @@ struct ClipVolumeSheet: View {
                                       onSet: { ed.setClipVolumeKey(pct: $0) },
                                       onRemove: { ed.removeClipVolumeKey() },
                                       onClear: { ed.updateClip { $0.volumeKeys.removeAll() } })
-                    MText(localized("The keys stay on their sound when you cut, trim, move or speed up the part."), size: 12, color: Theme.text2)
+                    MText(localized("The keys stay on their sound when you cut, trim, move or speed up the part."), size: TextSize.secondary, color: Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

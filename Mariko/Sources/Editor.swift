@@ -6,7 +6,7 @@ import UIKit
 import os
 
 enum Panel: Hashable {
-    case video, captions, style, sound, overlay, filters, stickers, titles
+    case video, captions, style, sound, layers, overlay, filters, stickers, titles
 }
 
 /// The playhead time. Only the views that must follow it live (timeline, time label, preview layers)
@@ -159,11 +159,11 @@ final class Editor: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var seekTarget: CMTime?
     private var seeking = false
-    /// Changes with every new player item: a seek of the old one may never report its end, and waiting for it froze the preview.
+    /// Changes with every seek and every new player item: only the end of the last seek counts.
     private var seekGeneration = 0
     /// The next seek must draw the frame again, even at the same time.
     private var redraws = false
-    private var nudge = false
+    private var lastSeek: CMTime?
     private var recordStart: Double = 0
     private var recordURL: URL?
 
@@ -318,26 +318,37 @@ final class Editor: ObservableObject {
         let clamped = max(0, min(total, t))
         if !force && clamped == pos && seekTarget == nil && !seeking { return }
         pos = clamped
-        var target = CMTime(seconds: pos, preferredTimescale: 600)
-        if force {
-            // The picture changed but the time did not: a seek to the same time draws nothing, and it can even drop a frame
-            // that is being drawn. A place a hair further inside the same frame makes the player draw again.
-            nudge.toggle()
-            if nudge { target = target + CMTime(value: pos < total - 0.01 ? 1 : -1, timescale: 600) }
-        }
         redraws = redraws || force
-        seekTarget = target
+        // Rounded up: just before a cut the player would show the last frame of the part that ends there.
+        seekTarget = CMTime(value: Int64((pos * 600 - 0.001).rounded(.up)), timescale: 600)
         if !seeking { performSeek() }
     }
 
     private func performSeek() {
-        guard let target = seekTarget else { return }
+        guard var target = seekTarget else { return }
         seekTarget = nil
         seeking = true
-        let tol = redraws ? CMTime.zero : CMTime(value: 1, timescale: 60)
+        // Never earlier than asked: before a cut there is another part.
+        let later = redraws ? CMTime.zero : CMTime(value: 1, timescale: 60)
+        if redraws {
+            // The picture changed but the time did not: a seek to the same time draws nothing, and it can even drop a frame
+            // that is being drawn. A place a hair further inside the same frame makes the player draw again.
+            let hair = CMTime(value: target.seconds < total - 0.01 ? 1 : -1, timescale: 600)
+            target = target + hair
+            if target == lastSeek { target = target + hair }
+        }
+        lastSeek = target
         redraws = false
+        seekGeneration += 1
         let generation = seekGeneration
-        player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
+        // The player may never report the end of a seek. Then the next one must not wait for it forever.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, self.seeking, generation == self.seekGeneration else { return }
+            self.seeking = false
+            if self.seekTarget != nil { self.performSeek() }
+        }
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: later) { [weak self] _ in
             Task { @MainActor in
                 guard let self, generation == self.seekGeneration else { return }
                 self.seeking = false
@@ -407,6 +418,7 @@ final class Editor: ObservableObject {
         seekGeneration += 1
         seeking = false
         seekTarget = nil
+        lastSeek = nil
     }
 
     /// Reports a player item that failed instead of silently showing nothing, and shows the right frame of a ready one.
@@ -416,8 +428,11 @@ final class Editor: ObservableObject {
             .sink { [weak self, weak item] status in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    // A seek asked for before the item was ready may have been dropped.
-                    if status == .readyToPlay, !self.playing { self.seek(to: self.pos, force: true) }
+                    // A seek asked for before the item was ready may have been dropped, without reporting its end.
+                    if status == .readyToPlay, !self.playing {
+                        self.seeking = false
+                        self.seek(to: self.pos, force: true)
+                    }
                     guard status == .failed else { return }
                     let reason = item?.error?.localizedDescription ?? localized("Unknown error")
                     self.preview = nil
@@ -576,9 +591,10 @@ final class Editor: ObservableObject {
 
     func showToast(_ s: String) {
         toast = s
+        UIAccessibility.post(notification: .announcement, argument: s)
         toastTask?.cancel()
         toastTask = Task {
-            try? await Task.sleep(for: .seconds(2.6))
+            try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { toast = nil }
         }
     }

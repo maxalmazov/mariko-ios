@@ -84,7 +84,7 @@ struct ScreenshotTests {
 
     @Test func toolTabsAtEveryWidth() {
         guard Self.dir != nil else { return }
-        let items = ["Video", "Subtitles", "Sound", "Overlay", "Stickers", "Text", "Filters"].enumerated().map {
+        let items = ["Video", "Subtitles", "Sound", "Layers", "Filters"].enumerated().map {
             ToolTabs<Int>.Item(id: $0.offset, icon: "ic_video", label: localized($0.element))
         }
         for (sn, size) in Self.sizes {

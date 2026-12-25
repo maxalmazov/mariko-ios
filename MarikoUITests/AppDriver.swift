@@ -33,8 +33,8 @@ class AppTestCase: XCTestCase {
     ///   - isNew: starts with the introduction, as after the installation.
     ///   - reset: removes everything the app has saved.
     ///   - files: what the file picker gives, by kind.
-    func launch(isNew: Bool = false, reset: Bool = true, files: [String: [String]] = [:]) {
-        var arguments = reset ? ["-uitest-reset"] : []
+    func launch(isNew: Bool = false, reset: Bool = true, files: [String: [String]] = [:], extra: [String] = []) {
+        var arguments = (reset ? ["-uitest-reset"] : []) + extra
         if !isNew { arguments.append("-uitest-ready") }
         for (kind, names) in files { arguments += ["-uitest-" + kind, names.map(Self.media).joined(separator: "|")] }
         app.launchArguments = arguments
@@ -43,17 +43,31 @@ class AppTestCase: XCTestCase {
     }
 
     /// Starts with videos added through the button of the empty screen.
-    func launch(with videos: [String], files: [String: [String]] = [:]) throws {
+    func launch(with videos: [String], files: [String: [String]] = [:], extra: [String] = []) throws {
         var all = files
         all["video"] = videos
-        launch(files: all)
+        launch(files: all, extra: extra)
+        try pickVideos()
+        // Right after the simulator has started, its media services can stall on the first video. Only then: once more.
+        if !Self.hasImported, !wait(120, { self.clips.count == videos.count }), app.buttons["Отмена"].exists {
+            print("UITEST the first import after the start of the simulator was repeated")
+            try tap("Отмена")
+            try pickVideos()
+        }
+        // The simulators of the CI check and decode the videos without a graphics chip.
+        try waitForParts(videos.count, 180)
+        Self.hasImported = true
+    }
+
+    private static var hasImported = false
+
+    private func pickVideos() throws {
         // A busy simulator sometimes loses the first tap after the launch.
         for _ in 0..<3 where !find("Из «Файлов»").exists {
             try tap("Выбрать видео из галереи")
             _ = wait(6) { self.find("Из «Файлов»").exists }
         }
         try tap("Из «Файлов»")
-        try waitForParts(videos.count)
     }
 
     // MARK: Finding
@@ -63,8 +77,11 @@ class AppTestCase: XCTestCase {
         let kinds = query.map { [$0] } ?? [app.buttons, app.switches]
         for format in ["label == %@", "label BEGINSWITH %@"] {
             for q in kinds {
-                let e = q.matching(NSPredicate(format: format, text)).firstMatch
-                if e.exists { return e }
+                let found = q.matching(NSPredicate(format: format, text)), e = found.firstMatch
+                guard e.exists else { continue }
+                // A window can lie over a panel with a button of the same name.
+                if found.count > 1, !e.isHittable, let top = found.allElementsBoundByIndex.first(where: { $0.isHittable }) { return top }
+                return e
             }
         }
         return kinds[0].matching(NSPredicate(format: "label == %@", text)).firstMatch
@@ -73,10 +90,12 @@ class AppTestCase: XCTestCase {
     func text(_ text: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
 
     private func wait(_ seconds: Double, _ condition: () -> Bool) -> Bool {
-        let end = Date().addingTimeInterval(seconds)
+        let start = Date()
         while !condition() {
-            if Date() > end { return false }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            let waited = Date().timeIntervalSince(start)
+            if waited > seconds { return false }
+            // Asking all the time (above all for screenshots) leaves a busy simulator no time to draw.
+            RunLoop.current.run(until: Date().addingTimeInterval(waited < 4 ? 0.25 : 2))
         }
         return true
     }
@@ -107,11 +126,13 @@ class AppTestCase: XCTestCase {
 
     /// Scrolls the panel or window until the middle of the element can be touched.
     func reveal(_ e: XCUIElement, _ label: String, file: StaticString = #filePath, line: UInt = #line) throws {
-        for step in 0..<24 {
+        for step in 0..<42 {
             if e.exists, e.isHittable, isClear(e) { return }
-            let below = e.exists ? e.frame.midY > app.frame.height * 0.6 : step < 14
-            if e.exists, e.frame.midX < 0 || e.frame.midX > app.frame.width {
-                let y = min(max(e.frame.midY, 60), app.frame.height - 60) / app.frame.height
+            // A text field that has been scrolled up has no place at all.
+            let below = e.exists ? e.frame.midY.isFinite && e.frame.midY > visibleTop : step < 14
+            let shown = e.exists && e.frame.midY > visibleTop && isClear(e) && e.frame.midY < app.frame.height
+            if shown, e.frame.midX < 0 || e.frame.midX > app.frame.width {
+                let y = e.frame.midY / app.frame.height
                 drag(from: CGVector(dx: e.frame.midX > 0 ? 0.8 : 0.2, dy: y), to: CGVector(dx: e.frame.midX > 0 ? 0.3 : 0.7, dy: y))
             } else {
                 scroll(step, isDown: below)
@@ -124,12 +145,33 @@ class AppTestCase: XCTestCase {
 
     /// Scrolls what is open by about a tenth of the screen. The column changes: a slider or a row under the finger may take a drag.
     private func scroll(_ step: Int, isDown: Bool) {
-        let x = [0.35, 0.65, 0.22, 0.8][step % 4], low = scrollable + 0.05, high = scrollable - 0.06
-        drag(from: CGVector(dx: x, dy: isDown ? low : high), to: CGVector(dx: x, dy: isDown ? high : low))
+        // A half-high window grows only after a long pull, and its list scrolls only then.
+        if isSheetOpen, isDown, step == 0 { drag(from: CGVector(dx: 0.5, dy: 0.9), to: CGVector(dx: 0.5, dy: 0.25)) }
+        let x = [0.35, 0.65, 0.22, 0.8][step % 4], screen = app.frame.size
+        let sliders = app.sliders.allElementsBoundByIndex.map(\.frame)
+        // A slider keeps a drag that begins on it or close to it.
+        let places = isDown ? [0.05, 0.01, -0.03, -0.07] : [-0.06, -0.1, -0.02, 0.02]
+        let starts = places.indices.map { scrollable + places[($0 + step / 2) % places.count] }
+        let from = starts.first { y in
+            !sliders.contains { $0.insetBy(dx: 0, dy: -30).contains(CGPoint(x: x * screen.width, y: y * screen.height)) }
+        } ?? starts[0]
+        drag(from: CGVector(dx: x, dy: from), to: CGVector(dx: x, dy: from + (isDown ? -0.11 : 0.11)))
     }
 
     /// Height where a finger scrolls what is open: the tool panel at the bottom, or the export window above its buttons.
-    private var scrollable: Double { app.buttons["export.save"].exists ? 0.5 : 0.8 }
+    private var scrollable: Double { app.buttons["export.save"].exists ? 0.5 : isSheetOpen ? 0.7 : 0.8 }
+
+    /// A window over the editor: the buttons of the top bar cannot be touched.
+    private var isSheetOpen: Bool {
+        let top = app.buttons["editor.projects"]
+        return !(top.exists && top.isHittable) && !app.buttons["export.save"].exists
+    }
+
+    /// Upper edge of what scrolls: elements above it have been scrolled away.
+    private var visibleTop: Double {
+        let done = app.buttons["panel.done"]
+        return !isSheetOpen && done.exists ? done.frame.maxY : app.frame.height * 0.3
+    }
 
     /// Not hidden behind the tool tabs at the bottom.
     private func isClear(_ e: XCUIElement) -> Bool {
@@ -140,20 +182,28 @@ class AppTestCase: XCTestCase {
         return e.frame.midY < tabs.frame.minY || e.frame.midY > tabs.frame.maxY
     }
 
+    /// Slow in a panel, so that a busy simulator still sees the whole way; in a window that would only scroll its list and not pull it up.
     func drag(from a: CGVector, to b: CGVector) {
+        let isSlow = !isSheetOpen
         app.coordinate(withNormalizedOffset: a).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: b),
-                                                      withVelocity: 500, thenHoldForDuration: 0.1)
+                                                      withVelocity: isSlow ? 200 : 500, thenHoldForDuration: isSlow ? 0.2 : 0.1)
     }
 
     func open(_ tool: String) throws {
-        let ids = ["Видео": "ic_video", "Субтитры": "ic_text", "Звук": "ic_music", "Наложение": "ic_overlay", "Стикеры": "ic_sticker",
-                   "Текст": "ic_style", "Фильтры": "ic_filter"]
+        // Layers of each kind are opened from the page of the tab "Слои".
+        let layers = ["Видео поверх": "overlay", "Текст": "text", "Стикер": "sticker"]
+        if let layer = layers[tool] {
+            try open("Слои")
+            if app.buttons["panel.back"].exists { app.buttons["panel.back"].tap() }
+            let tile = app.buttons["action.layer." + layer]
+            try waitFor("the tile «\(tool)»", 10) { tile.exists }
+            tile.tap()
+            try waitFor("the panel «\(tool)»") { self.app.buttons["panel.back"].exists }
+            return
+        }
+        let ids = ["Видео": "ic_video", "Субтитры": "ic_text", "Звук": "ic_music", "Слои": "ic_layers", "Фильтры": "ic_filter"]
         let tab = app.buttons["tool." + (ids[tool] ?? tool)]
         try waitFor("the tab «\(tool)»") { tab.exists }
-        for _ in 0..<5 where !tab.isHittable || tab.frame.midX > app.frame.width - 10 {
-            let y = tab.frame.midY / app.frame.height
-            drag(from: CGVector(dx: 0.8, dy: y), to: CGVector(dx: 0.3, dy: y))
-        }
         XCTAssertLessThanOrEqual(tab.frame.maxY, app.frame.maxY + 1, "The tool tabs are below the screen")
         if !tab.isSelected { tab.tap() }
         try waitFor("the panel «\(tool)»") { self.app.buttons["panel.done"].exists }
@@ -165,6 +215,16 @@ class AppTestCase: XCTestCase {
         try tap("Другие действия")
         try tap(action)
     }
+
+    /// Answers the question of a dialog of the app.
+    func answer(_ label: String, seconds: Double = 30, file: StaticString = #filePath, line: UInt = #line) throws {
+        // Not a button of the same name on the screen under it.
+        let button = app.descendants(matching: .any)["dialog"].buttons[label].firstMatch
+        try waitFor("the dialog with «\(label)»", seconds, file: file, line: line) { button.exists }
+        button.tap()
+    }
+
+    var isDialogOpen: Bool { app.descendants(matching: .any)["dialog"].exists }
 
     func closePanel() { app.buttons["panel.done"].tap() }
 
@@ -195,7 +255,7 @@ class AppTestCase: XCTestCase {
     /// The playhead time, as the timeline says it.
     var playhead: Double {
         let value = timeline.value as? String ?? ""
-        let clock = value.split(separator: " ").first.map(String.init) ?? ""
+        let clock = value.split(separator: " ").first.map { $0.replacingOccurrences(of: ",", with: ".") } ?? ""
         let parts = clock.split(separator: ":")
         guard parts.count == 2, let m = Double(parts[0]), let s = Double(parts[1]) else { return -1 }
         return m * 60 + s
@@ -224,6 +284,8 @@ class AppTestCase: XCTestCase {
 
     /// The preview shows source frame `number` (a paused player may be a frame or two off).
     func expectPreview(_ number: Int, in picture: CGRect = FrameCode.whole, tolerance: Int = 5, file: StaticString = #filePath, line: UInt = #line) throws {
+        // With no panel open the play sign lies over the picture.
+        if !app.buttons["panel.done"].exists { try open("Видео") }
         var last: Int?
         if wait(15, { last = self.previewCode(in: picture); return last.map { abs($0 - number) <= tolerance } ?? false }) { return }
         screenshot("preview")
@@ -300,9 +362,10 @@ class AppTestCase: XCTestCase {
         try? FileManager.default.removeItem(at: copy)
         try FileManager.default.copyItem(at: file, to: copy)
         // Not the button of the panel under this window.
-        let buttons = app.buttons.matching(NSPredicate(format: "label == 'Готово' AND identifier != 'panel.done'"))
-        try waitFor("the button that closes the result") { buttons.firstMatch.exists }
-        buttons.firstMatch.tap()
+        let done = app.buttons["result.done"]
+        try waitFor("the button that closes the result") { done.exists }
+        try reveal(done, "Готово")
+        done.tap()
         try waitFor("the editor") { !self.app.descendants(matching: .any)["result.share"].exists }
         return copy
     }
@@ -315,5 +378,14 @@ class AppTestCase: XCTestCase {
         let test = name.split(whereSeparator: { " ]".contains($0) }).last.map(String.init) ?? "test"
         let file = URL(fileURLWithPath: folder).appendingPathComponent("\(test)-\(String(format: "%02d", shot))-\(title).png")
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: file)
+    }
+
+    /// A picture for docs/design-screens, under the name shared with the Android version.
+    func designShot(_ name: String) {
+        guard let folder = Self.screensFolder else { return }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let dir = URL(fileURLWithPath: folder).appendingPathComponent("design")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent(name + ".png"))
     }
 }

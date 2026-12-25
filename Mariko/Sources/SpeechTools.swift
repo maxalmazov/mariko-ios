@@ -43,57 +43,40 @@ struct CutReviewSheet: View {
     @State private var minPause: Double = 0.7
 
     var body: some View {
-        NavigationStack {
-            List {
-                if cuts.pauses {
-                    Section {
+        let chosen = items.filter { !off.contains($0.id) }
+        VStack(alignment: .leading, spacing: 8) {
+            WindowTitle(title: cuts.pauses ? localized("Pauses found") : localized("Pieces to cut"), closeLabel: localized("Cancel")) {
+                ed.stopPreview()
+                ed.pendingCuts = nil
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Metrics.gap) {
+                    if cuts.pauses {
                         SliderRow(title: localized("Pause from"), range: 0.3...3, step: 0.1, value: $minPause,
-                                  format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                                  format: { localized("%@ s", TimeFmt.decimal($0)) }) {
                             ed.stopPreview()
                             dismiss()
                             let v = minPause
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ed.findPauses(minPause: v) }
                         }
-                        .listRowBackground(Theme.surface)
                     }
-                }
-                Section {
                     ForEach(items) { it in row(it) }
-                } footer: {
                     MText(localized("Recognition and pause detection can be wrong: check the places you are not sure about. Cutting can be undone."),
-                          size: 11, color: Theme.text2)
+                          size: TextSize.caption, color: Theme.text2)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.bg)
-            .navigationTitle(cuts.pauses ? localized("Pauses found") : localized("Pieces to cut"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(localized("Cancel")) {
-                        ed.stopPreview()
-                        ed.pendingCuts = nil
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(localized("Cut")) {
-                        ed.stopPreview()
-                        let chosen = items.filter { !off.contains($0.id) }
-                        if chosen.isEmpty { ed.pendingCuts = nil } else { ed.applyCuts(cuts.keeping(chosen)) }
-                    }
-                    .disabled(items.allSatisfy { off.contains($0.id) })
-                }
+            MText(localized("Selected %d of %d · %@ s shorter", chosen.count, items.count,
+                            TimeFmt.decimal(chosen.reduce(0) { $0 + $1.range.b - $1.range.a })), size: TextSize.secondary, bold: true)
+                .frame(maxWidth: .infinity)
+            PrimaryButton(label: localized("Cut"), fullWidth: true) {
+                ed.stopPreview()
+                if chosen.isEmpty { ed.pendingCuts = nil } else { ed.applyCuts(cuts.keeping(chosen)) }
             }
-            .safeAreaInset(edge: .bottom) {
-                let chosen = items.filter { !off.contains($0.id) }
-                MText(localized("Selected %d of %d · %@ s shorter", chosen.count, items.count,
-                                String(format: "%.1f", chosen.reduce(0) { $0 + $1.range.b - $1.range.a })),
-                      size: 13, color: Theme.text, bold: true)
-                    .frame(maxWidth: .infinity)
-                    .padding(12)
-                    .background(Theme.surface)
-            }
+            .disabled(chosen.isEmpty)
+            .accessibilityIdentifier("cuts.apply")
         }
+        .padding(Metrics.padding)
+        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled()
@@ -107,23 +90,14 @@ struct CutReviewSheet: View {
 
     private func row(_ it: PendingCuts.Item) -> some View {
         let len = it.range.b - it.range.a
-        return HStack(spacing: 10) {
-            Toggle(isOn: Binding(get: { !off.contains(it.id) }, set: { v in if v { off.remove(it.id) } else { off.insert(it.id) } })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    MText(localized("At %@ · %@ s", TimeFmt.precise(it.start), String(format: "%.1f", len)), size: 14, bold: true)
-                    if let words = context(it), !words.isEmpty { MText("«\(words)»", size: 12, color: Theme.text2).lineLimit(1) }
-                }
-            }
-            .tint(Theme.accent)
-            Button {
+        let words = context(it) ?? ""
+        return HStack(spacing: 4) {
+            SwitchRow(title: localized("At %@ · %@ s", TimeFmt.precise(it.start), TimeFmt.decimal(len)), subtitle: words.isEmpty ? nil : "«\(words)»",
+                      isOn: Binding(get: { !off.contains(it.id) }, set: { v in if v { off.remove(it.id) } else { off.insert(it.id) } }))
+            IconButton(icon: "ic_play", tint: Theme.accent, label: localized("Listen to how it will sound")) {
                 ed.previewCut(from: it.start, to: it.start + len)
-            } label: {
-                MIcon(name: "ic_play", size: 22, tint: Theme.accent).frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(localized("Listen to how it will sound"))
         }
-        .listRowBackground(Theme.surface)
     }
 
     /// Words spoken inside the range, if any.
@@ -208,25 +182,21 @@ struct TranscriptSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(alignment: .leading, spacing: 8) {
+            WindowTitle(title: localized("Transcript"), onClose: { dismiss() })
             ScrollView {
                 if tokens.isEmpty {
-                    MText(localized("No words with timings yet: create subtitles first."), size: 14, color: Theme.text2).padding(20)
+                    MText(localized("No words with timings yet: create subtitles first."), color: Theme.text2)
                 } else {
                     FlowLayout(spacing: 4) {
                         ForEach(tokens) { t in token(t) }
                     }
-                    .padding(14)
                 }
             }
-            .background(Theme.bg)
-            .navigationTitle(localized("Transcript"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(localized("Close")) { dismiss() } }
-            }
-            .safeAreaInset(edge: .bottom) { actions }
+            actions
         }
+        .padding(Metrics.padding)
+        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .presentationDetents([.large])
         .onAppear { tokens = Transcript.tokens(of: ed.project, pauseThreshold: ed.prefs.layers.pauseThreshold) }
@@ -234,25 +204,21 @@ struct TranscriptSheet: View {
 
     private func token(_ t: TranscriptToken) -> some View {
         let selected = selection?.contains(t.id) ?? false
-        return Button {
+        return PressArea {
             if anchor == nil || focus != nil && anchor != focus {
                 anchor = t.id
                 focus = nil
             } else {
                 focus = t.id
             }
-        } label: {
+        } content: {
             Text(verbatim: t.isPause ? "⏸ " + localized("%@ s", t.text.replacingOccurrences(of: ".", with: ",")) : t.text)
-                .font(AppFont.regular(t.isPause ? 13 : 17))
+                .font(AppFont.regular(t.isPause ? TextSize.secondary : TextSize.panelTitle))
                 .foregroundStyle(selected ? Theme.onAccent : (t.isPause ? Theme.text2 : Theme.text))
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Theme.accent : (t.isFiller ? Color(argb: 0x55FFE600) : .clear)))
-                .overlay(alignment: .bottom) {
-                    if t.isFiller && !selected { Rectangle().fill(Color(argb: 0xFFFFE600)).frame(height: 2) }
-                }
+                .wordLook(selected: selected, isMarked: t.isFiller)
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(t.isPause ? localized("Pause, %@ seconds", t.text) : t.text)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint(t.isFiller ? localized("Filler word") : "")
@@ -260,15 +226,24 @@ struct TranscriptSheet: View {
 
     private var actions: some View {
         let chosen = selection.map { r in tokens.filter { r.contains($0.id) } } ?? []
-        return HStack(spacing: 8) {
-            ActionChip(icon: "ic_play", label: localized("Play")) {
-                guard let first = chosen.first, let i = ed.project.clips.firstIndex(where: { $0.id == first.clipID }) else { return }
-                ed.seek(to: ed.offset(of: i) + first.start, force: true)
-                ed.togglePlay()
-                dismiss()
+        // One under the other: side by side their names were cut on a small iPhone.
+        return VStack(spacing: Metrics.gap) {
+            HStack(spacing: Metrics.gap) {
+                SecondaryButton(icon: "ic_play", label: localized("Play")) {
+                    guard let first = chosen.first, let i = ed.project.clips.firstIndex(where: { $0.id == first.clipID }) else { return }
+                    ed.seek(to: ed.offset(of: i) + first.start, force: true)
+                    ed.togglePlay()
+                    dismiss()
+                }
+                .disabled(chosen.isEmpty)
+                if selection != nil {
+                    IconButton(icon: "ic_close", label: localized("Clear the selection")) {
+                        anchor = nil
+                        focus = nil
+                    }
+                }
             }
-            .disabled(chosen.isEmpty)
-            ActionChip(icon: "ic_cut", label: localized("Remove selected"), danger: true) {
+            SecondaryButton(icon: "ic_cut", label: localized("Remove selected"), danger: true) {
                 let ranges = Transcript.ranges(of: chosen)
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -276,16 +251,7 @@ struct TranscriptSheet: View {
                 }
             }
             .disabled(chosen.isEmpty)
-            if selection != nil {
-                IconButton(icon: "ic_close", label: localized("Clear the selection")) {
-                    anchor = nil
-                    focus = nil
-                }
-            }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity)
-        .background(Theme.surface)
     }
 }
 
@@ -332,7 +298,7 @@ enum SoundCheck {
         }
         let clipped = m.map(\.clipped).max() ?? 0
         if clipped > 0.001 {
-            out.append(SoundIssue(kind: .clipping, detail: localized("%@%% of the sound is at the maximum level.", String(format: "%.1f", clipped * 100))))
+            out.append(SoundIssue(kind: .clipping, detail: localized("%@%% of the sound is at the maximum level.", TimeFmt.decimal(clipped * 100))))
         }
         if m.count > 1, let hi = speech.max(), let lo = speech.min(), hi - lo > 6 {
             out.append(SoundIssue(kind: .uneven, detail: localized("Parts differ in loudness by %d dB.", Int((hi - lo).rounded()))))
@@ -380,32 +346,26 @@ struct SoundCheckSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    MText(localized("Sound check"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Sound check"), onClose: { dismiss() })
                 if issues.isEmpty {
-                    MText(localized("No problems found: the speech is clear and even."), size: 14)
+                    MText(localized("No problems found: the speech is clear and even."))
                 }
                 ForEach(issues) { issue in
                     VStack(alignment: .leading, spacing: 6) {
-                        MText(title(issue.kind), size: 15, bold: true)
-                        MText(issue.detail, size: 12, color: Theme.text2)
+                        MText(title(issue.kind), bold: true)
+                        MText(issue.detail, size: TextSize.secondary, color: Theme.text2)
                         if let s = suggestion(issue.kind) {
-                            ActionChip(icon: "ic_check", label: s.label) {
+                            SecondaryButton(icon: "ic_check", label: s.label) {
                                 s.apply()
                                 ed.showToast(localized("Applied. Undo brings it back."))
                             }
                         } else {
-                            MText(localized("This cannot be repaired in editing; record again if possible."), size: 12, color: Theme.text2)
+                            MText(localized("This cannot be repaired in editing; record again if possible."), size: TextSize.secondary, color: Theme.text2)
                         }
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
+                    .card()
                 }
-                MText(localized("The check measures loudness only; it can be wrong about music or loud places."), size: 11, color: Theme.text2)
+                MText(localized("The check measures loudness only; it can be wrong about music or loud places."), size: TextSize.caption, color: Theme.text2)
             }
             .padding(18)
         }

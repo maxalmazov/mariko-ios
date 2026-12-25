@@ -118,7 +118,7 @@ enum PlainMedia {
         return out
     }
 
-    private static func colors(_ px: CVPixelBuffer, at places: [CGPoint]) -> [RGB] {
+    static func colors(_ px: CVPixelBuffer, at places: [CGPoint]) -> [RGB] {
         CVPixelBufferLockBaseAddress(px, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(px, .readOnly) }
         let w = CVPixelBufferGetWidth(px), h = CVPixelBufferGetHeight(px), row = CVPixelBufferGetBytesPerRow(px)

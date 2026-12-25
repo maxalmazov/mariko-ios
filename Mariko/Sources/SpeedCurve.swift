@@ -160,11 +160,7 @@ struct SpeedCurveSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    MText(localized("Speed curve"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Speed curve"), onClose: { dismiss() })
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         Chip(label: localized("Constant"), selected: currentCurve.isEmpty) { ed.setSpeedCurve([]); sync() }
@@ -177,9 +173,9 @@ struct SpeedCurveSheet: View {
                 graph
                     .frame(height: 180)
                 MText(localized("Drag a point up to speed up, down to slow down. The part gets longer or shorter."),
-                      size: 12, color: Theme.text2)
+                      size: TextSize.secondary, color: Theme.text2)
                 if let i = ed.selectedClipIndex {
-                    MText(localized("Length: %@", TimeFmt.clock(ed.project.clips[i].duration)), size: 13, color: Theme.text2)
+                    MText(localized("Length: %@", TimeFmt.clock(ed.project.clips[i].duration)), size: TextSize.secondary, color: Theme.text2)
                 }
                 SwitchRow(title: localized("Keep the voice pitch"), subtitle: localized("Otherwise the pitch follows the speed"),
                           isOn: Binding(get: { ed.project.preservePitch }, set: { v in
@@ -216,7 +212,7 @@ struct SpeedCurveSheet: View {
                 CGPoint(x: w * CGFloat(k) / CGFloat(curve.count - 1), y: h * CGFloat(1 - y(curve[k])))
             }
             ZStack {
-                RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2)
+                Color.clear.graphLook()
                 // 1× line.
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: h / 2))
@@ -254,9 +250,9 @@ struct SpeedCurveSheet: View {
                         }
                 }
                 VStack {
-                    HStack { MText("4×", size: 11, color: Theme.text2); Spacer() }
+                    HStack { MText("4×", size: TextSize.caption, color: Theme.text2); Spacer() }
                     Spacer()
-                    HStack { MText("0,25×", size: 11, color: Theme.text2); Spacer() }
+                    HStack { MText("0,25×", size: TextSize.caption, color: Theme.text2); Spacer() }
                 }
                 .padding(6)
                 .allowsHitTesting(false)

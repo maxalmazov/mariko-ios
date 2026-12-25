@@ -487,16 +487,12 @@ struct ImportErrorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                IconButton(icon: "ic_close") { dismiss() }
-                MText(localized("Could not add the video"), size: 20, bold: true)
-                Spacer()
-            }
-            .padding(.leading, 4)
-            .frame(height: 56)
+            WindowTitle(title: localized("Could not add the video"), onClose: { dismiss() })
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    MText(failure.reason, size: 16, bold: true)
+                    MText(failure.reason, size: TextSize.panelTitle, bold: true)
                         .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 6) {
                         line(localized("File"), failure.fileName)
@@ -504,25 +500,21 @@ struct ImportErrorView: View {
                         line(localized("Type"), failure.type)
                         line(localized("Tracks"), failure.tracks)
                     }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface))
+                    .card(Theme.surface)
                     MText(localized("What you can do: try \"From files\" instead of the gallery, or convert the video to MP4 on a computer."),
-                          size: 13, color: Theme.text2)
+                          size: TextSize.secondary, color: Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
                     SectionLabel(text: localized("Step log"))
                     Text(verbatim: failure.log.isEmpty ? "-" : failure.log)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: TextSize.caption, design: .monospaced))
                         .foregroundStyle(Theme.text2)
                         .textSelection(.enabled)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface))
+                        .card(Theme.surface)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
-            PrimaryButton(label: copied ? localized("Copied") : localized("Copy the details")) {
+            PrimaryButton(label: copied ? localized("Copied") : localized("Copy the details"), fullWidth: true) {
                 UIPasteboard.general.string = failure.report
                 copied = true
             }
@@ -534,8 +526,8 @@ struct ImportErrorView: View {
 
     private func line(_ k: String, _ v: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            MText(k, size: 13, color: Theme.text2).frame(width: 84, alignment: .leading)
-            MText(v, size: 13).fixedSize(horizontal: false, vertical: true)
+            MText(k, size: TextSize.secondary, color: Theme.text2).frame(width: 84, alignment: .leading)
+            MText(v, size: TextSize.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

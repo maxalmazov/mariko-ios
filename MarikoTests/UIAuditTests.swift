@@ -26,9 +26,73 @@ struct DesignTokenTests {
         #expect(Metrics.radiusSmall < Metrics.radius && Metrics.radius < Metrics.radiusLarge)
     }
 
-    @Test func toolTabsKeepTheLongestLabelReadable() {
-        // "Наложение" at 12 pt needs about 60 pt.
-        #expect(ToolTabs<Int>.minWidth >= 64)
+    /// Five equal tabs on the narrowest iPhone: every name is whole.
+    @Test func toolTabsShowWholeNames() {
+        let room = (CGFloat(375) - 12) / 5
+        for name in ["Video", "Subtitles", "Sound", "Layers", "Filters"] {
+            #expect(TileLayout.fits(localized(name), in: room - 4), "\(localized(name))")
+            #expect(!localized(name).contains(" "))
+        }
+    }
+
+    @Test func buttonsHaveTheSizesOfTheSpec() {
+        #expect(PrimaryButton.height == 52 && SecondaryButton.height == 46 && Chip.height == 40 && Segmented.height == 48)
+        #expect(ActionTile.minHeight == 64 && Metrics.radiusTile == 14 && Metrics.radius == 16 && Metrics.radiusLarge == 24)
+        #expect(Metrics.padding == 14 && Metrics.gap == 8 && PressStyle.pressedOpacity == 0.6 && Metrics.disabledOpacity == 0.4)
+        #expect(ToolTabs<Int>.height(compact: true) == 58)
+    }
+}
+
+@Suite("Action tiles")
+struct TileLayoutTests {
+    /// Content width of a panel on iPhone SE, 15 and 15 Pro Max.
+    private static let widths: [CGFloat] = [375 - 28, 393 - 28, 430 - 28]
+
+    @Test func aLongWordTakesThreeColumns() {
+        #expect(TileLayout.columns(for: ["Да", "Нет", "Звук"], width: 347) == 4)
+        #expect(TileLayout.columns(for: ["Да", "Стабилизация"], width: 347) == 3)
+        #expect(!TileLayout.fits("слово слово слово слово", in: 60))
+        #expect(TileLayout.fits("Два слова", in: 60))
+    }
+
+    /// Every action of a part is a whole word on every iPhone.
+    @Test func noNameOfAnActionIsBroken() {
+        let names = ["Split", "Speed %@", "Volume %d%%", "Frame", "Frame: changed", "Filters", "Duplicate", "Delete", "Adjust", "Adjust: on", "Mask", "Mask: on",
+                     "Stabilize", "Stabilized", "Zoom the picture", "Zoom: on", "Auto reframe 9:16", "9:16 faces: on", "Cut pauses", "Remove filler words",
+                     "Edit by text", "Check the sound", "Move left", "Move right", "Freeze frame", "Transition", "Background", "Background: on", "Dissolve",
+                     "List of all subtitles", "Edit all text", "Transcript", "Word highlight shift", "Save .srt", "Load .srt", "Recognize speech again",
+                     "Clear all subtitles", "Add", "Join next", "Style", "Start here", "End here", "Chroma key", "Chroma: on", "Music from a file",
+                     "Record voice", "Video on top", "Text", "Sticker", "Key here", "Update key", "Remove key", "Remove motion", "Fly in from the left",
+                     "Fly in from the right", "Float up", "Zoom in", "Blink", "Window frame", "Frame changed", "Create from speech", "Create again", "Remove"]
+        for name in names.map({ NSLocalizedString($0, comment: "") }) {
+            for width in Self.widths {
+                let n = CGFloat(TileLayout.columns(for: [name], width: width))
+                let room = (width - (n - 1) * TileLayout.spacing) / n - 2 * ActionTile.inset
+                #expect(TileLayout.fits(name, in: room), "\(name) at \(width)")
+            }
+        }
+    }
+}
+
+@Suite("Short screens")
+struct TimelineFocusTests {
+    @Test func theLaneOfTheOpenPanelStays() {
+        #expect(TimelineFocus(panel: nil) == nil)
+        #expect(TimelineFocus(panel: .video) == .video && TimelineFocus(panel: .filters) == .video)
+        #expect(TimelineFocus(panel: .captions) == .subtitles && TimelineFocus(panel: .style) == .subtitles)
+        #expect(TimelineFocus(panel: .sound) == .lane(.audio) && TimelineFocus(panel: .titles) == .lane(.titles))
+    }
+
+    @MainActor @Test func layersOfEveryKindBelongToOneTab() {
+        let ed = Editor()
+        for p in [Panel.layers, .overlay, .titles, .stickers] {
+            ed.panel = p
+            #expect(ed.openTab == .layers)
+            ed.toggleTool(.layers)
+            #expect(ed.panel == nil, "a second tap closes the panel")
+        }
+        ed.panel = .style
+        #expect(ed.openTab == .captions)
     }
 }
 

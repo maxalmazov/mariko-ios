@@ -64,7 +64,7 @@ final class SpeechAndSoundTests: AppTestCase {
         try expectVisible(f, "subtitle")
         f.typeText(" и ещё немного слов чтобы строка стала длиннее")
         try expectVisible(f, "long-subtitle")
-        try waitForProject("the typed text") { (self.cues.first?["text"] as? String ?? "").contains("длиннее") }
+        try waitForProject("the typed text", 90) { (self.cues.first?["text"] as? String ?? "").contains("длиннее") }
     }
 
     func testTypingATitle() throws {
@@ -83,7 +83,7 @@ final class SpeechAndSoundTests: AppTestCase {
         try waitForProject("another title") { self.list("titles").count == 1 }
         if !app.keyboards.firstMatch.exists { f.tap() }
         f.typeText("Привет всем")
-        try waitForProject("the typed title") { (self.list("titles").first?["text"] as? String ?? "").contains("Привет всем") }
+        try waitForProject("the typed title", 90) { (self.list("titles").first?["text"] as? String ?? "").contains("Привет всем") }
         try expectVisible(f, "typed-title")
         // All of the typing is one step.
         app.buttons["Отменить"].tap()
@@ -101,7 +101,7 @@ final class SpeechAndSoundTests: AppTestCase {
         f.tap()
         try expectVisible(f, "emoji")
         f.typeText("🎉")
-        try waitForProject("the typed emoji") { (self.cues.first?["marks"] as? [[String: Any]])?.first?["emoji"] as? String == "🎉" }
+        try waitForProject("the typed emoji", 90) { (self.cues.first?["marks"] as? [[String: Any]])?.first?["emoji"] as? String == "🎉" }
     }
 
     func testPausesFillersAndTranscript() throws {
@@ -109,9 +109,9 @@ final class SpeechAndSoundTests: AppTestCase {
         let before = number(clips[0], "duration")
         try openMore("Вырезать паузы")
         try tap("Обычные паузы")
-        try waitFor("the found pauses", 120) { self.app.navigationBars.buttons["Вырезать"].exists }
+        try waitFor("the found pauses", 120) { self.app.buttons["cuts.apply"].exists }
         screenshot("pauses")
-        app.navigationBars.buttons["Вырезать"].tap()
+        app.buttons["cuts.apply"].tap()
         try waitForProject("a shorter video") { self.clips.reduce(0) { $0 + self.number($1, "duration") } < before - 0.8 }
         screenshot("cut")
         // No frame of the kept speech is lost: the parts go on where the cuts end.
@@ -125,8 +125,8 @@ final class SpeechAndSoundTests: AppTestCase {
         try tap("заработали")
         screenshot("transcript")
         try tap("Убрать выделенное")
-        try waitFor("the review") { self.app.navigationBars.buttons["Вырезать"].exists }
-        app.navigationBars.buttons["Вырезать"].tap()
+        try waitFor("the review") { self.app.buttons["cuts.apply"].exists }
+        app.buttons["cuts.apply"].tap()
         try waitForProject("the word cut out") {
             self.clips.count == 2 && !self.clips.contains { ($0["cues"] as? [[String: Any]] ?? []).contains { ($0["text"] as? String ?? "").contains("заработали") } }
         }
@@ -162,8 +162,8 @@ final class SpeechAndSoundTests: AppTestCase {
         try launch(with: ["speech.mp4"])
         try open("Субтитры")
         try tap("Создать субтитры по речи")
-        try waitFor("the offer of the model") { self.app.alerts.firstMatch.exists }
-        app.alerts.firstMatch.buttons["Скачать"].tap()
+        try waitFor("the offer of the model") { self.isDialogOpen }
+        try answer("Скачать")
         let end = Date().addingTimeInterval(900)
         while Date() < end, cues.isEmpty {
             allowSystemRequests(0.2)

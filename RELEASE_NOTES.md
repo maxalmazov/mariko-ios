@@ -1,25 +1,37 @@
-## New
+The first part of the new design, shared with Mariko for Android. Every function works as before; only its place or look has changed.
 
-- **Background.** When the picture does not fill the frame, the bars can be black, the same picture enlarged and blurred, or any color. Three dots in the Video tab, "Фон". The strength of the blur can be set. One choice for the project; a single part can have its own. It works for videos, photos and freeze frames, and is also seen where a mask cuts the picture away. Projects start with black, and old ones look as before.
-- **New transition "Наплыв" (dissolve).** The next part appears through the previous one. The length of the video, the subtitles and the music do not move: the transition uses the rest of the source files around the cut, and where there is none, the edge frame stands still. The sound of the hidden rest is never heard.
+## What moved where
+
+- **Five tabs of equal width:** "Видео", "Субтитры", "Звук", "Слои", "Фильтры". Nothing has to be scrolled to be found.
+- **"Наложение", "Текст" and "Стикеры" are now in "Слои".** Its three buttons ("Видео поверх", "Текст", "Стикер") open the same panels as before, and the arrow in the header goes back. A list of all layers comes in a later part.
+- **Short messages are at the top of the video.** They no longer cover the buttons of the open panel.
+- **The format of the frame** is a short button under the video that shows the chosen format.
+- **Names:** "Наложение" is now "Видео поверх", "Биты" are "Доли музыки", the sizes of the timeline are "Компактный", "Обычный" and "Крупный".
+
+## New look
+
+- The same buttons, sliders, switches, lists and windows on all screens, in all six themes. The text on the accent color is readable in every theme.
+- On a small iPhone the video gets more space: with a panel open, the lanes that are not in use are folded until it is closed.
+- The names of actions are never broken inside a word: there are three columns instead of four when a word does not fit.
 
 ## Fixes
 
-- The paused preview should redraw after every edit. On the simulator a filter, a background or a deleted part was sometimes not shown until the playhead moved; the change has not been confirmed on the screen yet.
-- A file whose sound is slightly longer than its picture (every converted video) no longer ends with black frames. Parts that are already in a project stay as they are.
-- On a small iPhone the tool tabs were below the screen while a panel was open.
-- Opening the keyboard for a title no longer adds an empty Undo step, and closing it no longer brings back a text that was undone.
-- A title that has not appeared yet no longer catches the finger meant for a sticker under it.
+- **A paused preview could stop following the edits.** A filter, a background, a mask or a deleted part was not shown until the playhead moved. The player sometimes never reported the end of a move, and the app waited for it forever. This was known in 1.0.25.
+- After a pinch without a turn, the new size of a mask could stay unsaved; the same change protects titles and subtitles.
+- A second window of a chain (the length of a transition, the speed curve) could fail to open on a slow phone.
+- Two hints were drawn over each other in the empty subtitle lane.
+- Numbers with a decimal point in some windows now have a comma.
+- Cut titles and buttons in the windows of pauses, transcript, subtitle timing and finished video.
 
 ## Known limits
 
-- Very short parts make the dissolve shorter: a part gives at most half of its length to it.
-- With "Наплыв" the preview reads two videos at once around the cut.
-- There is no dissolve before the first part.
-- During one screen test the app was closed once right after pauses were cut. The cause is not known yet; the same test had passed before. The project is saved as you work.
+- The adjust mode, the focus mode and the new action rows are not in this version; they are the next parts of the design.
+- A new title is added where its appearance begins, so nothing is seen until the video is played or moved.
 
 ## What was tested
 
-- On the iPhone simulator, automatically: the unit tests, which also render the background and the dissolve frame by frame and compare an export in segments with an export in one go.
-- The tests that go through the real screens were run on the small simulator and stopped before the end. They showed the export in every mode, the conversion of a ProRes file, the mask and the zoom with fingers, speech recognition, stabilization, faces in 9:16, projects and restart working. The background and the dissolve were checked by rendering, not through the screens. Typing, the speed list, the freeze frame, the chroma key and minimizing during an export were not confirmed. The screens on a large iPhone were not checked.
-- Nothing was tested on a real iPhone. Please look at the smoothness of the preview with a blurred background and in a dissolve.
+- 557 unit tests, and the build of the app.
+- All 28 tests that go through the real screens, on simulators of a small (iPhone SE) and a large iPhone (17 Pro Max): import, editing with fingers, typing, recognition, export in every mode checked frame by frame, minimizing during an export, conversion, projects. The tests of the look also ran on iPhone 15.
+- The screenshots of three sizes were looked at one by one: nothing is cut or broken inside a word. They are in `docs/design-screens`.
+- A test that went on after cutting pauses did not close the app again (see 1.0.25); the cause of that one time is still unknown.
+- Nothing was tested on a real iPhone. The simulator draws without a graphics chip, so it says nothing about smoothness.

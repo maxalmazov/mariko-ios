@@ -13,11 +13,7 @@ struct ChromaSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    MText(localized("Chroma key"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Chroma key"), onClose: { dismiss() })
                 SwitchRow(title: localized("Remove the background color"), subtitle: localized("For videos shot on a green or blue screen"),
                           isOn: Binding(get: { k.on }, set: { on in
                               k.on = on
@@ -43,7 +39,7 @@ struct ChromaSheet: View {
     @ViewBuilder private var controls: some View {
         HStack(spacing: 8) {
             ForEach(Self.colors.indices, id: \.self) { c in
-                Chip(label: localized(Self.colors[c].name), selected: k.color == Self.colors[c].color, size: 14, height: Metrics.touch) {
+                Chip(label: localized(Self.colors[c].name), selected: k.color == Self.colors[c].color) {
                     k.pick(Self.colors[c].color)
                     save()
                 }
@@ -58,10 +54,10 @@ struct ChromaSheet: View {
             }
         }
         if ed.colorPickOverlay == index {
-            MText(localized("Move a finger over the background in the window and lift it on the color to remove."), size: 13)
-            ActionChip(icon: "ic_close", label: localized("Do not pick")) { ed.colorPickOverlay = nil }
+            MText(localized("Move a finger over the background in the window and lift it on the color to remove."), size: TextSize.secondary)
+            SecondaryButton(icon: "ic_close", label: localized("Do not pick")) { ed.colorPickOverlay = nil }
         } else {
-            ActionChip(icon: "ic_style", label: localized("Pick the color on the video")) { startPicking() }
+            SecondaryButton(icon: "ic_style", label: localized("Pick the color on the video")) { startPicking() }
         }
         if k.color == nil {
             // A key made in an earlier version keeps its settings until a color is chosen.
@@ -72,7 +68,7 @@ struct ChromaSheet: View {
             slider(localized("Tolerance"), \.tolerance, 0...1, step: 0.01, format: Self.percent)
             slider(localized("Edge softness"), \.softness, 0...1, step: 0.01, format: Self.percent)
             slider(localized("Remove the tint from the edges"), \.spill, 0...1, step: 0.05, format: Self.percent)
-            MText(localized("A larger tolerance removes more shades. If edges of a face or clothes disappear, make it smaller."), size: 12, color: Theme.text2)
+            MText(localized("A larger tolerance removes more shades. If edges of a face or clothes disappear, make it smaller."), size: TextSize.secondary, color: Theme.text2)
         }
     }
 

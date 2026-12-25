@@ -9,6 +9,7 @@ struct ProjectsView: View {
     @State private var renaming: ProjectStore.Info?
     @State private var newName = ""
     @State private var deleting: ProjectStore.Info?
+    @State private var actions: ActionSheetContent?
 
     private static let dateFmt: DateFormatter = {
         let f = DateFormatter()
@@ -19,20 +20,15 @@ struct ProjectsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                IconButton(icon: "ic_close") { dismiss() }
-                MText(localized("Projects"), size: 20, bold: true)
-                Spacer()
-            }
-            .padding(.leading, 4)
-            .padding(.trailing, 14)
-            .frame(height: 56)
+            WindowTitle(title: localized("Projects"), onClose: { dismiss() })
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
             HStack(spacing: 8) {
                 PrimaryButton(label: localized("New project"), fullWidth: true) {
                     ed.newProject()
                     dismiss()
                 }
-                ActionChip(icon: "ic_save", label: localized("Save")) {
+                SecondaryButton(icon: "ic_save", label: localized("Save")) {
                     ed.saveNow()
                     ed.showToast(ed.project.clips.isEmpty ? localized("Nothing to save: the project is empty") : localized("Project saved"))
                     reload()
@@ -55,27 +51,27 @@ struct ProjectsView: View {
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear(perform: reload)
-        .alert(localized("Project name"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField(localized("Name"), text: $newName)
-            Button(localized("Save")) {
-                if let r = renaming { ed.renameProject(r.id, to: newName) }
-                renaming = nil
-                reload()
-            }
-            Button(localized("Cancel"), role: .cancel) { renaming = nil }
-        }
-        .alert(deleting.map { localized("Delete «%@»?", $0.name) } ?? localized("Delete this project?"),
-               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button(localized("Delete"), role: .destructive) {
-                if let d = deleting { ed.deleteProject(d.id) }
-                deleting = nil
-                reload()
-            }
-            Button(localized("Cancel"), role: .cancel) { deleting = nil }
-        } message: {
-            Text(verbatim: localized("The editing of this project is deleted and cannot be undone. Videos in Photos and already saved results stay.")
-                 + (deleting?.id == ed.project.id ? "\n" + localized("It is open now: an empty project opens instead.") : ""))
-        }
+        .showsMessages(of: ed)
+        .sheet(item: $actions) { ActionSheetView(content: $0) }
+        .dialog(localized("Project name"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                placeholder: localized("Name"), text: $newName, actions: [
+                    DialogAction(label: localized("Save")) { [renaming = renaming] in
+                        if let r = renaming { ed.renameProject(r.id, to: newName) }
+                        reload()
+                    },
+                    .cancel(),
+                ])
+        .dialog(deleting.map { localized("Delete «%@»?", $0.name) } ?? localized("Delete this project?"),
+                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                message: localized("The editing of this project is deleted and cannot be undone. Videos in Photos and already saved results stay.")
+                    + (deleting?.id == ed.project.id ? "\n" + localized("It is open now: an empty project opens instead.") : ""),
+                actions: [
+                    DialogAction(label: localized("Delete"), kind: .danger) { [deleting = deleting] in
+                        if let d = deleting { ed.deleteProject(d.id) }
+                        reload()
+                    },
+                    .cancel(),
+                ])
     }
 
     private func reload() {
@@ -86,8 +82,8 @@ struct ProjectsView: View {
         VStack(spacing: 10) {
             Image("Logo").resizable().scaledToFit().frame(width: 64, height: 64).opacity(0.9)
                 .accessibilityHidden(true)
-            MText(localized("No projects yet"), size: 17, bold: true)
-            MText(localized("A project saves itself as soon as you add a video. Start with \"New project\"."), size: 13, color: Theme.text2)
+            MText(localized("No projects yet"), size: TextSize.panelTitle, bold: true)
+            MText(localized("A project saves itself as soon as you add a video. Start with \"New project\"."), size: TextSize.secondary, color: Theme.text2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -97,7 +93,7 @@ struct ProjectsView: View {
     }
 
     /// One card per project: a large preview with its length, the name, parts and the save time;
-    /// the open project is marked by an outline and a badge; rename and delete live in the "…" menu.
+    /// the open project is marked by an outline and a badge; rename and delete are behind the three dots.
     private func row(_ i: ProjectStore.Info) -> some View {
         let isCur = i.id == ed.project.id
         let parts = i.clips == 1 ? localized("1 part") : localized("%d parts", i.clips)
@@ -116,7 +112,7 @@ struct ProjectsView: View {
                 .frame(width: 104, height: 66)
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.radiusSmall))
                 Text(verbatim: TimeFmt.clock(i.total))
-                    .font(AppFont.semibold(11))
+                    .font(AppFont.semibold(TextSize.caption))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
@@ -124,36 +120,19 @@ struct ProjectsView: View {
                     .padding(4)
             }
             VStack(alignment: .leading, spacing: 4) {
-                MText(i.name, size: 15, bold: true).lineLimit(2)
-                MText(parts + " · " + Self.dateFmt.string(from: i.savedAt), size: 12, color: Theme.text2).lineLimit(1)
+                MText(i.name, bold: true).lineLimit(2)
+                MText(parts + " · " + Self.dateFmt.string(from: i.savedAt), size: TextSize.secondary, color: Theme.text2).lineLimit(1)
                 if isCur {
-                    Text(verbatim: localized("Open now"))
-                        .font(AppFont.semibold(11))
-                        .foregroundStyle(Theme.onAccent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Theme.accent))
+                    Badge(text: localized("Open now"))
                 }
             }
             Spacer(minLength: 0)
-            Menu {
-                Button {
-                    newName = i.name
-                    renaming = i
-                } label: { Label(localized("Rename"), systemImage: "pencil") }
-                Button(role: .destructive) { deleting = i } label: { Label(localized("Delete"), systemImage: "trash") }
-            } label: {
-                MIcon(name: "ic_more", size: 22, tint: Theme.text2)
-                    .frame(width: Metrics.touch, height: Metrics.touch)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(localized("Project actions: %@", i.name))
+            IconButton(icon: "ic_more", tint: Theme.text2, label: localized("Project actions: %@", i.name)) { showActions(i) }
         }
         .padding(.leading, 10)
         .padding(.trailing, 2)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: Metrics.radius + 2).fill(isCur ? Theme.surface2 : Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: Metrics.radius + 2).stroke(isCur ? Theme.accent : .clear, lineWidth: 1.5))
+        .rowLook(isCur, fill: isCur ? Theme.surface2 : Theme.surface)
         .contentShape(Rectangle())
         .onTapGesture {
             if !isCur { ed.openProject(i.id) }
@@ -163,13 +142,19 @@ struct ProjectsView: View {
         .accessibilityLabel(i.name + ", " + parts + ", " + TimeFmt.clock(i.total) + (isCur ? ", " + localized("Open now") : ""))
         .accessibilityHint(isCur ? localized("Double tap to go back to the editor") : localized("Double tap to open"))
         .accessibilityAddTraits(.isButton)
-        .contextMenu {
-            Button {
+        .onLongPressGesture { showActions(i) }
+    }
+
+    private func showActions(_ i: ProjectStore.Info) {
+        actions = ActionSheetContent(title: i.name, actions: [
+            SheetAction(icon: "ic_text", title: localized("Rename")) {
                 newName = i.name
-                renaming = i
-            } label: { Label(localized("Rename"), systemImage: "pencil") }
-            Button(role: .destructive) { deleting = i } label: { Label(localized("Delete"), systemImage: "trash") }
-        }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { renaming = i }
+            },
+            SheetAction(icon: "ic_delete", title: localized("Delete"), danger: true) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { deleting = i }
+            },
+        ])
     }
 }
 
@@ -219,14 +204,9 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                MText(localized("Save video"), size: TextSize.screenTitle, bold: true)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                IconButton(icon: "ic_close", label: localized("Cancel")) { dismiss() }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
+            WindowTitle(title: localized("Save video"), closeLabel: localized("Cancel"), onClose: { dismiss() })
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     presets
@@ -243,8 +223,8 @@ struct ExportSheet: View {
                         chips(Exporter.compressionNames.indices.map { (localized(Exporter.compressionNames[$0]), $0) }, selected: c) { c = $0 }
                         label(localized("Codec"))
                         FlowLayout(spacing: 8) {
-                            Chip(label: "H.264", selected: codec == .h264, size: 14, height: 40) { codec = .h264 }
-                            Chip(label: "HEVC (H.265)", selected: codec == .hevc, size: 14, height: 40) { codec = .hevc }
+                            Chip(label: "H.264", selected: codec == .h264) { codec = .h264 }
+                            Chip(label: "HEVC (H.265)", selected: codec == .hevc) { codec = .hevc }
                                 .disabled(!Exporter.isHEVCSupported)
                         }
                         note(Exporter.isHEVCSupported
@@ -287,35 +267,34 @@ struct ExportSheet: View {
     private var presets: some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionLabel(text: localized("Presets"))
-            HStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 ForEach(ExportPreset.all.indices, id: \.self) { k in
                     let p = ExportPreset.all[k]
                     let on = currentPreset == k
-                    Button {
+                    PressArea {
                         withAnimation(.easeOut(duration: 0.15)) {
                             q = p.quality
                             f = p.fps
                             c = p.compression
                             codec = p.prefersHEVC && Exporter.isHEVCSupported ? .hevc : .h264
                         }
-                    } label: {
+                    } content: {
                         VStack(alignment: .leading, spacing: 4) {
-                            MText(localized(p.name), size: 14, color: on ? Theme.onAccent : Theme.text, bold: true)
-                                .lineLimit(1)
-                            MText(localized(p.note), size: 11, color: on ? Theme.onAccent.opacity(0.85) : Theme.text2)
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
+                            MText(localized(p.name), size: TextSize.secondary, bold: true)
+                            MText(localized(p.note), size: TextSize.caption, color: Theme.text2)
                             Spacer(minLength: 0)
                         }
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(10)
-                        .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
-                        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(on ? Theme.accent : Theme.surface2))
+                        .frame(maxWidth: .infinity, minHeight: 84, maxHeight: .infinity, alignment: .topLeading)
+                        .choiceLook(on)
                     }
-                    .buttonStyle(PressStyle())
                     .accessibilityAddTraits(on ? .isSelected : [])
                     .accessibilityHint(localized(p.note))
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             note(localized("A preset fills in the settings below; you can change any of them."))
         }
     }
@@ -328,9 +307,9 @@ struct ExportSheet: View {
                 let bytes = Exporter.estimatedBytes(size: s, fps: fpsValues[f], compression: c, duration: ed.total) * (codec == .hevc ? 65 : 100) / 100
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        MText(localized("About %@", VideoImporter.byteString(bytes)), size: 17, bold: true)
+                        MText(localized("About %@", VideoImporter.byteString(bytes)), size: TextSize.panelTitle, bold: true)
                         MText(localized("%d×%d · %d fps · %@", Int(s.width), Int(s.height), fpsValues[f], TimeFmt.clock(ed.total)),
-                              size: 12, color: Theme.text2)
+                              size: TextSize.secondary, color: Theme.text2)
                     }
                     Spacer()
                 }
@@ -340,7 +319,7 @@ struct ExportSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            ActionChip(icon: "ic_play", label: localized("Quick check in 480p")) {
+            SecondaryButton(icon: "ic_play", label: localized("Quick check in 480p")) {
                 dismiss()
                 let aspect = a, burned = subtitles.burns
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ed.checkResult(aspect: aspect, burnsSubtitles: burned) }
@@ -379,7 +358,7 @@ struct ExportSheet: View {
     private func chips(_ items: [(String, Int)], selected: Int, _ pick: @escaping (Int) -> Void) -> some View {
         FlowLayout(spacing: 8) {
             ForEach(items.indices, id: \.self) { k in
-                Chip(label: items[k].0, selected: selected == items[k].1, size: 14, height: 40) { pick(items[k].1) }
+                Chip(label: items[k].0, selected: selected == items[k].1) { pick(items[k].1) }
             }
         }
     }

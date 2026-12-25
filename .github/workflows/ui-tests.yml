@@ -85,8 +85,14 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
+      # GitHub drops a job that waits 15 minutes for a Mac.
+      max-parallel: 4
       matrix:
         device: [small, large]
+        part: [design, picture, rest]
+        include:
+          - device: medium
+            part: design
     steps:
       - uses: actions/checkout@v4
 
@@ -95,33 +101,40 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: |
-          [ -n "$ONLY" ] || ONLY="EditingTests SpeechAndSoundTests ExportAndProjectTests"
+          [ -n "$ONLY" ] || ONLY="EditingTests SpeechAndSoundTests ExportAndProjectTests DesignTests"
           args=""
-          for t in $ONLY; do args="$args -only-testing:MarikoUITests/$t"; done
+          for t in $ONLY; do
+            case "$t" in EditingTests*) part=picture;; DesignTests*) part=design;; *) part=rest;; esac
+            [ "$part" != "${{ matrix.part }}" ] || args="$args -only-testing:MarikoUITests/$t"
+          done
           echo "args=$args" >> "$GITHUB_OUTPUT"
           echo "Tests: $args"
 
       - uses: actions/download-artifact@v4
+        if: steps.choose.outputs.args != ''
         with:
           name: ui-media
           path: ui-media
 
       - uses: actions/download-artifact@v4
+        if: steps.choose.outputs.args != ''
         with:
           name: ui-products
 
       - uses: maxim-lobanov/setup-xcode@v1
+        if: steps.choose.outputs.args != ''
         with:
           xcode-version: latest-stable
 
       - name: Start the simulator
+        if: steps.choose.outputs.args != ''
         run: |
           # The keyboard on the screen, not that of the Mac.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           udid=$(python3 - "${{ matrix.device }}" <<'PY'
           import json, subprocess, sys
           run = lambda *a: subprocess.check_output(["xcrun", "simctl", *a], text=True)
-          names = {"small": ["iPhone SE (3rd generation)", "iPhone 13 mini"], "large": ["iPhone 17 Pro Max", "iPhone 16 Pro Max"]}[sys.argv[1]]
+          names = {"small": ["iPhone SE (3rd generation)", "iPhone 13 mini"], "medium": ["iPhone 15", "iPhone 16", "iPhone 17"], "large": ["iPhone 17 Pro Max", "iPhone 16 Pro Max"]}[sys.argv[1]]
           runtimes = [r for r in json.loads(run("list", "runtimes", "-j"))["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
           newest = max(runtimes, key=lambda r: [int(x) for x in r["version"].split(".")])
           types = {t["name"]: t["identifier"] for t in newest["supportedDeviceTypes"]}
@@ -131,18 +144,32 @@ jobs:
           PY
           )
           echo "UDID=$udid" >> "$GITHUB_ENV"
-          nohup xcrun simctl boot "$udid" > sim.log 2>&1 &
 
       - name: Run
+        if: steps.choose.outputs.args != ''
         run: |
-          xcrun simctl bootstatus "$UDID" -b > /dev/null || xcrun simctl bootstatus "$UDID" > /dev/null
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
           tar -xzf products.tgz
           xcrun simctl install "$UDID" Products/Debug-iphonesimulator/Mariko.app
           for s in photos-add microphone; do xcrun simctl privacy "$UDID" grant $s com.mtarasyuk.mariko || true; done
           mkdir -p screens
           export TEST_RUNNER_SCREENS_DIR="$PWD/screens" TEST_RUNNER_MEDIA_DIR="$PWD/ui-media"
-          xcodebuild test-without-building -xctestrun Products/*.xctestrun -destination "id=$UDID" \
-            ${{ steps.choose.outputs.args }} > ui.log 2>&1 || true
+          # Lets a simulator that has just been made settle, and wakes its media services before the first import.
+          xcrun simctl addmedia "$UDID" ui-media/second.mp4 || true
+          sleep 60
+          run_tests() {
+            # The start can also hang for hours.
+            ( sleep 900; grep -q "^Test Case" ui.log || pkill -x xcodebuild ) &
+            xcodebuild test-without-building -xctestrun Products/*.xctestrun -destination "id=$UDID" \
+              ${{ steps.choose.outputs.args }} 2>&1 | tee ui.log | grep --line-buffered -E "^Test Case .*(passed|failed|skipped)|: error:|^CRASH" | sed -lE 's/^(.{0,250}).*/\1/' || true
+          }
+          run_tests
+          # A simulator that has just been made can be too busy to start the test runner. Never repeated once a test has begun.
+          if ! grep -q "^Test Case" ui.log; then
+            echo "The test runner did not start: $(grep -m1 "encountered an error" ui.log | cut -c1-300)"
+            xcrun simctl shutdown "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
+            run_tests
+          fi
           echo "=== RESULTS ${{ matrix.device }}"
           grep -E "^Test Case .*(passed|failed|skipped)|error:|^UITEST|Executed [0-9]+ test" ui.log | sort | uniq | cut -c1-1200 | head -400
           awk '/^UITEST-TREE/{n=150} n-->0' ui.log | cut -c1-220 | head -900
@@ -151,15 +178,15 @@ jobs:
           grep -qE "\*\* TEST EXECUTE SUCCEEDED \*\*" ui.log
 
       - name: Show the screenshots in the log
-        if: always()
+        if: always() && steps.choose.outputs.args != ''
         run: |
           pip3 install -q --break-system-packages pillow || pip3 install -q pillow
           python3 MarikoUITests/contact_sheets.py screens "${{ matrix.device }}"
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.choose.outputs.args != ''
         with:
-          name: ui-${{ matrix.device }}
+          name: ui-${{ matrix.device }}-${{ matrix.part }}
           path: |
             screens
             ui.log

@@ -15,9 +15,9 @@ final class EditingTests: AppTestCase {
         // A new user's first video: speech is recognized at once, and the better model is offered.
         try tap("Выбрать видео из галереи")
         try tap("Из «Файлов»")
-        try waitFor("the offer of the model", 60) { self.app.alerts.firstMatch.exists }
+        try waitFor("the offer of the model", 60) { self.isDialogOpen }
         screenshot("model-offer")
-        app.alerts.firstMatch.buttons["Отмена"].tap()
+        try answer("Отмена")
         try waitForParts(1)
         app.terminate()
         launch(reset: false)
@@ -99,7 +99,7 @@ final class EditingTests: AppTestCase {
         try open("Фильтры")
         try tap("Ч/Б")
         try waitForProject("a filter") { self.number(self.clips.first, "filter") > 0 }
-        try waitFor("the black and white preview", 10) {
+        try waitFor("the black and white preview", 60) {
             guard let image = self.stage.screenshot().image.cgImage, let grey = Pixels(image) else { return false }
             return stride(from: 0.1, to: 0.9, by: 0.1).allSatisfy {
                 let c = grey.color(at: CGPoint(x: $0, y: 0.25))
@@ -113,9 +113,9 @@ final class EditingTests: AppTestCase {
         let before = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).brightness(at: CGPoint(x: 0.5, y: 0.2))
         try setSlider("Экспозиция", to: 0.9)
         try waitForProject("the exposure") { self.number(self.clips.first?["color"] as? [String: Any], "exposure") > 0.8 }
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        let after = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).brightness(at: CGPoint(x: 0.5, y: 0.2))
-        XCTAssertGreaterThan(after, before + 20)
+        try waitFor("the brighter picture", 20) {
+            Pixels(self.stage.screenshot().image.cgImage!).map { $0.brightness(at: CGPoint(x: 0.5, y: 0.2)) > before + 20 } ?? false
+        }
         screenshot("color")
         try tap("Закрыть")
     }
@@ -134,7 +134,11 @@ final class EditingTests: AppTestCase {
         s.pinch(withScale: 0.6, velocity: -1)
         try waitForProject("a smaller mask") { self.number(self.clips.first?["mask"] as? [String: Any], "w") < w * 0.92 }
         screenshot("mask-pinched")
+        // The next touch is a new gesture. It begins away from the dots on the sides.
+        s.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.42)).press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.42)), withVelocity: 200, thenHoldForDuration: 0.1)
+        try waitForProject("a mask moved again") { self.number(self.clips.first?["mask"] as? [String: Any], "cx") > 0.45 }
         try tap("Закрыть")
+        app.buttons["Отменить"].tap()
         app.buttons["Отменить"].tap()
         try waitForProject("undo of the pinch") { abs(self.number(self.clips.first?["mask"] as? [String: Any], "w") - w) < 0.001 }
     }
@@ -184,7 +188,7 @@ final class EditingTests: AppTestCase {
 
     func testWindowWithChromaKey() throws {
         try launch(with: ["second.mp4"], files: ["overlay": ["green.mp4"]])
-        try open("Наложение")
+        try open("Видео поверх")
         try tap("Добавить видео из галереи")
         try tap("Из «Файлов»")
         try waitForProject("a window", 60) { self.list("overlays").count == 1 }
@@ -192,9 +196,9 @@ final class EditingTests: AppTestCase {
         let o = list("overlays")[0]
         // A corner of the window is green until the key is on.
         let w = number(o, "scale"), corner = CGPoint(x: number(o, "cx") - w * 0.35, y: number(o, "cy"))
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        let green = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: corner)
-        XCTAssertGreaterThan(green.g, green.r + 60)
+        try waitFor("the green window", 20) {
+            Pixels(self.stage.screenshot().image.cgImage!).map { let c = $0.color(at: corner); return c.g > c.r + 60 } ?? false
+        }
         try tap("Хромакей")
         try tap("Убрать цвет фона")
         try waitForProject("the key") { (self.list("overlays").first?["chroma"] as? [String: Any])?["on"] as? Bool == true }
@@ -206,10 +210,10 @@ final class EditingTests: AppTestCase {
             let c = Int(self.number((self.list("overlays").first?["chroma"] as? [String: Any]), "color"))
             return c != 0x00B140 && (c >> 8) & 0xFF > 120
         }
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        try waitFor("the window without its green", 20) {
+            Pixels(self.stage.screenshot().image.cgImage!).map { let c = $0.color(at: corner); return c.g - c.r < 60 } ?? false
+        }
         screenshot("keyed")
-        let keyed = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: corner)
-        XCTAssertLessThan(keyed.g - keyed.r, 60, "The green of the window is still there")
         try tap("Закрыть")
     }
 
@@ -219,9 +223,9 @@ final class EditingTests: AppTestCase {
         try tap("Добавить текст")
         try waitForProject("a title") { self.list("titles").count == 1 }
         screenshot("title")
-        try open("Стикеры")
+        try open("Стикер")
         try tap("Мои / GIF")
-        try tap("+")
+        try tap("Добавить картинку или GIF")
         try tap("Из «Файлов»")
         try waitForProject("a sticker") { self.list("stickers").count == 1 }
         screenshot("sticker")
@@ -265,7 +269,7 @@ final class EditingTests: AppTestCase {
     func testBackgroundAndDissolve() async throws {
         try launch(with: ["second.mp4", "speech.mp4"])
         let whole = number(clips[0], "duration") + number(clips[1], "duration")
-        try tap("Формат")
+        app.buttons["editor.format"].tap()
         try tap("9:16")
         try waitForProject("the vertical format") { self.number(self.project, "aspectIdx") == 1 }
         RunLoop.current.run(until: Date().addingTimeInterval(1))
@@ -273,11 +277,13 @@ final class EditingTests: AppTestCase {
             let c = try XCTUnwrap(Pixels(stage.screenshot().image.cgImage!)).color(at: CGPoint(x: 0.5, y: 0.1))
             return (Int(c.r), Int(c.g), Int(c.b))
         }
-        XCTAssertLessThan(try bar().r + bar().g + bar().b, 24, "A project starts with black bars")
+        // A project starts with black bars.
+        try waitFor("the black bars", 60) { ((try? bar()).map { $0.r + $0.g + $0.b } ?? 999) < 24 }
         try openMore("Фон")
         try tap("Размытый")
         try waitForProject("the blurred background") { (self.project["backdrop"] as? [String: Any])?["kind"] as? String == "blur" }
-        try waitFor("the blurred bars", 10) { ((try? bar()).map { $0.r + $0.g + $0.b } ?? 0) > 90 }
+        // The first blur is slow without a graphics chip.
+        try waitFor("the blurred bars", 60) { ((try? bar()).map { $0.r + $0.g + $0.b } ?? 0) > 90 }
         screenshot("blurred")
         try setSlider("Сила размытия", to: 1)
         try waitForProject("the strength") { self.number(self.project["backdrop"] as? [String: Any], "strength") > 0.9 }

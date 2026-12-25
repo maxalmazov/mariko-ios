@@ -73,7 +73,7 @@ final class ExportAndProjectTests: AppTestCase {
         app.buttons["export.save"].tap()
         // Segments are ten seconds long: at least one is ready.
         try waitFor("the first segments", 600) {
-            let done = self.app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '%%'")).allElementsBoundByIndex
+            let done = self.app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "%")).allElementsBoundByIndex
                 .compactMap { Int($0.label.dropLast()) }.max() ?? 0
             return done >= 15
         }
@@ -81,9 +81,9 @@ final class ExportAndProjectTests: AppTestCase {
         XCUIDevice.shared.press(.home)
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         app.activate()
-        try waitFor("the offer to continue") { self.app.alerts.firstMatch.exists }
+        try waitFor("the offer to continue") { self.isDialogOpen }
         screenshot("continue")
-        app.alerts.firstMatch.buttons["Продолжить"].tap()
+        try answer("Продолжить")
         let v = try await FinishedVideo.read(try finishedFile("continued", seconds: 900))
         expectAllFrames(v, count: 2700)
         XCTAssertEqual(v.duration, 90, accuracy: 0.1)
@@ -134,13 +134,13 @@ final class ExportAndProjectTests: AppTestCase {
         screenshot("two-projects")
         actions.element(boundBy: 1).tap()
         try tap("Переименовать")
-        let name = app.alerts.textFields.firstMatch
+        let name = app.textFields.firstMatch
         try waitFor("the name field") { name.exists }
         name.typeText(" старый")
-        app.alerts.buttons["Сохранить"].tap()
+        try answer("Сохранить")
         actions.element(boundBy: 0).tap()
         try tap("Удалить")
-        app.alerts.buttons["Удалить"].tap()
+        try answer("Удалить")
         try waitFor("one project") { actions.count == 1 }
         screenshot("one-project")
     }

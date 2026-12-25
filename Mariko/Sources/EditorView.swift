@@ -31,11 +31,12 @@ struct EditorView: View {
                 StageView(ed: ed, onPickVideo: { chooseSource(overlay: false) })
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
-                    .frame(minHeight: 110, maxHeight: .infinity)
+                    // Between the short and the large screens the panel gives up a few points for it.
+                    .frame(minHeight: ed.panel != nil && !keyboardUp ? 150 : 110, maxHeight: .infinity)
                 if !keyboardUp {
                     controls
                     WorkspaceHandle(ed: ed)
-                    TimelineView(ed: ed, onAddClip: { chooseSource(overlay: false) })
+                    TimelineView(ed: ed, foldsOtherLanes: isShort(geo) && ed.panel != nil, onAddClip: { chooseSource(overlay: false) })
                 }
                 bottomArea(maxPanelHeight: geo.size.height * (keyboardUp ? 0.62 : panelShare))
                     // The panel takes its share only while the rest fits: on a small iPhone the tool tabs were pushed below the screen.
@@ -89,49 +90,13 @@ struct EditorView: View {
         }
         .overlay { if let w = ed.work { WorkOverlay(work: w) { ed.cancelWorkByUser() } } }
         .overlay { if let s = ed.tourStep { TourCard(ed: ed, index: s) } }
-        .overlay(alignment: .bottom) {
-            if let t = ed.toast {
-                MText(t, size: 14)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(Capsule().fill(Theme.surface2))
-                    .padding(.bottom, 120)
-                    .padding(.horizontal, 24)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: ed.toast)
-        .alert(localized("The accurate model is not downloaded"), isPresented: Binding(get: { ed.modelOffer != nil }, set: { if !$0 { ed.modelOffer = nil } })) {
-            Button(localized("Download")) {
-                let next = ed.modelOffer
-                ed.modelOffer = nil
-                ed.downloadModel(then: next)
-            }
-            Button(localized("Use the built-in one for now")) {
-                let next = ed.modelOffer
-                ed.modelOffer = nil
-                next?()
-            }
-            Button(localized("Don't ask again")) {
-                let next = ed.modelOffer
-                ed.modelOffer = nil
-                ed.prefs.skipModelOffer = true
-                next?()
-            }
-            Button(localized("Cancel"), role: .cancel) { ed.modelOffer = nil }
-        } message: {
-            Text(verbatim: localized("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."))
-        }
-        .alert(localized("The export was interrupted"), isPresented: Binding(get: { ed.interruptedExport != nil }, set: { if !$0 { ed.interruptedExport = nil } }),
-               presenting: ed.interruptedExport) { job in
-            Button(localized("Continue")) { ed.resumeExport(job) }
-            Button(localized("Later"), role: .cancel) { ed.interruptedExport = nil }
-            Button(localized("Delete the finished part"), role: .destructive) { ed.discardInterruptedExport() }
-        } message: { job in
-            Text(verbatim: localized("%d%% is ready. Go on from this place?", Int((job.progress * 100).rounded(.down))))
-        }
+        .dialog(localized("The accurate model is not downloaded"),
+                isPresented: Binding(get: { ed.modelOffer != nil }, set: { if !$0 { ed.modelOffer = nil } }),
+                message: localized("The built-in recognizer makes more mistakes. The accurate GigaAM model (about 225 MB) is downloaded once; after that no internet is needed."),
+                actions: modelAnswers(next: ed.modelOffer))
+        .dialog(localized("The export was interrupted"), isPresented: Binding(get: { ed.interruptedExport != nil }, set: { if !$0 { ed.interruptedExport = nil } }),
+                message: localized("%d%% is ready. Go on from this place?", Int(((ed.interruptedExport?.progress ?? 0) * 100).rounded(.down))),
+                actions: exportAnswers(job: ed.interruptedExport))
         // The app was closed while a long export was running.
         .task {
             ed.checkInterruptedExport()
@@ -150,28 +115,51 @@ struct EditorView: View {
         }
     }
 
+    private func modelAnswers(next: (() -> Void)?) -> [DialogAction] {
+        [
+            DialogAction(label: localized("Download")) { ed.downloadModel(then: next) },
+            DialogAction(label: localized("Use the built-in one for now")) { next?() },
+            DialogAction(label: localized("Don't ask again")) {
+                ed.prefs.skipModelOffer = true
+                next?()
+            },
+            .cancel(),
+        ]
+    }
+
+    private func exportAnswers(job: ExportJob?) -> [DialogAction] {
+        guard let job else { return [.cancel()] }
+        return [
+            DialogAction(label: localized("Continue")) { ed.resumeExport(job) },
+            DialogAction(label: localized("Later"), kind: .cancel),
+            DialogAction(label: localized("Delete the finished part"), kind: .danger) { ed.discardInterruptedExport() },
+        ]
+    }
+
+    /// Too low for a panel and every lane together with a video worth looking at (iPhone SE).
+    private func isShort(_ geo: GeometryProxy) -> Bool {
+        geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom < 700
+    }
+
     private var topBar: some View {
         HStack(spacing: 0) {
             Image("Logo").resizable().scaledToFit().frame(width: 30, height: 30).padding(.trailing, 8)
                 .accessibilityHidden(true)
-            // The project name takes what is left and is cut with "…"; the buttons never move.
-            Button {
+            // The project name takes what is left, in up to two lines; the buttons never move.
+            PressArea {
                 ed.pause()
                 ed.saveNow()
                 showProjects = true
-            } label: {
+            } content: {
                 HStack(spacing: 4) {
-                    Text(verbatim: ed.project.name)
-                        .font(AppFont.brand(16))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    MText(ed.project.name, bold: true)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                     MIcon(name: "ic_down", size: 16, tint: Theme.text2)
                 }
                 .frame(maxWidth: .infinity, minHeight: Metrics.touch, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressStyle())
             .layoutPriority(-1)
             .accessibilityLabel(localized("Project: %@", ed.project.name))
             .accessibilityHint(localized("Opens the list of projects"))
@@ -209,13 +197,16 @@ struct EditorView: View {
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
                 IconButton(icon: "ic_list", label: localized("Timeline view")) { showTimelineOptions = true }
-                Chip(label: localized("Format: %@", localized(OutputSpec.aspectLabels[ed.project.aspectIdx])), size: 13, height: 32) {
+                Chip(label: localized(OutputSpec.aspectLabels[ed.project.aspectIdx])) {
                     ed.sheet = ActionSheetContent(title: localized("Frame format"), actions: OutputSpec.aspectDescriptions.indices.map { i in
                         SheetAction(icon: "ic_crop", title: localized(OutputSpec.aspectDescriptions[i]), selected: i == ed.project.aspectIdx) {
                             ed.setAspect(i)
                         }
                     })
                 }
+                .accessibilityLabel(localized("Frame format"))
+                .accessibilityValue(localized(OutputSpec.aspectLabels[ed.project.aspectIdx]))
+                .accessibilityIdentifier("editor.format")
             }
             .frame(maxWidth: .infinity)
         }
@@ -258,8 +249,7 @@ struct EditorView: View {
 
     private static let tools: [(Panel, String, String)] = [
         (.video, "ic_video", "Video"), (.captions, "ic_text", "Subtitles"), (.sound, "ic_music", "Sound"),
-        (.overlay, "ic_overlay", "Overlay"), (.stickers, "ic_sticker", "Stickers"), (.titles, "ic_style", "Text"),
-        (.filters, "ic_filter", "Filters"),
+        (.layers, "ic_layers", "Layers"), (.filters, "ic_filter", "Filters"),
     ]
 
     @ViewBuilder
@@ -272,7 +262,7 @@ struct EditorView: View {
             // The tool tabs stay visible (except while typing); the open one is marked.
             if !keyboardUp {
             ToolTabs(items: Self.tools.map { ToolTabs<Panel>.Item(id: $0.0, icon: $0.1, label: localized($0.2)) },
-                     selected: ed.panel == .style ? .captions : ed.panel, compact: ed.panel != nil) { p in
+                     selected: ed.openTab, compact: ed.panel != nil) { p in
                 withAnimation(.easeInOut(duration: 0.22)) { ed.toggleTool(p) }
             }
             .padding(.horizontal, 6)
@@ -282,11 +272,7 @@ struct EditorView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .background(
-            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
-                .fill(Theme.surface)
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .panelLook()
     }
 }
 
@@ -304,37 +290,30 @@ struct WorkOverlay: View {
         ZStack {
             Color.black.opacity(0.55).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 12) {
-                MText(work.title, size: 17, bold: true)
-                if !work.message.isEmpty { MText(work.message, size: 13, color: Theme.text2) }
+                MText(work.title, size: TextSize.panelTitle, bold: true)
+                if !work.message.isEmpty { MText(work.message, size: TextSize.secondary, color: Theme.text2) }
                 if work.keepsScreenOn {
                     HStack(alignment: .top, spacing: 8) {
                         MIcon(name: "ic_video", size: 18, tint: Theme.coral)
                         MText(work.background == .keepProgress
                               ? localized("Better stay in the app: iOS stops video work in the background. If you leave, the finished part is kept and you can continue.")
                               : localized("Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background."),
-                              size: 12, color: Theme.text)
+                              size: TextSize.secondary, color: Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall).fill(Theme.coral.opacity(0.15)))
+                    .warningLook()
                 }
                 if let f = work.fraction {
                     ProgressView(value: min(1, max(0, f))).tint(Theme.accent)
-                    MText("\(Int((f * 100).rounded()))%", size: 13, color: Theme.text2)
+                    MText("\(Int((f * 100).rounded()))%", size: TextSize.secondary, color: Theme.text2)
                 } else {
                     ProgressView().tint(Theme.accent).frame(maxWidth: .infinity)
                 }
-                HStack {
-                    Spacer()
-                    Button(action: onCancel) {
-                        MText(localized("Cancel"), size: 15, color: Theme.accent, bold: true)
-                            .frame(minHeight: 44)
-                    }
-                }
+                TextButton(label: localized("Cancel"), action: onCancel)
             }
             .padding(20)
             .frame(maxWidth: 340)
-            .background(RoundedRectangle(cornerRadius: 24).fill(Theme.surface))
+            .windowCard()
             .padding(24)
         }
     }
@@ -348,13 +327,9 @@ struct CheckPlayerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                IconButton(icon: "ic_close") { onClose() }
-                MText(localized("Check (draft quality, as in the final video)"), size: 15, bold: true)
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-            .frame(height: 56)
+            WindowTitle(title: localized("Check (draft quality, as in the final video)"), onClose: onClose)
+                .padding(.horizontal, Metrics.padding)
+                .padding(.vertical, 6)
             VideoPlayer(player: player)
         }
         .background(Color.black.ignoresSafeArea())
@@ -373,7 +348,7 @@ struct TimeLabel: View {
     let total: Double
 
     var body: some View {
-        MText("\(TimeFmt.tenths(clock.t)) / \(TimeFmt.clock(total))", size: 13, color: Theme.text2)
+        MText("\(TimeFmt.tenths(clock.t)) / \(TimeFmt.clock(total))", size: TextSize.secondary, color: Theme.text2)
     }
 }
 
@@ -396,7 +371,7 @@ struct ExportResultView: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 if !video.savedToPhotos {
-                    MText(localized("It could not be saved to Photos (no access?). Share it or save it to Files."), size: 13, color: Theme.text2)
+                    MText(localized("It could not be saved to Photos (no access?). Share it or save it to Files."), size: TextSize.secondary, color: Theme.text2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 VideoPlayer(player: player)
@@ -406,19 +381,14 @@ struct ExportResultView: View {
                     .accessibilityLabel(localized("Preview of the saved video"))
                 details
                 ShareLink(item: video.url) {
-                    HStack(spacing: 10) {
-                        MIcon(name: "ic_export", size: 22, tint: Theme.onAccent)
-                        MText(localized("Share or save to Files"), size: 16, color: Theme.onAccent, bold: true)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Capsule().fill(Theme.brandGradient))
+                    PrimaryLabel(icon: "ic_share", label: localized("Share or save to Files"), fullWidth: true)
                 }
                 .accessibilityIdentifier("result.share")
                 if video.savedToPhotos, let photos = URL(string: "photos-redirect://"), UIApplication.shared.canOpenURL(photos) {
-                    ActionChip(icon: "ic_video", label: localized("Open in Photos")) { UIApplication.shared.open(photos) }
+                    SecondaryButton(icon: "ic_video", label: localized("Open in Photos")) { UIApplication.shared.open(photos) }
                 }
-                Chip(label: localized("Done")) { dismiss() }
-                    .frame(maxWidth: .infinity, alignment: .center)
+                SecondaryButton(icon: "ic_check", label: localized("Done")) { dismiss() }
+                    .accessibilityIdentifier("result.done")
             }
             .padding(20)
         }
@@ -446,15 +416,13 @@ struct ExportResultView: View {
             if let d = duration { detail(localized("Duration"), TimeFmt.clock(d)) }
             if let b = bytes { detail(localized("Size"), VideoImporter.byteString(b)) }
         }
-        .padding(Metrics.padding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
+        .card()
     }
 
     private func detail(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            MText(k, size: 13, color: Theme.text2).frame(width: 96, alignment: .leading)
-            MText(v, size: 13).lineLimit(2).truncationMode(.middle)
+            MText(k, size: TextSize.secondary, color: Theme.text2).frame(width: 96, alignment: .leading)
+            MText(v, size: TextSize.secondary).lineLimit(2).truncationMode(.middle)
         }
         .accessibilityElement(children: .combine)
     }

@@ -274,7 +274,7 @@ struct TitleOverlay: View {
     @GestureState private var touching = false
     /// Moving stops for the rest of a touch once a second finger joined, so the title does not slide
     /// while it is being resized.
-    @State private var dragLocked = false
+    @State private var lockedDrag: CGPoint?
     @State private var editedID: UUID?
 
     init(ed: Editor, size: CGSize) {
@@ -355,13 +355,7 @@ struct TitleOverlay: View {
     /// The zoom and angle being set, shown above the title while two fingers are on it.
     private func sizeBadge(_ title: TextTitle) -> some View {
         let deg = title.style.rotDeg
-        return Text(verbatim: localized("Scale %d%%", Int((title.style.scale * 100).rounded())) + (deg != 0 ? " · \(Int(deg))°" : ""))
-            .font(AppFont.semibold(12))
-            .foregroundStyle(Theme.onAccent)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Theme.accent))
-            .fixedSize()
+        return Badge(text: localized("Scale %d%%", Int((title.style.scale * 100).rounded())) + (deg != 0 ? " · \(Int(deg))°" : ""))
     }
 
     /// Gestures only select the title: the panel opens on a tap. Opening it mid-drag would resize the preview
@@ -377,8 +371,8 @@ struct TitleOverlay: View {
         // Global coordinates: the title moves with the finger, so its own coordinates would shift under it.
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
-                if twoFingers { dragLocked = true }
-                guard !dragLocked else { return }
+                if twoFingers { lockedDrag = v.startLocation }
+                guard lockedDrag != v.startLocation else { return }
                 begin(title)
                 if dragStart == nil { dragStart = (title.style.posXPct, title.style.posPct) }
                 guard let s = dragStart else { return }
@@ -389,25 +383,25 @@ struct TitleOverlay: View {
 
     /// Pinch and turn as one gesture, so lifting the turn does not restart the resize (that was the jump).
     private func resize(_ title: TextTitle) -> some Gesture {
-        MagnifyGesture().simultaneously(with: RotateGesture())
-            .onChanged { v in
-                begin(title)
-                twoFingers = true
-                if let m = v.first?.magnification {
-                    if zoomStart == nil {
-                        let canvas = CGSize(width: size.width * scale, height: size.height * scale)
-                        zoomMax = SubtitleRenderer.maxScale(title.text, style: title.style, canvas: canvas)
-                        // The picture is drawn at most at the largest zoom, so the gesture starts from there.
-                        zoomStart = min(title.style.scale, zoomMax)
-                    }
-                    liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: Double(m), upTo: zoomMax)
+        pinchAndTurn { magnification, degrees in
+            begin(title)
+            twoFingers = true
+            if let magnification {
+                if zoomStart == nil {
+                    let canvas = CGSize(width: size.width * scale, height: size.height * scale)
+                    zoomMax = SubtitleRenderer.maxScale(title.text, style: title.style, canvas: canvas)
+                    // The picture is drawn at most at the largest zoom, so the gesture starts from there.
+                    zoomStart = min(title.style.scale, zoomMax)
                 }
-                if let r = v.second?.rotation {
-                    if rotateStart == nil { rotateStart = title.style.rotDeg }
-                    liveAngle = LiveTransform.angle(from: rotateStart ?? title.style.rotDeg, turn: r.degrees)
-                }
+                liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
             }
-            .onEnded { _ in twoFingers = false }
+            if let degrees {
+                if rotateStart == nil { rotateStart = title.style.rotDeg }
+                liveAngle = LiveTransform.angle(from: rotateStart ?? title.style.rotDeg, turn: degrees)
+            }
+        } onEnded: {
+            if twoFingers { commit() }
+        }
     }
 
     /// Saves what the gesture set, as one undo step, and clears the gesture.
@@ -424,7 +418,6 @@ struct TitleOverlay: View {
         liveZoom = nil
         rotateStart = nil
         liveAngle = nil
-        dragLocked = false
         twoFingers = false
         editedID = nil
     }
@@ -462,10 +455,10 @@ struct TitlesPanel: View {
                 ])
                 settings(ed.project.titles[i])
             } else {
-                MText(localized("Text titles are separate from subtitles: put any text anywhere for any time."), size: 13, color: Theme.text2)
+                MText(localized("Text titles are separate from subtitles: put any text anywhere for any time."), size: TextSize.secondary, color: Theme.text2)
             }
             HStack(spacing: 8) {
-                ActionChip(icon: "ic_add", label: localized("Add title")) { ed.addTitle() }
+                SecondaryButton(icon: "ic_add", label: localized("Add title")) { ed.addTitle() }
                     .accessibilityLabel(localized("Add a text title at the playhead"))
             }
         }
@@ -508,10 +501,7 @@ struct TitlesPanel: View {
         TextField(localized("Title text"), text: $text, axis: .vertical)
             .focused($editing)
             .lineLimit(1...4)
-            .font(AppFont.regular(16))
-            .foregroundStyle(Theme.text)
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
+            .fieldLook()
             .onSubmit { editing = false }
             .onChange(of: text) { _, v in
                 guard editing, let i = ed.titleIndex, ed.project.titles[i].text != v else { return }
@@ -523,8 +513,8 @@ struct TitlesPanel: View {
 
     @ViewBuilder
     private func settings(_ t: TextTitle) -> some View {
-        MText(TimeFmt.clock(t.start) + " – " + TimeFmt.clock(t.end), size: 12, color: Theme.text2)
-        MText(localized("Font"), size: 13, color: Theme.text2)
+        MText(TimeFmt.clock(t.start) + " – " + TimeFmt.clock(t.end), size: TextSize.secondary, color: Theme.text2)
+        MText(localized("Font"), size: TextSize.secondary, color: Theme.text2)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(Presets.fonts.indices, id: \.self) { k in
@@ -541,11 +531,11 @@ struct TitlesPanel: View {
                       onStep: { v in ed.updateTitle { $0.style.sizePct = v } })
         // Scale enlarges the laid-out text without changing its line breaks, like two fingers on the video.
         FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: t.style.scale * 100,
-                      format: { String(format: "%.0f%%", $0) },
+                      format: { TimeFmt.decimal($0, places: 0) + "%" },
                       onBegin: { ed.pushUndo() },
                       onChange: { v in ed.updateTitle(undo: false) { $0.style.scale = v / 100 } },
                       onStep: { v in ed.updateTitle { $0.style.scale = v / 100 } })
-        MText(localized("Color"), size: 13, color: Theme.text2)
+        MText(localized("Color"), size: TextSize.secondary, color: Theme.text2)
         colorRow(selected: t.style.textColor, label: localized("Text color")) { c in ed.updateTitle { $0.style.textColor = c } }
         HStack(spacing: 8) {
             Chip(label: localized("Outline"), selected: t.style.outline) { ed.updateTitle { $0.style.outline.toggle() } }
@@ -560,7 +550,7 @@ struct TitlesPanel: View {
         if t.style.boxOpacity > 0 {
             colorRow(selected: t.style.boxColor, label: localized("Background color")) { c in ed.updateTitle { $0.style.boxColor = c } }
         }
-        MText(localized("Animation"), size: 13, color: Theme.text2)
+        MText(localized("Animation"), size: TextSize.secondary, color: Theme.text2)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(TitleAnimation.names.indices, id: \.self) { k in
@@ -570,29 +560,16 @@ struct TitlesPanel: View {
         }
         if t.anim != 0 {
             SliderRow(title: localized("Animation length"), range: 0.1...2, step: 0.1, value: $animLength,
-                      format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                      format: { localized("%@ s", TimeFmt.decimal($0)) }) {
                 let v = animLength
                 ed.updateTitle { $0.animDuration = v }
             }
             .accessibilityLabel(localized("Animation length"))
         }
-        MText(localized("Drag the title on the video to move it, pinch to resize, turn with two fingers."), size: 12, color: Theme.text2)
+        MText(localized("Drag the title on the video to move it, pinch to resize, turn with two fingers."), size: TextSize.secondary, color: Theme.text2)
     }
 
     private func colorRow(selected: UInt32, label: String, _ pick: @escaping (UInt32) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(Self.colors, id: \.self) { c in
-                    Button { pick(c) } label: {
-                        Circle()
-                            .fill(Color(argb: c))
-                            .frame(width: 30, height: 30)
-                            .overlay(Circle().stroke(selected == c ? Theme.accent : Theme.text2.opacity(0.4), lineWidth: selected == c ? 3 : 1))
-                    }
-                    .accessibilityLabel(label + " " + String(format: "#%06X", c & 0xFFFFFF))
-                }
-            }
-            .padding(.vertical, 2)
-        }
+        Swatches(colors: Self.colors, selected: selected, allowsCustom: false, onPick: pick).accessibilityElement(children: .contain).accessibilityLabel(label)
     }
 }
