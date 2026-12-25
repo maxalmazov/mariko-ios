@@ -72,6 +72,8 @@ xcodebuild test -project Mariko.xcodeproj -scheme Mariko -destination 'platform=
 
 `MarikoUITests` (XCUITest) runs the app through its real screens: import, editing with fingers, typing, export, minimizing, conversion, projects. The workflow "UI tests" is started by hand and uses a small and a large iPhone simulator; the videos are generated (`MarikoUITests/media.py`) and carry the frame number, so finished files are checked frame by frame. Small copies of the screenshots are printed into the log. The files get in through launch arguments (`DebugMedia.swift`) that exist only in Debug builds. Visual problems found on the way are in `docs/design-notes.md`.
 
+The design is described in `docs/design.md`, with screenshots in `docs/design-screens`. Buttons, tiles, sliders, windows and text sizes live in `Components.swift` and `Theme.swift`; `tools/check_design.py` fails the build when another file draws its own.
+
 ## Code style
 Code follows the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/): clarity at the point of use, argument labels that read as phrases (`cue.split(afterWord:at:)`, `cue.shifted(by:)`, `SmartCut.removeWords(from:at:count:)`), mutating/non-mutating pairs (`shift(by:)` / `shifted(by:)`), lowerCamelCase functions (`localized(_:)`) and documentation comments on non-obvious APIs.
 
