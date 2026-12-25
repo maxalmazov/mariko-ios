@@ -28,24 +28,22 @@ struct VideoPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
-                MText(partTitle(c, i), size: 12, color: Theme.text2)
-                    .lineLimit(1)
-                    .accessibilityLabel(localized("Selected: %@", partTitle(c, i)))
+                SelectedLine(text: partTitle(c, i))
                 ActionGrid(actions: PartActionLayout.main(isPhoto: c.isPhoto).map { contextAction($0, c, i) } + [
                     ContextAction(id: "more", icon: "ic_more", label: localized("Other actions"), showsLabel: false) { moreOpen = true },
                 ])
                 if c.isPhoto {
                     PhotoControls(ed: ed, clip: c)
                 } else {
-                    MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: 12, color: Theme.text2)
+                    MText(localized("Drag the edges of the selected part on the timeline to trim its start and end."), size: TextSize.secondary, color: Theme.text2)
                         .padding(.top, 4)
                 }
-                ActionChip(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
+                SecondaryButton(icon: "ic_add", label: localized("Add video"), action: onPickVideo)
                     .padding(.top, 6)
                 addPhotoRow
             } else {
-                MText(localized("No video yet."), size: 14, color: Theme.text2)
-                ActionChip(icon: "ic_add", label: localized("Choose from the gallery"), action: onPickVideo)
+                MText(localized("No video yet."), color: Theme.text2)
+                SecondaryButton(icon: "ic_add", label: localized("Choose from the gallery"), action: onPickVideo)
                 addPhotoRow
             }
         }
@@ -86,10 +84,10 @@ struct VideoPanel: View {
     private var addPhotoRow: some View {
         HStack(spacing: 8) {
             PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images) {
-                ChipLabel(icon: "ic_add", label: localized("Add photo"))
+                SecondaryLabel(icon: "ic_add", label: localized("Add photo"))
             }
             .accessibilityLabel(localized("Add photos from the gallery"))
-            ActionChip(icon: "ic_list", label: localized("Photo from Files")) {
+            SecondaryButton(icon: "ic_list", label: localized("Photo from Files")) {
                 #if DEBUG
                 if let urls = DebugMedia.files(.photo) {
                     ed.addPhotoFiles(urls)
@@ -140,15 +138,15 @@ struct VideoPanel: View {
         case .filters: return make("ic_filter", localized("Filters")) { ed.panel = .filters }
         case .duplicate: return make("ic_overlay", localized("Duplicate")) { ed.duplicateClip() }
         case .delete: return make("ic_delete", localized("Delete"), danger: true) { ed.deleteClip() }
-        case .color: return make("ic_filter", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color }
-        case .mask: return make("ic_crop", localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask }
+        case .color: return make("ic_style", localized(c.color.isNeutral ? "Adjust" : "Adjust: on")) { effect = .color }
+        case .mask: return make("ic_mask", localized(c.mask.isOn ? "Mask: on" : "Mask")) { effect = .mask }
         case .backdrop: return make("ic_overlay", localized(ed.project.backdrop(of: c).kind == .black ? "Background" : "Background: on")) { effect = .backdrop }
-        case .stabilize: return make("ic_video", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { effect = .stabilize }
+        case .stabilize: return make("ic_steady", localized(c.stabilization.isEmpty ? "Stabilize" : "Stabilized")) { effect = .stabilize }
         case .zoom: return make("ic_add", localized(c.zoomKeys.isEmpty ? "Zoom the picture" : "Zoom: on")) { effect = .zoom }
-        case .reframe: return make("ic_crop", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true }
+        case .reframe: return make("ic_face", localized(c.reframeOn ? "9:16 faces: on" : "Auto reframe 9:16")) { reframeOpen = true }
         case .pauses: return make("ic_cut", localized("Cut pauses")) { pausesSheet() }
         case .fillers: return make("ic_text", localized("Remove filler words")) { fillers = ed.fillerChoice() }
-        case .transcript: return make("ic_text", localized("Edit by text"), enabled: ed.cueCount > 0) { transcriptOpen = true }
+        case .transcript: return make("ic_list", localized("Edit by text"), enabled: ed.cueCount > 0) { transcriptOpen = true }
         case .soundCheck: return make("ic_check", localized("Check the sound")) { ed.checkSound() }
         case .left: return make("ic_back", localized("Move left"), enabled: i > 0) { ed.moveClip(-1) }
         case .right: return make("ic_forward", localized("Move right"), enabled: i < ed.project.clips.count - 1) { ed.moveClip(1) }
@@ -196,40 +194,27 @@ struct FillerSheet: View {
     @State private var on: Set<String> = []
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(choice.words, id: \.self) { w in
-                    let weak = SmartCut.isWeak(w)
-                    Toggle(isOn: Binding(get: { on.contains(w) }, set: { v in if v { on.insert(w) } else { on.remove(w) } })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            MText(w == SmartCut.hesitation ? localized(w) : "«\(w)»", size: 15, bold: true)
-                            MText(localized("%d times", choice.counts[w] ?? 0) + (weak ? " · " + localized("often needed by meaning") : ""),
-                                  size: 12, color: Theme.text2)
-                        }
-                    }
-                    .tint(Theme.accent)
-                    .listRowBackground(Theme.surface)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            WindowTitle(title: localized("Which words to remove?"), closeLabel: localized("Cancel"), onClose: { dismiss() })
+            if choice.words.contains(where: SmartCut.isWeak) {
+                MText(localized("Check the words marked \"by meaning\" yourself."), size: TextSize.secondary, color: Theme.text2)
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.bg)
-            .navigationTitle(localized("Which words to remove?"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(localized("Cancel")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(localized("Next")) {
-                        dismiss()
-                        if !on.isEmpty { ed.prepareFillerCuts(on) }
+            ScrollView {
+                VStack(spacing: Metrics.gap) {
+                    ForEach(choice.words, id: \.self) { w in
+                        SwitchRow(title: w == SmartCut.hesitation ? localized(w) : "«\(w)»",
+                                  subtitle: localized("%d times", choice.counts[w] ?? 0) + (SmartCut.isWeak(w) ? " · " + localized("often needed by meaning") : ""),
+                                  isOn: Binding(get: { on.contains(w) }, set: { v in if v { on.insert(w) } else { on.remove(w) } }))
                     }
                 }
             }
-            .safeAreaInset(edge: .top) {
-                if choice.words.contains(where: SmartCut.isWeak) {
-                    MText(localized("Check the words marked \"by meaning\" yourself."), size: 12, color: Theme.text2).padding(.horizontal, 16)
-                }
+            PrimaryButton(label: localized("Next"), fullWidth: true) {
+                dismiss()
+                if !on.isEmpty { ed.prepareFillerCuts(on) }
             }
         }
+        .padding(Metrics.padding)
+        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear { on = Set(choice.words.filter { !SmartCut.isWeak($0) }) }
     }
@@ -281,13 +266,9 @@ struct CropScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                IconButton(icon: "ic_close") { dismiss() }
-                MText(localized("Frame"), size: 18, bold: true)
-                Spacer()
-            }
-            .padding(.leading, 4)
-            .frame(height: 56)
+            WindowTitle(title: localized("Frame"), onClose: { dismiss() })
+                .padding(.horizontal, Metrics.padding)
+                .padding(.top, 6)
             GeometryReader { geo in
                 if let c = clip {
                     let aspect = c.dispW / max(1, c.dispH)
@@ -308,7 +289,7 @@ struct CropScreen: View {
             }
             .padding(16)
             VStack(alignment: .leading, spacing: 8) {
-                MText(localized("Drag the corners and sides of the frame, or move it whole. Proportions can be locked:"), size: 12, color: Theme.text2)
+                MText(localized("Drag the corners and sides of the frame, or move it whole. Proportions can be locked:"), size: TextSize.secondary, color: Theme.text2)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         let names = [localized("Free"), localized("As is"), "9:16", "1:1", "4:5", "16:9", localized("Reset")]
@@ -329,7 +310,7 @@ struct CropScreen: View {
                 if let c = clip, c.sharedFileParts > 1 {
                     Chip(label: localized("For all parts of this video"), selected: all) { all.toggle() }
                 }
-                PrimaryButton(label: localized("Done"), height: 46, fullWidth: true) {
+                PrimaryButton(label: localized("Done"), fullWidth: true) {
                     switch target {
                     case .clip: ed.setCrop(rect, all: all)
                     case .overlay(let i): ed.updateOverlay(i) { o in
@@ -456,29 +437,19 @@ struct FilterCell: View {
     let selected: Bool
     let action: () -> Void
     @State private var preview: CGImage?
+    private static let side: CGFloat = 58
+    private static let iconSize: CGFloat = 26
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(selected ? Theme.accent : Theme.surface2)
-                    if Filters.isStyle(id) {
-                        Text(verbatim: Filters.styleIcons[id - Filters.styleBase]).font(.system(size: 26))
-                    } else if let img = id == 0 ? image : preview {
-                        Image(decorative: img, scale: 1)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: selected ? 52 : 58, height: selected ? 52 : 58)
-                            .clipShape(RoundedRectangle(cornerRadius: selected ? 11 : 14))
-                    }
-                }
-                .frame(width: 58, height: 58)
-                MText(localized(Filters.name(id)), size: 11, color: selected ? Theme.text : Theme.text2, bold: selected)
-                    .lineLimit(1)
-                    .frame(width: 66)
+        PictureTile(label: localized(Filters.name(id)), width: Self.side, height: Self.side, selected: selected, action: action) {
+            if Filters.isStyle(id) {
+                Text(verbatim: Filters.styleIcons[id - Filters.styleBase]).font(.system(size: Self.iconSize))
+            } else if let img = id == 0 ? image : preview {
+                Image(decorative: img, scale: 1).resizable().scaledToFill()
+            } else {
+                Color.clear
             }
         }
-        .buttonStyle(PressStyle())
         .task(id: image.map { ObjectIdentifier($0) }) {
             guard let image, id != 0, !Filters.isStyle(id) else { return }
             preview = await FilterPreviews.shared.preview(of: image, filter: id)
@@ -535,10 +506,10 @@ struct FiltersPanel: View {
                 }
                 if ed.filterTab == 1 {
                     MText(localized("Styles are drawn by the phone itself (not a neural network): no internet needed, but export is slower on weak phones."),
-                          size: 11, color: Theme.text2)
+                          size: TextSize.caption, color: Theme.text2)
                 }
             } else {
-                MText(localized("Add a video first."), size: 14, color: Theme.text2)
+                MText(localized("Add a video first."), color: Theme.text2)
             }
         }
         .onAppear(perform: syncPct)
@@ -573,8 +544,8 @@ struct OverlayPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             if ed.project.overlays.isEmpty {
                 MText(localized("Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters."),
-                      size: 13, color: Theme.text2)
-                PrimaryButton(label: localized("Add a video from the gallery"), height: 46, fullWidth: true, action: onPick)
+                      size: TextSize.secondary, color: Theme.text2)
+                PrimaryButton(label: localized("Add a video from the gallery"), fullWidth: true, action: onPick)
                     .padding(.top, 6)
             } else if let i = current {
                 content(i)
@@ -602,26 +573,13 @@ struct OverlayPanel: View {
     @ViewBuilder private func overlayMotion(_ i: Int, _ o: OverlayItem) -> some View {
         let t = ed.pos - o.start
         SectionLabel(text: localized("Window motion"))
-        HStack(spacing: 8) {
-            BigAction(icon: "ic_add", label: o.hasKey(near: t) ? localized("Update key") : localized("Key here")) { ed.setOverlayKey(i) }
-            if o.hasKey(near: t) {
-                BigAction(icon: "ic_close", label: localized("Remove key"), danger: true) { ed.removeOverlayKey(i) }
-            }
-            if !o.keys.isEmpty {
-                BigAction(icon: "ic_delete", label: localized("Remove motion"), danger: true) { ed.clearOverlayMotion(i) }
-            }
-        }
+        MotionKeyTiles(hasKey: o.hasKey(near: t), hasMotion: !o.keys.isEmpty, onSet: { ed.setOverlayKey(i) }, onRemove: { ed.removeOverlayKey(i) },
+                       onClear: { ed.clearOverlayMotion(i) })
         MText(o.keys.isEmpty
               ? localized("Set a key, move further in time and move the window: it travels between the keys by itself.")
               : localized("Keys: %d. Move, resize or turn the window at any moment: a key is created by itself.", o.keys.count),
-              size: 11, color: Theme.text2)
-        TileGrid(columns: 3) {
-            let names = [localized("Fly in from the left"), localized("Fly in from the right"), localized("Float up"), localized("Zoom in"), localized("Blink")]
-            let icons = ["ic_forward", "ic_back", "ic_up", "ic_add", "ic_overlay"]
-            ForEach(names.indices, id: \.self) { k in
-                Tile(icon: icons[k], label: names[k]) { ed.overlayMotionPreset(i, kind: k) }
-            }
-        }
+              size: TextSize.caption, color: Theme.text2)
+        MotionPresetTiles { ed.overlayMotionPreset(i, kind: $0) }
     }
 
     private var current: Int? {
@@ -639,7 +597,7 @@ struct OverlayPanel: View {
         outT = o.srcStart + o.srcSpan
     }
 
-    private func fmt(_ v: Double) -> String { String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",") + " " + localized("s") }
+    private func fmt(_ v: Double) -> String { TimeFmt.decimal(v, places: 2) + " " + localized("s") }
 
     @ViewBuilder private func content(_ i: Int) -> some View {
         let o = ed.project.overlays[i]
@@ -652,15 +610,15 @@ struct OverlayPanel: View {
             }
         }
         MText(localized("On the video from %@ to %@ (length %@).", TimeFmt.precise(o.start), TimeFmt.precise(o.end), TimeFmt.precise(o.duration)),
-              size: 12, color: Theme.text2)
+              size: TextSize.secondary, color: Theme.text2)
         ContextBar(title: localized("Window %d", i + 1), actions: [
             ContextAction(id: "split", icon: "ic_cut", label: localized("Split")) { ed.splitOverlay(i) },
             ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
                 ed.updateOverlay(i) { $0.start = min(ed.pos, max(0, ed.total - 0.2)) }
             },
-            ContextAction(id: "color", icon: "ic_filter", label: localized("Adjust")) { effect = .color },
-            ContextAction(id: "chroma", icon: "ic_style", label: localized(o.chroma.on ? "Chroma: on" : "Chroma key")) { effect = .chroma },
-            ContextAction(id: "mask", icon: "ic_crop", label: localized("Mask")) { effect = .mask },
+            ContextAction(id: "color", icon: "ic_style", label: localized("Adjust")) { effect = .color },
+            ContextAction(id: "chroma", icon: "ic_filter", label: localized(o.chroma.on ? "Chroma: on" : "Chroma key")) { effect = .chroma },
+            ContextAction(id: "mask", icon: "ic_mask", label: localized("Mask")) { effect = .mask },
             ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateOverlay(i) },
             ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteOverlay(i) },
         ])
@@ -680,7 +638,7 @@ struct OverlayPanel: View {
                 if !o.keys.isEmpty { o.setKey(at: ed.pos - o.start) }
             }
         }
-        MText(localized("Drag the window on the video with a finger; pinch to resize, turn with two fingers."), size: 11, color: Theme.text2)
+        MText(localized("Drag the window on the video with a finger; pinch to resize, turn with two fingers."), size: TextSize.caption, color: Theme.text2)
         if o.hasAudio {
             SectionLabel(text: localized("Window sound"))
             SliderRow(title: localized("Volume"), range: 0...200, value: $vol, format: { "\(Int($0))%" }) {
@@ -701,15 +659,15 @@ struct OverlayPanel: View {
             ed.trimOverlay(i, srcStart: inT, srcEnd: outT)
         }
         SectionLabel(text: localized("Speed and frame"))
-        HStack(spacing: 8) {
-            BigAction(icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(o.speed))) {
+        ActionGrid(actions: [
+            ContextAction(id: "speed", icon: "ic_speed", label: localized("Speed %@", SpeedFmt.label(o.speed))) {
                 ed.sheet = ActionSheetContent(title: localized("Window speed"), actions: SpeedFmt.values.map { v in
                     SheetAction(icon: "ic_speed", title: v == 1 ? localized("Normal speed") : SpeedFmt.label(v),
                                 selected: abs(o.speed - v) < 0.001) { ed.setOverlaySpeed(i, v) }
                 })
-            }
-            BigAction(icon: "ic_crop", label: o.hasCrop ? localized("Frame changed") : localized("Window frame")) { cropOpen = true }
-        }
+            },
+            ContextAction(id: "frame", icon: "ic_crop", label: localized(o.hasCrop ? "Frame changed" : "Window frame")) { cropOpen = true },
+        ])
         overlayMotion(i, o)
         SectionLabel(text: localized("Window filter"))
         ScrollView(.horizontal, showsIndicators: false) {
@@ -734,12 +692,12 @@ struct PhotoControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             PhotoLengthSliders(ed: ed, clip: clip).id(clip.id)
-            MText(localized("Fit"), size: 13, color: Theme.text2)
+            MText(localized("Fit"), size: TextSize.secondary, color: Theme.text2)
             HStack(spacing: 8) {
                 Chip(label: localized("Fill the frame"), selected: clip.photoFill) { ed.updatePhoto { $0.photoFill = true } }
                 Chip(label: localized("Whole photo"), selected: !clip.photoFill) { ed.updatePhoto { $0.photoFill = false } }
             }
-            MText(localized("Motion"), size: 13, color: Theme.text2)
+            MText(localized("Motion"), size: TextSize.secondary, color: Theme.text2)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(PhotoMotion.names.indices, id: \.self) { k in
@@ -770,14 +728,14 @@ private struct PhotoLengthSliders: View {
     var body: some View {
         VStack(spacing: 8) {
             SliderRow(title: localized("Duration"), range: 0.5...30, step: 0.5, value: $length,
-                      format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                      format: { localized("%@ s", TimeFmt.decimal($0)) }) {
                 ed.setPhotoDuration(length)
                 motion = min(motion, length)
             }
             .accessibilityLabel(localized("Photo duration"))
             if clip.photoMotion != 0 {
                 SliderRow(title: localized("Motion length"), range: 0.5...max(1, clip.duration), step: 0.5, value: $motion,
-                          format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                          format: { localized("%@ s", TimeFmt.decimal($0)) }) {
                     ed.setPhotoMotion(clip.photoMotion, duration: motion)
                 }
                 .accessibilityLabel(localized("Motion length"))

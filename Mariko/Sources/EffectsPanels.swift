@@ -50,22 +50,16 @@ struct ColorSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    MText(localized("Color"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Color"), onClose: { dismiss() })
                 ForEach(ColorAdjust.fields.indices.prefix(more ? ColorAdjust.fields.count : 3), id: \.self) { k in
                     let f = ColorAdjust.fields[k]
                     SliderRow(title: localized(f.name), range: f.range, step: 0.05, value: binding(f.key),
                               format: { String(format: "%+.2f", $0) }) { ed.setColor(values, of: target) }
                         .accessibilityLabel(localized(f.name))
                 }
-                Button { withAnimation { more.toggle() } } label: {
-                    MText((more ? "▾ " : "▸ ") + localized("Temperature, tint, highlights, shadows"), size: 13, color: Theme.accent, bold: true)
-                        .frame(minHeight: 44)
-                }
-                ActionChip(icon: "ic_undo", label: localized("Reset")) {
+                Chip(label: localized("Fine-tune"), selected: more) { withAnimation { more.toggle() } }
+                    .accessibilityHint(localized("Temperature, tint, highlights, shadows"))
+                SecondaryButton(icon: "ic_undo", label: localized("Reset")) {
                     values = ColorAdjust()
                     ed.setColor(values, of: target)
                 }
@@ -95,11 +89,7 @@ struct MaskSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    MText(localized("Mask"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Mask"), onClose: { dismiss() })
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(VideoMask.names.indices, id: \.self) { k in
@@ -111,7 +101,7 @@ struct MaskSheet: View {
                     }
                 }
                 if m.isOn {
-                    MText(localized("Move the mask with a finger on the video; resize and turn it with two fingers."), size: 12, color: Theme.text2)
+                    MText(localized("Move the mask with a finger on the video; resize and turn it with two fingers."), size: TextSize.secondary, color: Theme.text2)
                     slider(localized("Left – right"), \.cx, 0...1)
                     slider(localized("Up – down"), \.cy, 0...1)
                     if m.kind != 3 {
@@ -159,13 +149,9 @@ struct StabilizeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                MText(localized("Stabilization"), size: 18, bold: true)
-                Spacer()
-                IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-            }
+            WindowTitle(title: localized("Stabilization"), onClose: { dismiss() })
             MText(localized("Measures the shake of the part and moves the picture against it. The picture is zoomed in slightly so the edges do not show."),
-                  size: 12, color: Theme.text2)
+                  size: TextSize.secondary, color: Theme.text2)
             SliderRow(title: localized("Strength"), range: 10...100, step: 10, value: $strength, format: { "\(Int($0))%" })
                 .accessibilityLabel(localized("Stabilization strength"))
             if let i = ed.selectedClipIndex {
@@ -175,8 +161,8 @@ struct StabilizeSheet: View {
                     dismiss()
                 }
                 if !c.stabilization.isEmpty {
-                    MText(localized("On. Zoom: %d%%", Int((Stabilizer.path(for: c.stabilization, visible: c.cropRect.size).zoom * 100).rounded())), size: 12, color: Theme.text2)
-                    ActionChip(icon: "ic_close", label: localized("Turn off"), danger: true) {
+                    MText(localized("On. Zoom: %d%%", Int((Stabilizer.path(for: c.stabilization, visible: c.cropRect.size).zoom * 100).rounded())), size: TextSize.secondary, color: Theme.text2)
+                    SecondaryButton(icon: "ic_close", label: localized("Turn off"), danger: true) {
                         ed.updateClip { $0.stabilization = [] }
                     }
                 }

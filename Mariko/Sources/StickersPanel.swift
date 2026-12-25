@@ -132,7 +132,7 @@ struct StickersPanel: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(0...packs, id: \.self) { k in
-                        Chip(label: k < packs ? StickerStore.packNames[k] : localized("Mine / GIF"), selected: k == ed.stickerPack, size: 14, height: 38) {
+                        Chip(label: k < packs ? StickerStore.packNames[k] : localized("Mine / GIF"), selected: k == ed.stickerPack) {
                             ed.stickerPack = k
                         }
                     }
@@ -143,24 +143,8 @@ struct StickersPanel: View {
                     if ed.stickerPack < packs {
                         ForEach(StickerStore.pack(ed.stickerPack), id: \.self) { key in cell(key) }
                     } else {
-                        Menu {
-                            Button(localized("From the gallery")) { picking = true }
-                            Button(localized("From files")) {
-                                #if DEBUG
-                                if let url = DebugMedia.files(.sticker)?.first {
-                                    addPicture(from: url)
-                                    return
-                                }
-                                #endif
-                                fileImport = true
-                            }
-                        } label: {
-                            Text(verbatim: "+")
-                                .font(AppFont.semibold(28))
-                                .foregroundStyle(Theme.onAccent)
-                                .frame(width: 64, height: 64)
-                                .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.accent))
-                        }
+                        PictureTile(width: 64, action: addMine) { MIcon(name: "ic_add", size: 28, tint: Theme.accent) }
+                            .accessibilityLabel(localized("Add a picture or a GIF"))
                         ForEach(StickerStore.mine(), id: \.self) { key in cell(key) }
                     }
                 }
@@ -168,22 +152,35 @@ struct StickersPanel: View {
             }
             if ed.stickerPack == packs {
                 MText(localized("Tap \"+\": add your own picture (PNG, WebP, JPG) or an animated GIF from the gallery or files. They are kept in the app and work offline."),
-                      size: 12, color: Theme.text2)
+                      size: TextSize.secondary, color: Theme.text2)
             }
-            MText(localized("Tap a sticker to put it in the frame. Then \"Settings\" opens."), size: 12, color: Theme.text2)
+            MText(localized("Tap a sticker to put it in the frame. Then \"Settings\" opens."), size: TextSize.secondary, color: Theme.text2)
         }
     }
 
     private func cell(_ key: String) -> some View {
-        Button {
-            ed.addSticker(key)
-        } label: {
-            StickerThumb(key: key, size: key.hasPrefix("t:") ? 120 : 56)
-                .padding(4)
-                .frame(width: key.hasPrefix("t:") ? 128 : 64, height: 64)
-                .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
+        let wide = key.hasPrefix("t:")
+        return PictureTile(width: wide ? 128 : 64) { ed.addSticker(key) } content: {
+            StickerThumb(key: key, size: wide ? 120 : 56).padding(4)
         }
-        .buttonStyle(PressStyle())
+    }
+
+    /// Own pictures come from the gallery or from files.
+    private func addMine() {
+        ed.sheet = ActionSheetContent(title: localized("Your picture"), actions: [
+            SheetAction(icon: "ic_photo", title: localized("From the gallery")) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { picking = true }
+            },
+            SheetAction(icon: "ic_folder", title: localized("From files")) {
+                #if DEBUG
+                if let url = DebugMedia.files(.sticker)?.first {
+                    addPicture(from: url)
+                    return
+                }
+                #endif
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { fileImport = true }
+            },
+        ])
     }
 
     @ViewBuilder private func settings(_ i: Int) -> some View {
@@ -191,13 +188,12 @@ struct StickersPanel: View {
         HStack(spacing: 12) {
             StickerThumb(key: st.key, size: 64).frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 2) {
-                MText(StickerStore.kind(st.key), size: 16, bold: true)
-                MText(localized("On the video from %@ to %@", TimeFmt.precise(st.start), TimeFmt.precise(st.end)), size: 12, color: Theme.text2)
+                MText(StickerStore.kind(st.key), size: TextSize.panelTitle, bold: true)
+                MText(localized("On the video from %@ to %@", TimeFmt.precise(st.start), TimeFmt.precise(st.end)), size: TextSize.secondary, color: Theme.text2)
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
+        .card(padding: 10)
         ContextBar(title: StickerStore.kind(st.key), actions: [
             ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
                 ed.updateSticker { s in
@@ -218,28 +214,15 @@ struct StickersPanel: View {
             ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteSticker() },
         ])
         if !StickerStore.isAnimated(st.key) {
-            Button {
+            ListRow(icon: "ic_sticker", title: localized("Animation"),
+                    subtitle: StickerStore.animNames.indices.contains(st.anim) ? StickerStore.animNames[st.anim] : "", trailing: "ic_forward") {
                 ed.sheet = ActionSheetContent(title: localized("Sticker animation"), actions: StickerStore.animNames.indices.map { k in
                     SheetAction(icon: "ic_sticker", title: StickerStore.animNames[k], selected: k == st.anim) { ed.updateSticker { $0.anim = k } }
                 })
-            } label: {
-                HStack(spacing: 14) {
-                    MIcon(name: "ic_sticker", size: 24, tint: Theme.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        MText(localized("Animation"), size: 15, bold: true)
-                        MText(StickerStore.animNames.indices.contains(st.anim) ? StickerStore.animNames[st.anim] : "", size: 12, color: Theme.text2)
-                    }
-                    Spacer(minLength: 0)
-                    MIcon(name: "ic_forward", size: 20, tint: Theme.text2)
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 60)
-                .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
             }
-            .buttonStyle(PressStyle())
         } else {
             MText(st.key.hasPrefix("a:") ? localized("The animation is built in and loops while the sticker is visible.")
-                  : localized("The GIF loops while the sticker is visible."), size: 12, color: Theme.text2)
+                  : localized("The GIF loops while the sticker is visible."), size: TextSize.secondary, color: Theme.text2)
         }
         SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
             ed.updateSticker { s in
@@ -260,36 +243,26 @@ struct StickersPanel: View {
         let tl = ed.pos - st.start
         let inside = ed.pos >= st.start && ed.pos < st.end
         SectionLabel(text: localized("Motion"))
-        HStack(spacing: 8) {
-            BigAction(icon: "ic_add", label: st.hasKey(near: tl) ? localized("Update key") : localized("Key here")) {
-                if !inside {
-                    ed.showToast(localized("Put the playhead where the sticker is visible"))
-                } else {
-                    ed.updateSticker { s in
-                        s.applyEval(tl)
-                        s.setKey(tl)
-                    }
+        MotionKeyTiles(hasKey: st.hasKey(near: tl), hasMotion: !st.keys.isEmpty) {
+            if !inside {
+                ed.showToast(localized("Put the playhead where the sticker is visible"))
+            } else {
+                ed.updateSticker { s in
+                    s.applyEval(tl)
+                    s.setKey(tl)
                 }
             }
-            if st.hasKey(near: tl) {
-                BigAction(icon: "ic_close", label: localized("Remove key"), danger: true) { ed.updateSticker { $0.removeKey(near: tl) } }
-            }
-            if !st.keys.isEmpty {
-                BigAction(icon: "ic_delete", label: localized("Remove motion"), danger: true) { ed.updateSticker { $0.keys.removeAll() } }
-            }
+        } onRemove: {
+            ed.updateSticker { $0.removeKey(near: tl) }
+        } onClear: {
+            ed.updateSticker { $0.keys.removeAll() }
         }
         MText(st.keys.isEmpty
               ? localized("Set a key in one place, move further in time, move the sticker: a second key appears, and the sticker travels between them by itself.")
               : localized("Keys: %d. Move, resize or change opacity at any moment: a key is created by itself.", st.keys.count),
-              size: 11, color: Theme.text2)
-        MText(localized("Ready-made motions"), size: 12, color: Theme.text2).padding(.top, 4)
-        TileGrid(columns: 3) {
-            let names = [localized("Fly in from the left"), localized("Fly in from the right"), localized("Float up"), localized("Zoom in"), localized("Blink")]
-            let icons = ["ic_forward", "ic_back", "ic_up", "ic_add", "ic_sticker"]
-            ForEach(names.indices, id: \.self) { k in
-                Tile(icon: icons[k], label: names[k]) { ed.motionPreset(k) }
-            }
-        }
+              size: TextSize.caption, color: Theme.text2)
+        MText(localized("Ready-made motions"), size: TextSize.secondary, color: Theme.text2).padding(.top, 4)
+        MotionPresetTiles { ed.motionPreset($0) }
     }
 }
 

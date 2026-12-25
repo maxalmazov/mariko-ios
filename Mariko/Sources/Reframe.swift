@@ -285,13 +285,9 @@ struct ReframeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                MText(localized("Auto reframe 9:16"), size: 18, bold: true)
-                Spacer()
-                IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-            }
+            WindowTitle(title: localized("Auto reframe 9:16"), onClose: { dismiss() })
             MText(localized("The frame follows the most noticeable face: the largest one near the middle. It does not know who is speaking."),
-                  size: 13, color: Theme.text2)
+                  size: TextSize.secondary, color: Theme.text2)
             if let i = ed.selectedClipIndex {
                 let c = ed.project.clips[i]
                 if c.reframe.isEmpty {
@@ -303,9 +299,9 @@ struct ReframeSheet: View {
                         ed.setReframeOffset(offset / 100)
                     }
                     .accessibilityLabel(localized("Shift the frame left or right"))
-                    ActionChip(icon: "ic_video", label: localized("Find faces again")) { ed.autoReframe() }
+                    SecondaryButton(icon: "ic_video", label: localized("Find faces again")) { ed.autoReframe() }
                     if ed.project.aspectIdx != 1 {
-                        MText(localized("The path is used when the format is 9:16."), size: 12, color: Theme.text2)
+                        MText(localized("The path is used when the format is 9:16."), size: TextSize.secondary, color: Theme.text2)
                     }
                 }
             }

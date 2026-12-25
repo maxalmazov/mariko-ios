@@ -75,9 +75,9 @@ struct TourCard: View {
                     .background(Circle().fill(Theme.brandGradient))
                     .accessibilityHidden(true)
                 VStack(spacing: 8) {
-                    MText(step.title, size: 20, bold: true)
+                    MText(step.title, size: TextSize.screenTitle, bold: true)
                         .accessibilityAddTraits(.isHeader)
-                    MText(step.text, size: 15, color: Theme.text2)
+                    MText(step.text, color: Theme.text2)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -91,18 +91,13 @@ struct TourCard: View {
                 PrimaryButton(label: last ? localized("Start editing") : localized("Next"), fullWidth: true) { ed.nextTourStep() }
                     .accessibilityIdentifier("tour.next")
                 if !last {
-                    Button { ed.endTour() } label: {
-                        MText(localized("Skip"), size: 15, color: Theme.text2)
-                            .frame(maxWidth: .infinity, minHeight: Metrics.touch)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityIdentifier("tour.skip")
+                    TextButton(label: localized("Skip")) { ed.endTour() }
+                        .accessibilityIdentifier("tour.skip")
                 }
             }
             .padding(24)
             .frame(maxWidth: 360)
-            .background(RoundedRectangle(cornerRadius: Metrics.radiusLarge).fill(Theme.surface))
+            .windowCard()
             .padding(24)
         }
         .accessibilityAddTraits(.isModal)

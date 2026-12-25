@@ -37,15 +37,11 @@ struct BackdropSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    MText(localized("Background"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
-                MText(localized("Seen where the picture does not fill the frame and where a mask cuts it away."), size: 12, color: Theme.text2)
+                WindowTitle(title: localized("Background"), onClose: { dismiss() })
+                MText(localized("Seen where the picture does not fill the frame and where a mask cuts it away."), size: TextSize.secondary, color: Theme.text2)
                 HStack(spacing: 8) {
                     ForEach(Backdrop.Kind.allCases, id: \.self) { kind in
-                        Chip(label: localized(kind.name), selected: backdrop.kind == kind, size: 14, height: Metrics.touch) {
+                        Chip(label: localized(kind.name), selected: backdrop.kind == kind) {
                             backdrop.kind = kind
                             save()
                         }

@@ -25,7 +25,6 @@
 "Photos access is denied. Allow it in Settings." = "Нет доступа к «Фото». Разрешите его в Настройках.";
 
 /* Formats */
-"Format: %@" = "Формат: %@";
 "Frame format" = "Формат кадра";
 "Auto" = "Авто";
 "9:16" = "9:16";
@@ -78,7 +77,6 @@
 "New subtitle" = "Новый субтитр";
 "Put the playhead inside a subtitle" = "Поставьте линию внутрь субтитра";
 "The playhead must be inside the subtitle, and it needs at least two words" = "Нужна линия внутри субтитра и минимум два слова";
-"No subtitles — open \"Subtitles\"" = "Субтитров нет — откройте «Субтитры»";
 "List of all subtitles" = "Список всех субтитров";
 "Edit all text" = "Редактировать весь текст";
 "Word highlight shift" = "Сдвиг подсветки слов";
@@ -404,7 +402,7 @@
 "Manga" = "Манга";
 
 /* Overlay */
-"Overlay" = "Наложение";
+"Overlay" = "Видео поверх";
 "Stickers" = "Стикеры";
 "Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters." = "Наложение — второе видео в маленьком окошке над основным: реакция, лицо в углу, вставка. Его можно двигать, менять форму и размер, обрезать, разрезать и накладывать фильтры.";
 "Add a video from the gallery" = "Добавить видео из галереи";
@@ -661,8 +659,8 @@
 "The path is used when the format is 9:16." = "Траектория применяется, когда формат 9:16.";
 
 /* Mariko 2.0: timeline and context bar */
-"Compact" = "Компактно";
-"Expanded" = "Крупно";
+"Compact" = "Компактный";
+"Expanded" = "Крупный";
 "Duplicate" = "Копия";
 "Filler words" = "Слова-паразиты";
 "Fold lanes" = "Свернуть дорожки";
@@ -679,8 +677,8 @@
 "Put the playhead inside the track, away from its edges" = "Поставьте курсор внутрь дорожки, не у краёв";
 "Shortest pause shown" = "Самая короткая показываемая пауза";
 "Show" = "Показывать";
-"Snap to edges" = "Притягивать к краям";
-"Sound waves" = "Звуковые волны";
+"Snap to edges" = "Прилипание к краям";
+"Sound waves" = "Волна звука";
 "Speech" = "Речь";
 "Subtitle at the playhead" = "Субтитр на курсоре";
 "There is no next subtitle to join" = "Нет следующего субтитра, чтобы слить";
@@ -700,9 +698,9 @@
 "Fade in length" = "Длительность нарастания";
 "Fade out" = "Затухание";
 "Fade out length" = "Длительность затухания";
-"Fine-tune" = "Тонкая настройка";
-"Fine-tune ducking" = "Тонкая настройка приглушения";
-"Fine-tune the equalizer" = "Тонкая настройка эквалайзера";
+"Fine-tune" = "Точная настройка";
+"Fine-tune ducking" = "Точная настройка приглушения";
+"Fine-tune the equalizer" = "Точная настройка эквалайзера";
 "High" = "Высокие";
 "Low" = "Низкие";
 "Mid" = "Средние";
@@ -729,7 +727,7 @@
 "Subtle" = "Мягко";
 "Balanced" = "Сбалансированно";
 "Strong voice priority" = "Голос важнее";
-"Beats" = "Биты";
+"Beats" = "Доли музыки";
 "Yellow ticks on music tracks; edges stick to them" = "Жёлтые отметки на музыке; края притягиваются к ним";
 
 /* Mariko 2.0: speed curves */
@@ -738,7 +736,7 @@
 "Faster and slower inside the part" = "Быстрее и медленнее внутри части";
 "Keep the voice pitch" = "Сохранять высоту голоса";
 "Length: %@" = "Длина: %@";
-"Normal size" = "Обычно";
+"Normal size" = "Обычный";
 "On" = "Включено";
 "Otherwise the pitch follows the speed" = "Иначе высота меняется вместе со скоростью";
 "Point %d" = "Точка %d";
@@ -775,7 +773,7 @@
 "Stabilization" = "Стабилизация";
 "Stabilization strength" = "Сила стабилизации";
 "Stabilize" = "Стабилизация";
-"Stabilized" = "Стабилизировано";
+"Stabilized" = "Стабилизация: вкл.";
 "Stabilize again" = "Стабилизировать заново";
 "Stabilizing" = "Стабилизируем";
 "Strength" = "Сила";
@@ -849,9 +847,7 @@
 "Double tap to go back to the editor" = "Дважды коснитесь, чтобы вернуться в редактор";
 "Double tap to open" = "Дважды коснитесь, чтобы открыть";
 "It is open now: an empty project opens instead." = "Он сейчас открыт: вместо него откроется пустой проект.";
-"No music or voice · tap to add" = "Нет музыки и голоса · нажмите, чтобы добавить";
 "No projects yet" = "Проектов пока нет";
-"No subtitles yet · tap to create" = "Субтитров пока нет · нажмите, чтобы создать";
 "Open in Photos" = "Открыть в «Фото»";
 "Open now" = "Открыт сейчас";
 "Parts: %d" = "Частей: %d";
@@ -981,3 +977,13 @@
 "Seen where the picture does not fill the frame and where a mask cuts it away." = "Виден там, где картинка не заполняет кадр, и там, где её обрезает маска.";
 "Another color" = "Другой цвет";
 "Dissolve" = "Наплыв";
+
+"A layer can also be chosen on the video or on the timeline." = "Слой можно выбрать и прямо на видео или на таймлайне.";
+"Add a picture or a GIF" = "Добавить картинку или GIF";
+"Delete this font?" = "Удалить этот шрифт?";
+"Layers" = "Слои";
+"No sound · add" = "Нет звука · добавить";
+"No subtitles · create" = "Нет субтитров · создать";
+"What to put over the video" = "Что положить поверх видео";
+"Your picture" = "Своя картинка";
+"Video on top" = "Видео поверх";

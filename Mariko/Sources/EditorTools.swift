@@ -229,7 +229,7 @@ extension Editor {
         pos = min(pos, max(0, total - 0.001))
         pendingCuts = nil
         clipsChanged()
-        showToast(localized("Pieces cut: %d, shorter by %@ s", pieces, String(format: "%.1f", removed).replacingOccurrences(of: ".", with: ",")))
+        showToast(localized("Pieces cut: %d, shorter by %@ s", pieces, TimeFmt.decimal(removed)))
     }
 
     /// After cutting [g, g+len) everything later moves to the left.

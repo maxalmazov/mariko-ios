@@ -34,12 +34,7 @@ struct ZoomHandles: View {
                     .frame(width: min(size.width, picture.size.width), height: min(size.height, picture.size.height))
                     .position(x: size.width / 2, y: size.height / 2)
                     .allowsHitTesting(false)
-                Text(verbatim: ZoomSheet.label(zoom))
-                    .font(AppFont.semibold(13))
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Theme.accent))
+                Badge(text: ZoomSheet.label(zoom))
                     .padding(10)
                     .allowsHitTesting(false)
             }
@@ -148,15 +143,11 @@ struct ZoomSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    MText(localized("Zoom the picture"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Zoom the picture"), onClose: { dismiss() })
                 if let i = ed.selectedClipIndex, !ed.project.clips[i].isPhoto {
                     points(ed.project.clips[i], local: clock.t - ed.offset(of: i))
                 } else {
-                    MText(localized("Put the playhead on a video part: a photo has its own motion."), size: 13, color: Theme.text2)
+                    MText(localized("Put the playhead on a video part: a photo has its own motion."), size: TextSize.secondary, color: Theme.text2)
                 }
                 autoZoom
             }
@@ -176,7 +167,7 @@ struct ZoomSheet: View {
         let current = clip.zoomKeyIndex(near: local)
         let window = clip.zoomWindow(at: local)
         MText(localized("Pinch the video to zoom and drag it to choose the place: a point is set at the playhead. The picture moves smoothly between points."),
-              size: 12, color: Theme.text2)
+              size: TextSize.secondary, color: Theme.text2)
             .fixedSize(horizontal: false, vertical: true)
         SliderRow(title: localized("Zoom at the playhead"), range: ZoomKey.range, step: 0.05,
                   value: Binding(get: { moving ?? window.zoom }, set: { moving = $0 }), format: Self.label) {
@@ -187,18 +178,18 @@ struct ZoomSheet: View {
         }
         if shown.isEmpty {
             if clip.zoomKeys.isEmpty {
-                MText(localized("No points yet. One point zooms the whole part; add another one to change the zoom over time."), size: 12, color: Theme.text2)
+                MText(localized("No points yet. One point zooms the whole part; add another one to change the zoom over time."), size: TextSize.secondary, color: Theme.text2)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                MText(localized("The zoom here still follows the points that stayed in the cut-off video."), size: 12, color: Theme.text2)
+                MText(localized("The zoom here still follows the points that stayed in the cut-off video."), size: TextSize.secondary, color: Theme.text2)
             }
         } else {
-            MText(localized("Points: %d. Tap one to go to it; drag it on the timeline to move it.", shown.count), size: 12, color: Theme.text2)
+            MText(localized("Points: %d. Tap one to go to it; drag it on the timeline to move it.", shown.count), size: TextSize.secondary, color: Theme.text2)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(shown.indices, id: \.self) { n in
                         let point = shown[n]
-                        Chip(label: TimeFmt.tenths(point.local) + " · " + Self.label(point.key.zoom), selected: point.index == current, size: 13, height: 36) {
+                        Chip(label: TimeFmt.tenths(point.local) + " · " + Self.label(point.key.zoom), selected: point.index == current) {
                             ed.pause()
                             ed.seekToZoomKey(at: point.local)
                         }
@@ -208,20 +199,20 @@ struct ZoomSheet: View {
         }
         HStack(spacing: 8) {
             if current == nil {
-                ActionChip(icon: "ic_add", label: localized("Point here")) { ed.updateClip { $0.setZoom(window, at: local) } }
+                SecondaryButton(icon: "ic_add", label: localized("Point here")) { ed.updateClip { $0.setZoom(window, at: local) } }
                     .disabled(clip.zoomKeys.isEmpty)
             }
             if !clip.zoomKeys.isEmpty {
-                ActionChip(icon: "ic_delete", label: localized("Remove all points"), danger: true) { ed.updateClip { $0.zoomKeys = [] } }
+                SecondaryButton(icon: "ic_delete", label: localized("Remove all points"), danger: true) { ed.updateClip { $0.zoomKeys = [] } }
             }
         }
         if let current, let point = shown.first(where: { $0.index == current }) {
             HStack(spacing: 8) {
-                Chip(label: localized("−0.1 s"), size: 14, height: Metrics.touch) { move(current, to: point.local - 0.1) }
+                Chip(label: localized("−0.1 s")) { move(current, to: point.local - 0.1) }
                     .accessibilityLabel(localized("Move the point earlier"))
-                Chip(label: localized("+0.1 s"), size: 14, height: Metrics.touch) { move(current, to: point.local + 0.1) }
+                Chip(label: localized("+0.1 s")) { move(current, to: point.local + 0.1) }
                     .accessibilityLabel(localized("Move the point later"))
-                ActionChip(icon: "ic_close", label: localized("Remove point"), danger: true) { ed.updateClip { $0.removeZoomKey(at: current) } }
+                SecondaryButton(icon: "ic_close", label: localized("Remove point"), danger: true) { ed.updateClip { $0.removeZoomKey(at: current) } }
             }
             SwitchRow(title: localized("Change at once"), subtitle: localized("Without moving from the previous point"),
                       isOn: Binding(get: { point.key.travel == 0 }, set: { v in ed.updateClip { $0.setZoomKeyInstant(v, at: current) } }))
@@ -239,20 +230,20 @@ struct ZoomSheet: View {
     @ViewBuilder private var autoZoom: some View {
         SectionLabel(text: localized("Auto zoom")).accessibilityAddTraits(.isHeader)
         MText(localized("Shows some phrases closer and others at normal size, by the subtitles and the pauses. Looks at the face if there is one."),
-              size: 12, color: Theme.text2)
+              size: TextSize.secondary, color: Theme.text2)
             .fixedSize(horizontal: false, vertical: true)
         choice(localized("Strength"), AutoZoom.Settings.strengths.map { (ZoomSheet.label($0), $0) }, \.strength)
         choice(localized("Movement"), [(localized("Smooth"), true), (localized("At once"), false)], \.isSmooth)
         choice(localized("How often"), Array(zip([localized("Often"), localized("Normally"), localized("Rarely")], AutoZoom.Settings.spacings)), \.spacing)
         HStack(spacing: 6) {
-            Chip(label: localized("This part"), selected: scope == .part, size: 14, height: Metrics.touch) { scope = .part }
-            Chip(label: localized("Whole video"), selected: scope == .video, size: 14, height: Metrics.touch) { scope = .video }
+            Chip(label: localized("This part"), selected: scope == .part) { scope = .part }
+            Chip(label: localized("Whole video"), selected: scope == .video) { scope = .video }
         }
         if ed.hasSubtitles(for: scope) {
             PrimaryButton(label: localized("Auto zoom"), fullWidth: true) { ed.autoZoom(settings, scope: scope) }
-            MText(localized("Points set by you stay; earlier automatic ones are replaced."), size: 12, color: Theme.text2)
+            MText(localized("Points set by you stay; earlier automatic ones are replaced."), size: TextSize.secondary, color: Theme.text2)
         } else {
-            MText(localized("Auto zoom needs subtitles: they tell where the phrases are."), size: 13, color: Theme.text2)
+            MText(localized("Auto zoom needs subtitles: they tell where the phrases are."), size: TextSize.secondary, color: Theme.text2)
             PrimaryButton(label: localized("Create subtitles from speech"), fullWidth: true) {
                 dismiss()
                 // After the window is gone: recognition may ask to download the model.
@@ -263,10 +254,10 @@ struct ZoomSheet: View {
 
     private func choice<Value: Equatable>(_ title: String, _ options: [(String, Value)], _ key: WritableKeyPath<AutoZoom.Settings, Value>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            MText(title, size: 13, color: Theme.text2)
+            MText(title, size: TextSize.secondary, color: Theme.text2)
             HStack(spacing: 6) {
                 ForEach(options.indices, id: \.self) { k in
-                    Chip(label: options[k].0, selected: settings[keyPath: key] == options[k].1, size: 14, height: Metrics.touch) {
+                    Chip(label: options[k].0, selected: settings[keyPath: key] == options[k].1) {
                         settings[keyPath: key] = options[k].1
                     }
                     .accessibilityLabel(title + ": " + options[k].0)
