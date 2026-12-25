@@ -23,9 +23,8 @@ extension Editor {
 
     func resetSelection() {
         selectedAudio = nil
-        selectedOverlay = nil
-        selectedSticker = nil
-        selectedTitle = nil
+        selectedLayer = nil
+        isStickerLibraryOpen = false
     }
 }
 
@@ -94,14 +93,14 @@ struct SettingsView: View {
                 WindowTitle(title: localized("Settings"), onClose: { dismiss() }).padding(.horizontal, 16).padding(.vertical, 6)
                 ScrollView {
                     VStack(spacing: 8) {
-                        row(.speech, localized("Speech recognition"), ed.prefs.engine == .giga
+                        row(.speech, "ic_mic", localized("Speech recognition"), ed.prefs.engine == .giga
                             ? (ed.modelInstalled ? localized("GigaAM, accurate model") : localized("GigaAM is not downloaded, Apple recognition works"))
                             : localized("Apple (built-in)"))
-                        row(.export, localized("Video export"), "\(qualityName(ed.prefs.quality)) · " + localized("%d fps", ed.prefs.fps))
-                        row(.look, localized("App appearance"), localized(Theme.themeNames[Theme.index]))
-                        row(.style, localized("Subtitle style"), localized("Reset the style to the standard one"))
-                        row(.storage, localized("Memory and project"), localized("Temporary files: %@", AppInfo.mb(AppInfo.temporaryBytes)))
-                        row(.about, localized("About"), localized("Version, how to use, license"))
+                        row(.export, "ic_video", localized("Video export"), "\(qualityName(ed.prefs.quality)) · " + localized("%d fps", ed.prefs.fps))
+                        row(.look, "ic_style", localized("App appearance"), localized(Theme.themeNames[Theme.index]))
+                        row(.style, "ic_text", localized("Subtitle style"), localized("Reset the style to the standard one"))
+                        row(.storage, "ic_folder", localized("Memory and project"), localized("Temporary files: %@", AppInfo.mb(AppInfo.temporaryBytes)))
+                        row(.about, "ic_settings", localized("About"), localized("Version, how to use, license"))
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
@@ -118,8 +117,8 @@ struct SettingsView: View {
 
     private func qualityName(_ q: Int) -> String { q >= 2160 ? "4K" : q >= 1440 ? "2K" : "\(q)p" }
 
-    private func row(_ s: SettingsSection, _ title: String, _ sub: String) -> some View {
-        ListRow(title: title, subtitle: sub, trailing: "ic_forward", fill: Theme.surface) { path.append(s) }
+    private func row(_ s: SettingsSection, _ icon: String, _ title: String, _ sub: String) -> some View {
+        ListRow(icon: icon, title: title, subtitle: sub, trailing: "ic_forward", fill: Theme.surface) { path.append(s) }
     }
 }
 

@@ -9,7 +9,6 @@ struct ProjectsView: View {
     @State private var renaming: ProjectStore.Info?
     @State private var newName = ""
     @State private var deleting: ProjectStore.Info?
-    @State private var actions: ActionSheetContent?
 
     private static let dateFmt: DateFormatter = {
         let f = DateFormatter()
@@ -23,20 +22,6 @@ struct ProjectsView: View {
             WindowTitle(title: localized("Projects"), onClose: { dismiss() })
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
-            HStack(spacing: 8) {
-                PrimaryButton(label: localized("New project"), fullWidth: true) {
-                    ed.newProject()
-                    dismiss()
-                }
-                SecondaryButton(icon: "ic_save", label: localized("Save")) {
-                    ed.saveNow()
-                    ed.showToast(ed.project.clips.isEmpty ? localized("Nothing to save: the project is empty") : localized("Project saved"))
-                    reload()
-                }
-                .fixedSize()
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
             ScrollView {
                 VStack(spacing: Metrics.gap) {
                     if items.isEmpty {
@@ -45,14 +30,27 @@ struct ProjectsView: View {
                     ForEach(items) { i in row(i) }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.bottom, 12)
             }
+            HStack(spacing: 8) {
+                SecondaryButton(icon: "ic_save", label: localized("Save")) {
+                    ed.saveNow()
+                    ed.showToast(ed.project.clips.isEmpty ? localized("Nothing to save: the project is empty") : localized("Project saved"))
+                    reload()
+                }
+                .fixedSize()
+                PrimaryButton(label: localized("New project"), fullWidth: true) {
+                    ed.newProject()
+                    dismiss()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear(perform: reload)
         .showsMessages(of: ed)
-        .sheet(item: $actions) { ActionSheetView(content: $0) }
         .dialog(localized("Project name"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                 placeholder: localized("Name"), text: $newName, actions: [
                     DialogAction(label: localized("Save")) { [renaming = renaming] in
@@ -93,7 +91,7 @@ struct ProjectsView: View {
     }
 
     /// One card per project: a large preview with its length, the name, parts and the save time;
-    /// the open project is marked by an outline and a badge; rename and delete are behind the three dots.
+    /// the open project is marked by an outline and a badge; rename and delete stand on the right.
     private func row(_ i: ProjectStore.Info) -> some View {
         let isCur = i.id == ed.project.id
         let parts = i.clips == 1 ? localized("1 part") : localized("%d parts", i.clips)
@@ -120,14 +118,22 @@ struct ProjectsView: View {
                     .padding(4)
             }
             VStack(alignment: .leading, spacing: 4) {
-                MText(i.name, bold: true).lineLimit(2)
-                MText(parts + " · " + Self.dateFmt.string(from: i.savedAt), size: TextSize.secondary, color: Theme.text2).lineLimit(1)
+                MText(i.name, bold: true).lineLimit(3)
+                MText(parts + " · " + Self.dateFmt.string(from: i.savedAt), size: TextSize.secondary, color: Theme.text2).lineLimit(2)
                 if isCur {
                     Badge(text: localized("Open now"))
                 }
             }
             Spacer(minLength: 0)
-            IconButton(icon: "ic_more", tint: Theme.text2, label: localized("Project actions: %@", i.name)) { showActions(i) }
+            HStack(spacing: 0) {
+                IconButton(icon: "ic_text", tint: Theme.text2, label: localized("Rename «%@»", i.name)) {
+                    newName = i.name
+                    renaming = i
+                }
+                .accessibilityIdentifier("project.rename")
+                IconButton(icon: "ic_delete", tint: Theme.danger, label: localized("Delete «%@»", i.name)) { deleting = i }
+                    .accessibilityIdentifier("project.delete")
+            }
         }
         .padding(.leading, 10)
         .padding(.trailing, 2)
@@ -142,19 +148,6 @@ struct ProjectsView: View {
         .accessibilityLabel(i.name + ", " + parts + ", " + TimeFmt.clock(i.total) + (isCur ? ", " + localized("Open now") : ""))
         .accessibilityHint(isCur ? localized("Double tap to go back to the editor") : localized("Double tap to open"))
         .accessibilityAddTraits(.isButton)
-        .onLongPressGesture { showActions(i) }
-    }
-
-    private func showActions(_ i: ProjectStore.Info) {
-        actions = ActionSheetContent(title: i.name, actions: [
-            SheetAction(icon: "ic_text", title: localized("Rename")) {
-                newName = i.name
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { renaming = i }
-            },
-            SheetAction(icon: "ic_delete", title: localized("Delete"), danger: true) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { deleting = i }
-            },
-        ])
     }
 }
 
@@ -204,24 +197,25 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            WindowTitle(title: localized("Save video"), closeLabel: localized("Cancel"), onClose: { dismiss() })
+            WindowTitle(title: localized("Video export"), closeLabel: localized("Cancel"), onClose: { dismiss() })
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     presets
-                    section(localized("Basic settings")) {
-                        label(localized("Quality"))
+                    section(localized("Quality")) {
                         chips(qualityNames.indices.map { (qualityNames[$0], $0) }, selected: q) { q = $0 }
-                        label(localized("Frames per second"))
+                    }
+                    section(localized("Frames per second")) {
                         chips(fpsValues.indices.map { (localized("%d fps", fpsValues[$0]), $0) }, selected: f) { f = $0 }
-                        label(localized("Frame format"))
+                    }
+                    section(localized("Frame format")) {
                         chips(OutputSpec.aspectLabels.indices.map { (localized(OutputSpec.aspectLabels[$0]), $0) }, selected: a) { a = $0 }
                     }
-                    section(localized("Quality and size")) {
-                        label(localized("Compression"))
+                    section(localized("Compression")) {
                         chips(Exporter.compressionNames.indices.map { (localized(Exporter.compressionNames[$0]), $0) }, selected: c) { c = $0 }
-                        label(localized("Codec"))
+                    }
+                    section(localized("Codec")) {
                         FlowLayout(spacing: 8) {
                             Chip(label: "H.264", selected: codec == .h264) { codec = .h264 }
                             Chip(label: "HEVC (H.265)", selected: codec == .hevc) { codec = .hevc }
@@ -326,7 +320,7 @@ struct ExportSheet: View {
             }
             .accessibilityHint(localized("Makes a small draft to watch before saving"))
             .accessibilityIdentifier("export.check")
-            PrimaryButton(label: localized("Save"), fullWidth: true) {
+            PrimaryButton(label: localized("Save video"), fullWidth: true) {
                 dismiss()
                 ed.export(options: ExportOptions(quality: qualities[q], fps: fpsValues[f], compression: c, codec: codec,
                                                  subtitles: subtitles, subtitleLanguage: language), aspect: a)
@@ -345,10 +339,6 @@ struct ExportSheet: View {
                 .accessibilityAddTraits(.isHeader)
             content()
         }
-    }
-
-    private func label(_ t: String) -> some View {
-        MText(t, size: TextSize.secondary, color: Theme.text2).padding(.top, 4)
     }
 
     private func note(_ t: String) -> some View {
