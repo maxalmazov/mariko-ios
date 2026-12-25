@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Zoom of the part on the video while the zoom window is open: pinch to get closer, drag to choose the place.
-/// It covers the whole preview, so the fingers cannot move titles, stickers or windows. One gesture sets one
-/// point at the playhead and is one Undo step.
+/// Zoom of the part on the video while the zoom tool is open: pinch to get closer, drag to choose the place.
+/// One gesture sets one point at the playhead.
 struct ZoomHandles: View {
     @ObservedObject var ed: Editor
     @ObservedObject private var clock: Clock
@@ -34,7 +33,7 @@ struct ZoomHandles: View {
                     .frame(width: min(size.width, picture.size.width), height: min(size.height, picture.size.height))
                     .position(x: size.width / 2, y: size.height / 2)
                     .allowsHitTesting(false)
-                Badge(text: ZoomSheet.label(zoom))
+                Badge(text: ZoomControls.label(zoom))
                     .padding(10)
                     .allowsHitTesting(false)
             }
@@ -42,8 +41,9 @@ struct ZoomHandles: View {
             .onChange(of: touching) { _, now in if !now { commit() } }
             .accessibilityElement()
             .accessibilityLabel(localized("Zoom the picture"))
-            .accessibilityValue(ZoomSheet.label(zoom))
+            .accessibilityValue(ZoomControls.label(zoom))
             .accessibilityHint(localized("Pinch to zoom, drag to choose the place. The slider below sets the zoom too."))
+            .accessibilityIdentifier("zoom.surface")
         }
     }
 
@@ -120,102 +120,81 @@ extension Editor {
     }
 }
 
-/// Zoom points of the part under the playhead, and auto zoom. While it is open, the picture is zoomed with
-/// fingers on the video and the points can be dragged on the timeline.
-struct ZoomSheet: View {
+/// The bar of the zoom tool: the zoom at the playhead, its points, and auto zoom by pages. The picture is zoomed with fingers
+/// on the video (`ZoomHandles`), and the points stand on the line of time, where they can be tapped and dragged.
+struct ZoomControls: View {
     @ObservedObject var ed: Editor
     @ObservedObject private var clock: Clock
-    @Environment(\.dismiss) private var dismiss
     @State private var settings = AutoZoom.Settings()
     @State private var scope = Editor.AutoZoomScope.part
-    /// The slider while it is being moved.
-    @State private var moving: Double?
 
     init(ed: Editor) {
         _ed = ObservedObject(wrappedValue: ed)
         _clock = ObservedObject(wrappedValue: ed.clock)
     }
 
-    static func label(_ zoom: Double) -> String {
-        String(format: "%.2f×", zoom).replacingOccurrences(of: ".", with: ",")
-    }
+    static var pages: [String] { [localized("Zoom the picture"), localized("Points"), localized("Auto zoom")] }
+
+    static func label(_ zoom: Double) -> String { TimeFmt.decimal(zoom, places: 2) + "×" }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                WindowTitle(title: localized("Zoom the picture"), onClose: { dismiss() })
-                if let i = ed.selectedClipIndex, !ed.project.clips[i].isPhoto {
-                    points(ed.project.clips[i], local: clock.t - ed.offset(of: i))
-                } else {
-                    MText(localized("Put the playhead on a video part: a photo has its own motion."), size: TextSize.secondary, color: Theme.text2)
-                }
-                autoZoom
+        if let i = ed.selectedClipIndex, !ed.project.clips[i].isPhoto {
+            let clip = ed.project.clips[i], local = clock.t - ed.offset(of: i)
+            switch ed.pages.zoom {
+            case 0: zoom(clip, local: local)
+            case 1: points(clip, local: local)
+            default: autoZoom
             }
-            .padding(18)
+        } else {
+            MText(localized("Put the playhead on a video part: a photo has its own motion."), size: TextSize.secondary, color: Theme.text2)
+            if ed.pages.zoom == 2 { autoZoom }
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        // Low enough to leave the video and the timeline free for fingers.
-        .presentationDetents([.height(300), .medium, .large])
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        .onAppear { ed.isEditingZoom = true }
-        .onDisappear { ed.isEditingZoom = false }
     }
 
-    @ViewBuilder private func points(_ clip: Clip, local: Double) -> some View {
-        let shown = clip.visibleZoomKeys
-        let current = clip.zoomKeyIndex(near: local)
+    @ViewBuilder private func zoom(_ clip: Clip, local: Double) -> some View {
         let window = clip.zoomWindow(at: local)
-        MText(localized("Pinch the video to zoom and drag it to choose the place: a point is set at the playhead. The picture moves smoothly between points."),
-              size: TextSize.secondary, color: Theme.text2)
-            .fixedSize(horizontal: false, vertical: true)
-        SliderRow(title: localized("Zoom at the playhead"), range: ZoomKey.range, step: 0.05,
-                  value: Binding(get: { moving ?? window.zoom }, set: { moving = $0 }), format: Self.label) {
-            guard let zoom = moving else { return }
-            moving = nil
+        CompactSlider(title: localized("Zoom at the playhead"), range: ZoomKey.range, step: 0.05, value: window.zoom, format: Self.label) { zoom in
             guard abs(zoom - window.zoom) > 0.001 else { return }
             ed.updateClip { $0.setZoom(ZoomWindow(zoom: zoom, cx: window.cx, cy: window.cy), at: local) }
         }
-        if shown.isEmpty {
-            if clip.zoomKeys.isEmpty {
-                MText(localized("No points yet. One point zooms the whole part; add another one to change the zoom over time."), size: TextSize.secondary, color: Theme.text2)
-                    .fixedSize(horizontal: false, vertical: true)
+        ChipRow {
+            if let current = clip.zoomKeyIndex(near: local) {
+                Chip(label: localized("Remove point")) { ed.updateClip { $0.removeZoomKey(at: current) } }
             } else {
-                MText(localized("The zoom here still follows the points that stayed in the cut-off video."), size: TextSize.secondary, color: Theme.text2)
+                Chip(label: localized("Point here")) { ed.updateClip { $0.setZoom(window, at: local) } }.disabled(clip.zoomKeys.isEmpty)
             }
+        }
+    }
+
+    @ViewBuilder private func points(_ clip: Clip, local: Double) -> some View {
+        let shown = clip.visibleZoomKeys, current = clip.zoomKeyIndex(near: local)
+        if shown.isEmpty {
+            MText(clip.zoomKeys.isEmpty ? localized("No points yet. One point zooms the whole part; add another one to change the zoom over time.")
+                  : localized("The zoom here still follows the points that stayed in the cut-off video."), size: TextSize.secondary, color: Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
-            MText(localized("Points: %d. Tap one to go to it; drag it on the timeline to move it.", shown.count), size: TextSize.secondary, color: Theme.text2)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(shown.indices, id: \.self) { n in
-                        let point = shown[n]
-                        Chip(label: TimeFmt.tenths(point.local) + " · " + Self.label(point.key.zoom), selected: point.index == current) {
-                            ed.pause()
-                            ed.seekToZoomKey(at: point.local)
-                        }
+            ChipRow {
+                ForEach(shown.indices, id: \.self) { n in
+                    let point = shown[n]
+                    Chip(label: TimeFmt.tenths(point.local) + " · " + Self.label(point.key.zoom), selected: point.index == current) {
+                        ed.pause()
+                        ed.seekToZoomKey(at: point.local)
                     }
                 }
             }
         }
-        HStack(spacing: 8) {
-            if current == nil {
-                SecondaryButton(icon: "ic_add", label: localized("Point here")) { ed.updateClip { $0.setZoom(window, at: local) } }
-                    .disabled(clip.zoomKeys.isEmpty)
+        ChipRow {
+            if let current, let point = shown.first(where: { $0.index == current }) {
+                Chip(label: localized("−0.1 s")) { move(current, to: point.local - 0.1) }.accessibilityLabel(localized("Move the point earlier"))
+                Chip(label: localized("+0.1 s")) { move(current, to: point.local + 0.1) }.accessibilityLabel(localized("Move the point later"))
+                Chip(label: localized("Change at once"), selected: point.key.travel == 0) {
+                    ed.updateClip { $0.setZoomKeyInstant(point.key.travel != 0, at: current) }
+                }
+                .accessibilityHint(localized("Without moving from the previous point"))
             }
             if !clip.zoomKeys.isEmpty {
-                SecondaryButton(icon: "ic_delete", label: localized("Remove all points"), danger: true) { ed.updateClip { $0.zoomKeys = [] } }
+                Chip(label: localized("Remove all points"), danger: true) { ed.updateClip { $0.zoomKeys = [] } }
             }
-        }
-        if let current, let point = shown.first(where: { $0.index == current }) {
-            HStack(spacing: 8) {
-                Chip(label: localized("−0.1 s")) { move(current, to: point.local - 0.1) }
-                    .accessibilityLabel(localized("Move the point earlier"))
-                Chip(label: localized("+0.1 s")) { move(current, to: point.local + 0.1) }
-                    .accessibilityLabel(localized("Move the point later"))
-                SecondaryButton(icon: "ic_close", label: localized("Remove point"), danger: true) { ed.updateClip { $0.removeZoomKey(at: current) } }
-            }
-            SwitchRow(title: localized("Change at once"), subtitle: localized("Without moving from the previous point"),
-                      isOn: Binding(get: { point.key.travel == 0 }, set: { v in ed.updateClip { $0.setZoomKeyInstant(v, at: current) } }))
         }
     }
 
@@ -228,34 +207,32 @@ struct ZoomSheet: View {
     }
 
     @ViewBuilder private var autoZoom: some View {
-        SectionLabel(text: localized("Auto zoom")).accessibilityAddTraits(.isHeader)
         MText(localized("Shows some phrases closer and others at normal size, by the subtitles and the pauses. Looks at the face if there is one."),
               size: TextSize.secondary, color: Theme.text2)
             .fixedSize(horizontal: false, vertical: true)
-        choice(localized("Strength"), AutoZoom.Settings.strengths.map { (ZoomSheet.label($0), $0) }, \.strength)
-        choice(localized("Movement"), [(localized("Smooth"), true), (localized("At once"), false)], \.isSmooth)
-        choice(localized("How often"), Array(zip([localized("Often"), localized("Normally"), localized("Rarely")], AutoZoom.Settings.spacings)), \.spacing)
-        HStack(spacing: 6) {
-            Chip(label: localized("This part"), selected: scope == .part) { scope = .part }
-            Chip(label: localized("Whole video"), selected: scope == .video) { scope = .video }
-        }
         if ed.hasSubtitles(for: scope) {
             PrimaryButton(label: localized("Auto zoom"), fullWidth: true) { ed.autoZoom(settings, scope: scope) }
             MText(localized("Points set by you stay; earlier automatic ones are replaced."), size: TextSize.secondary, color: Theme.text2)
         } else {
             MText(localized("Auto zoom needs subtitles: they tell where the phrases are."), size: TextSize.secondary, color: Theme.text2)
             PrimaryButton(label: localized("Create subtitles from speech"), fullWidth: true) {
-                dismiss()
-                // After the window is gone: recognition may ask to download the model.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ed.recognize(replaceAll: ed.cueCount == 0) }
+                ed.closeFocus(.keep)
+                ed.recognize(replaceAll: ed.cueCount == 0)
             }
+        }
+        choice(localized("Strength"), AutoZoom.Settings.strengths.map { (Self.label($0), $0) }, \.strength)
+        choice(localized("Movement"), [(localized("Smooth"), true), (localized("At once"), false)], \.isSmooth)
+        choice(localized("How often"), Array(zip([localized("Often"), localized("Normally"), localized("Rarely")], AutoZoom.Settings.spacings)), \.spacing)
+        ChipRow {
+            Chip(label: localized("This part"), selected: scope == .part) { scope = .part }
+            Chip(label: localized("Whole video"), selected: scope == .video) { scope = .video }
         }
     }
 
     private func choice<Value: Equatable>(_ title: String, _ options: [(String, Value)], _ key: WritableKeyPath<AutoZoom.Settings, Value>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             MText(title, size: TextSize.secondary, color: Theme.text2)
-            HStack(spacing: 6) {
+            ChipRow {
                 ForEach(options.indices, id: \.self) { k in
                     Chip(label: options[k].0, selected: settings[keyPath: key] == options[k].1) {
                         settings[keyPath: key] = options[k].1

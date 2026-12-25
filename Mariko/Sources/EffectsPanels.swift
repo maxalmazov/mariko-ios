@@ -40,37 +40,30 @@ extension Editor {
 }
 
 /// Basic color correction: three main sliders, the rest under "More".
-struct ColorSheet: View {
+struct ColorControls: View {
     @ObservedObject var ed: Editor
     let target: EffectTarget
-    @Environment(\.dismiss) private var dismiss
     @State private var values = ColorAdjust()
     @State private var more = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                WindowTitle(title: localized("Color"), onClose: { dismiss() })
-                ForEach(ColorAdjust.fields.indices.prefix(more ? ColorAdjust.fields.count : 3), id: \.self) { k in
-                    let f = ColorAdjust.fields[k]
-                    SliderRow(title: localized(f.name), range: f.range, step: 0.05, value: binding(f.key),
-                              format: { String(format: "%+.2f", $0) }) { ed.setColor(values, of: target) }
-                        .accessibilityLabel(localized(f.name))
-                }
-                Chip(label: localized("Fine-tune"), selected: more) { withAnimation { more.toggle() } }
-                    .accessibilityHint(localized("Temperature, tint, highlights, shadows"))
-                SecondaryButton(icon: "ic_undo", label: localized("Reset")) {
-                    values = ColorAdjust()
-                    ed.setColor(values, of: target)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(ColorAdjust.fields.indices.prefix(more ? ColorAdjust.fields.count : 3), id: \.self) { k in
+                let f = ColorAdjust.fields[k]
+                SliderRow(title: localized(f.name), range: f.range, step: 0.05, value: binding(f.key),
+                          format: { ($0 < 0 ? "" : "+") + TimeFmt.decimal($0, places: 2) }) { ed.setColor(values, of: target) }
+                    .accessibilityLabel(localized(f.name))
             }
-            .padding(18)
+            Chip(label: localized("Fine-tune"), selected: more) { withAnimation { more.toggle() } }
+                .accessibilityHint(localized("Temperature, tint, highlights, shadows"))
+            SecondaryButton(icon: "ic_undo", label: localized("Reset")) {
+                values = ColorAdjust()
+                ed.setColor(values, of: target)
+            }
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large])
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         .onAppear { values = ed.color(of: target) }
+        // Undo and another part under the playhead change them too.
+        .onChange(of: ed.color(of: target)) { _, now in values = now }
     }
 
     private func binding(_ key: WritableKeyPath<ColorAdjust, Double>) -> Binding<Double> {
@@ -78,78 +71,62 @@ struct ColorSheet: View {
     }
 }
 
-/// Mask: shape first, then position, size, rotation, soft edge. While it is open the mask can also be
-/// moved, resized and turned with fingers on the video (`MaskHandles`).
-struct MaskSheet: View {
+/// The bar under the mask: its shape, then place, size, turn and edge by pages. The mask itself is moved, resized and turned
+/// with fingers on the picture (`MaskHandles`).
+struct MaskControls: View {
     @ObservedObject var ed: Editor
     let target: EffectTarget
-    @Environment(\.dismiss) private var dismiss
-    @State private var m = VideoMask()
+
+    static var pages: [String] { [localized("Shape"), localized("Position"), localized("Size"), localized("Turn and edge")] }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                WindowTitle(title: localized("Mask"), onClose: { dismiss() })
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(VideoMask.names.indices, id: \.self) { k in
-                            Chip(label: localized(VideoMask.names[k]), selected: m.kind == k) {
-                                m.kind = k
-                                ed.setMask(m, of: target)
-                            }
-                        }
-                    }
-                }
-                if m.isOn {
-                    MText(localized("Move the mask with a finger on the video; resize and turn it with two fingers."), size: TextSize.secondary, color: Theme.text2)
-                    slider(localized("Left – right"), \.cx, 0...1)
-                    slider(localized("Up – down"), \.cy, 0...1)
-                    if m.kind != 3 {
-                        slider(localized("Width"), \.w, 0.05...1.5)
-                        slider(localized("Height"), \.h, 0.05...1.5)
-                    }
-                    SliderRow(title: localized("Rotation"), range: -180...180, step: 1, value: $m.rot, format: { "\(Int($0))°" }) {
-                        ed.setMask(m, of: target)
-                    }
-                    slider(localized("Soft edge"), \.feather, 0...0.5)
-                    SwitchRow(title: localized("Invert"), subtitle: localized("Keep the outside instead"),
-                              isOn: Binding(get: { m.invert }, set: { m.invert = $0; ed.setMask(m, of: target) }))
+        let m = ed.mask(of: target)
+        switch m.isOn ? ed.pages.mask : 0 {
+        case 0:
+            ChipRow {
+                ForEach(VideoMask.names.indices, id: \.self) { k in
+                    Chip(label: localized(VideoMask.names[k]), selected: m.kind == k) { change { $0.kind = k } }
                 }
             }
-            .padding(18)
+            if m.isOn {
+                Chip(label: localized("Keep the outside"), selected: m.invert) { change { $0.invert.toggle() } }
+            }
+        case 1:
+            slider(localized("Left – right"), \.cx, 0...1)
+            slider(localized("Up – down"), \.cy, 0...1)
+        case 2:
+            if m.kind == 3 {
+                MText(localized("A line has no size: change its edge."), size: TextSize.secondary, color: Theme.text2)
+            } else {
+                slider(localized("Width"), \.w, 0.05...1.5)
+                slider(localized("Height"), \.h, 0.05...1.5)
+            }
+        default:
+            CompactSlider(title: localized("Rotation"), range: -180...180, step: 1, value: m.rot, format: { "\(Int($0))°" }) { v in change { $0.rot = v } }
+            slider(localized("Soft edge"), \.feather, 0...0.5)
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        // Low enough to leave the video above it free for fingers.
-        .presentationDetents([Self.low, .medium, .large])
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        .onAppear {
-            m = ed.mask(of: target)
-            ed.maskTarget = target
-        }
-        .onDisappear { ed.maskTarget = nil }
-        // Fingers on the video and Undo change the mask too.
-        .onChange(of: ed.mask(of: target)) { _, now in m = now }
     }
 
-    private static let low = PresentationDetent.height(300)
+    private func change(_ f: (inout VideoMask) -> Void) {
+        var m = ed.mask(of: target)
+        f(&m)
+        ed.setMask(m, of: target)
+    }
 
     private func slider(_ title: String, _ key: WritableKeyPath<VideoMask, Double>, _ range: ClosedRange<Double>) -> some View {
-        SliderRow(title: title, range: range, step: 0.01, value: Binding(get: { m[keyPath: key] }, set: { m[keyPath: key] = $0 }),
-                  format: { "\(Int(($0 * 100).rounded()))%" }) { ed.setMask(m, of: target) }
-            .accessibilityLabel(title)
+        CompactSlider(title: title, range: range, value: ed.mask(of: target)[keyPath: key], format: { "\(Int(($0 * 100).rounded()))%" }) { v in
+            change { $0[keyPath: key] = v }
+        }
     }
 }
 
 /// Shake correction of a video part.
-struct StabilizeSheet: View {
+struct StabilizeControls: View {
     @ObservedObject var ed: Editor
-    @Environment(\.dismiss) private var dismiss
     @State private var strength: Double = 80
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            WindowTitle(title: localized("Stabilization"), onClose: { dismiss() })
             MText(localized("Measures the shake of the part and moves the picture against it. The picture is zoomed in slightly so the edges do not show."),
                   size: TextSize.secondary, color: Theme.text2)
             SliderRow(title: localized("Strength"), range: 10...100, step: 10, value: $strength, format: { "\(Int($0))%" })
@@ -158,7 +135,6 @@ struct StabilizeSheet: View {
                 let c = ed.project.clips[i]
                 PrimaryButton(label: c.stabilization.isEmpty ? localized("Stabilize") : localized("Stabilize again"), fullWidth: true) {
                     ed.stabilize(strength: strength / 100)
-                    dismiss()
                 }
                 if !c.stabilization.isEmpty {
                     MText(localized("On. Zoom: %d%%", Int((Stabilizer.path(for: c.stabilization, visible: c.cropRect.size).zoom * 100).rounded())), size: TextSize.secondary, color: Theme.text2)
@@ -167,12 +143,7 @@ struct StabilizeSheet: View {
                     }
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(18)
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.medium])
         .onAppear { if let i = ed.selectedClipIndex { strength = ed.project.clips[i].stabStrength * 100 } }
     }
 }
