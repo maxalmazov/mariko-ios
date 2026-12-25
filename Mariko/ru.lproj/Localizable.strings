@@ -47,10 +47,9 @@
 "no sound" = "без звука";
 "Split" = "Разрезать";
 "Add video" = "Добавить видео";
-"Speed %@" = "Скорость %@";
 "Speed" = "Скорость";
-"Move left" = "Влево";
-"Move right" = "Вправо";
+"Move left" = "Левее";
+"Move right" = "Правее";
 "Part moved" = "Часть перемещена";
 "Slow motion" = "Замедление";
 "Fast forward" = "Ускорение";
@@ -77,13 +76,8 @@
 "New subtitle" = "Новый субтитр";
 "Put the playhead inside a subtitle" = "Поставьте линию внутрь субтитра";
 "The playhead must be inside the subtitle, and it needs at least two words" = "Нужна линия внутри субтитра и минимум два слова";
-"List of all subtitles" = "Список всех субтитров";
-"Edit all text" = "Редактировать весь текст";
-"Word highlight shift" = "Сдвиг подсветки слов";
 "Save .srt" = "Сохранить .srt";
 "Load .srt" = "Загрузить .srt";
-"Recognize speech again" = "Распознать речь заново";
-"Clear all subtitles" = "Очистить все субтитры";
 "Delete all subtitles?" = "Удалить все субтитры?";
 "Subtitles already exist" = "Субтитры уже есть";
 "Only new parts" = "Только новые";
@@ -96,7 +90,6 @@
 "No subtitles" = "Нет субтитров";
 "No subtitles found in the file" = "В файле не нашлось субтитров";
 "Loaded lines: %d" = "Загружено строк: %d";
-"All subtitle text" = "Весь текст субтитров";
 "One line is one subtitle. Lines can be changed, but not added or removed." = "Одна строка — один субтитр. Строки можно менять, но не добавлять и не удалять.";
 "All subtitles" = "Все субтитры";
 
@@ -256,7 +249,6 @@
 "repeat" = "повтор";
 "Selected: %@" = "Выбрана: %@";
 "Track volume" = "Громкость дорожки";
-"Track sound processing" = "Обработка звука дорожки";
 "Mute the video sound" = "Выключать звук видео";
 "While this track plays" = "Пока играет эта дорожка";
 "Repeat until the end of the video" = "Повторять до конца видео";
@@ -328,7 +320,6 @@
 
 /* Video: frame, transitions, smart cuts */
 "(frame cropped)" = "(кадр обрезан)";
-"Remove filler words" = "Убрать слова-паразиты";
 "Appearance" = "Появление";
 "Transition before the part" = "Переход перед частью";
 "Cut pauses" = "Вырезать паузы";
@@ -360,7 +351,6 @@
 "Next" = "Дальше";
 "Nothing suitable found" = "Ничего подходящего не нашла";
 "Cut" = "Вырезать";
-"No need" = "Не надо";
 "Pieces cut: %d, shorter by %@ s" = "Вырезано кусков: %d, короче на %@ с";
 "Frame" = "Кадр";
 "Free" = "Свободно";
@@ -401,14 +391,9 @@
 "Manga" = "Манга";
 
 /* Overlay */
-"Overlay" = "Видео поверх";
+"Overlay" = "Видео и фото";
 "Stickers" = "Стикеры";
-"Add a second video in a small window over the main one: a reaction, a face in the corner, an insert. You can move it, change its shape and size, trim, split and apply filters." = "Наложение — второе видео в маленьком окошке над основным: реакция, лицо в углу, вставка. Его можно двигать, менять форму и размер, обрезать, разрезать и накладывать фильтры.";
-"Add a video from the gallery" = "Добавить видео из галереи";
 "Window" = "Окошко";
-"Window %d" = "Наложение %d";
-"+ Add" = "+ Добавить";
-"On the video from %@ to %@ (length %@)." = "На видео с %@ до %@ (длина %@).";
 "Start here" = "Начать здесь";
 "Rect." = "Прямоуг.";
 "Rounded" = "Скруглённое";
@@ -416,11 +401,8 @@
 "Size" = "Размер";
 "Opacity" = "Прозрачность";
 "Drag the window on the video; pinch to resize." = "Двигайте окошко по видео, щипком меняйте размер.";
-"Window sound" = "Звук окошка";
 "Mute the main video" = "Заглушить основное видео";
 "While the window plays" = "Пока играет окошко";
-"Trim the video in the window" = "Обрезка видео в окошке";
-"Window filter" = "Фильтр окошка";
 "s" = "с";
 "Put the playhead inside the window, away from its edges" = "Поставьте линию внутри окошка, не у самого края";
 
@@ -440,7 +422,6 @@
 
 /* Stickers, settings, import */
 "%@ MB" = "%@ МБ";
-"A detailed guide for every tab" = "Подробное руководство по каждой вкладке";
 "About" = "О приложении";
 "Accurate recognition is on" = "Точное распознавание включено";
 "Animated sticker" = "Анимированный стикер";
@@ -479,7 +460,6 @@
 "How to use" = "Как пользоваться";
 "Key here" = "Ключ здесь";
 "Keys: %d. Move, resize or change opacity at any moment: a key is created by itself." = "Ключей: %d. Двигайте, меняйте размер или прозрачность в любой момент: ключ создастся сам.";
-"Library" = "Библиотека";
 "License" = "Лицензия";
 "Main" = "Главное";
 "Memory and data" = "Память и данные";
@@ -502,11 +482,10 @@
 "Start over (remove everything)" = "Начать заново (убрать всё)";
 "Step log" = "Журнал шагов";
 "Sticker" = "Стикер";
-"Sticker animation" = "Анимация стикера";
+"Sticker %d" = "Стикер %d";
 "Subtitle style" = "Стиль субтитров";
 "Tap \"+\": add your own picture (PNG, WebP, JPG) or an animated GIF from the gallery or files. They are kept in the app and work offline." = "Нажмите «+»: добавьте свою картинку (PNG, WebP, JPG) или анимированный GIF из галереи или «Файлов». Они хранятся в приложении и работают без интернета.";
 "Tap a section to open it." = "Нажимайте на разделы, чтобы открыть.";
-"Tap a sticker to put it in the frame. Then \"Settings\" opens." = "Коснитесь стикера, чтобы поставить его в кадр. Затем откроется «Настройка».";
 "Temporary files: %@" = "Временные файлы: %@";
 "The GIF loops while the sticker is visible." = "GIF повторяется, пока виден стикер.";
 "The accurate model is selected but not downloaded" = "Выбрана точная модель, но она не скачана";
@@ -526,7 +505,6 @@
 "Until it is downloaded, Apple recognizes speech. It is downloaded once (about 225 MB), then internet is not needed." = "Пока она не скачана, речь распознаёт Apple. Скачать нужно один раз (≈225 МБ), дальше интернет не нужен.";
 "Update key" = "Обновить ключ";
 "Version %@ (build %@)" = "Версия %@ (сборка %@)";
-"Version, license" = "Версия, лицензия";
 "Video export" = "Экспорт видео";
 "Video over the main one" = "Видео для наложения";
 "Videos and sounds of projects: %@" = "Видео и звук проектов: %@";
@@ -546,7 +524,6 @@
 "Do not leave the app and do not lock the screen until it is done: iOS stops video work in the background." = "Не сворачивайте приложение и не блокируйте экран, пока не закончится: в фоне iOS останавливает работу с видео.";
 "Drag the window on the video with a finger; pinch to resize, turn with two fingers." = "Двигайте окошко по видео пальцем, двумя пальцами меняйте размер и поворачивайте.";
 "Font added: %@" = "Шрифт добавлен: %@";
-"Frame changed" = "Кадр изменён";
 "It could not be saved to Photos (no access?). Share it or save it to Files." = "Не удалось сохранить в «Фото» (нет доступа?). Поделитесь видео или сохраните его в «Файлы».";
 "Keys: %d. Move, resize or turn the window at any moment: a key is created by itself." = "Ключей: %d. Двигайте, меняйте размер или поворачивайте окошко в любой момент: ключ создастся сам.";
 "Normal speed" = "Обычная скорость";
@@ -557,11 +534,8 @@
 "Set a key, move further in time and move the window: it travels between the keys by itself." = "Поставьте ключ, перейдите дальше по времени и подвиньте окошко: между ключами оно поедет само.";
 "Share or save to Files" = "Поделиться или сохранить в «Файлы»";
 "Smaller file" = "Меньше файл";
-"Speed and frame" = "Скорость и кадр";
 "The video is ready" = "Видео готово";
 "This is not a TTF or OTF font" = "Это не шрифт TTF/OTF";
-"Window frame" = "Кадр окошка";
-"Window motion" = "Движение окошка";
 "Window speed" = "Скорость окошка";
 
 /* Stability, lifecycle, accessibility */
@@ -589,7 +563,7 @@
 "Lowers the music while someone speaks" = "Музыка тише, пока кто-то говорит";
 "Music during speech" = "Музыка во время речи";
 "No speech yet: create subtitles first. Without subtitles the music is not changed." = "Речи пока нет: сначала создайте субтитры. Без субтитров музыка не меняется.";
-"Quieter under speech" = "Тише под речь";
+"Quieter under speech" = "Тише под речью";
 "Speech is taken from the video subtitles and voice recordings; edit the subtitles and the music follows." = "Речь берётся из субтитров видео и записей голоса; правите субтитры — музыка подстраивается.";
 
 /* Export codecs and subtitle tracks */
@@ -625,8 +599,6 @@
 "Motion length" = "Длительность движения";
 
 /* Text titles */
-"Add a text title at the playhead" = "Добавить текст на месте курсора";
-"Add title" = "Добавить текст";
 "Animation length" = "Длительность анимации";
 "Background color" = "Цвет фона";
 "Double tap to edit the title." = "Дважды коснитесь, чтобы изменить текст.";
@@ -634,16 +606,13 @@
 "No animation" = "Без анимации";
 "Rise" = "Подъём";
 "Text" = "Текст";
-"Text titles are separate from subtitles: put any text anywhere for any time." = "Текст — отдельно от субтитров: любая надпись в любом месте кадра на любое время.";
 "Title" = "Текст";
 "Title background" = "Фон текста";
-"Title size" = "Размер текста";
 "Title text" = "Текст надписи";
 "Title: %@" = "Надпись: %@";
 
 /* Auto reframe */
-"Auto reframe 9:16" = "Авто-кадр 9:16";
-"Auto reframe works with video parts." = "Авто-кадр работает с видео, не с фото.";
+"Auto reframe works with video parts." = "Следить за лицом можно в части с видео, не с фото.";
 "Find faces" = "Найти лица";
 "Find faces again" = "Найти лица заново";
 "Find faces and follow them in 9:16" = "Найти лица и следить за ними в 9:16";
@@ -666,7 +635,7 @@
 "Freeze frame" = "Стоп-кадр";
 "Freezing the frame" = "Делаем стоп-кадр";
 "Green strip under the video where words are recognized" = "Зелёная полоса под видео там, где распознаны слова";
-"Join next" = "Слить";
+"Join next" = "Склеить";
 "Marks only show what was recognized; nothing is changed by them." = "Отметки только показывают распознанное и ничего не меняют сами.";
 "Moved and trimmed edges stick to parts, subtitles and the playhead" = "Края при перемещении и обрезке притягиваются к частям, субтитрам и курсору";
 "No subtitle at the playhead" = "На курсоре нет субтитра";
@@ -680,7 +649,7 @@
 "Sound waves" = "Волна звука";
 "Speech" = "Речь";
 "Subtitle at the playhead" = "Субтитр на курсоре";
-"There is no next subtitle to join" = "Нет следующего субтитра, чтобы слить";
+"There is no next subtitle to join" = "Нет следующего субтитра, чтобы склеить";
 "Timeline size" = "Размер таймлайна";
 "Timeline view" = "Вид таймлайна";
 "Transition" = "Переход";
@@ -689,36 +658,33 @@
 
 /* Mariko 2.0: audio */
 "%@ band" = "Полоса: %@";
-"Advanced sound" = "Звук: дополнительно";
 "Equalizer" = "Эквалайзер";
 "Equalizer and noise" = "Эквалайзер и шум";
-"Equalizer, noise, volume keys" = "Эквалайзер, шум, ключи громкости";
 "Fade in" = "Нарастание";
 "Fade in length" = "Длительность нарастания";
 "Fade out" = "Затухание";
 "Fade out length" = "Длительность затухания";
 "Fine-tune" = "Точная настройка";
-"Fine-tune ducking" = "Точная настройка приглушения";
+"Fine-tune ducking" = "Точная настройка: тише под речью";
 "Fine-tune the equalizer" = "Точная настройка эквалайзера";
 "High" = "Высокие";
 "Low" = "Низкие";
 "Mid" = "Средние";
-"Keys: %d. The volume changes smoothly between them." = "Ключей: %d. Между ними громкость меняется плавно.";
+"Keys: %d. The volume changes smoothly between them." = "Точек: %d. Между ними громкость меняется плавно.";
 "Lowers steady background noise between sounds. Strong values can cut quiet words." = "Убирает ровный фоновый шум между звуками. Сильные значения могут срезать тихие слова.";
-"No key at the playhead" = "На курсоре нет ключа";
-"No keys: the volume is the same everywhere." = "Ключей нет: громкость везде одинаковая.";
+"No key at the playhead" = "У линии нет точки";
+"No keys: the volume is the same everywhere." = "Точек нет: громкость везде одинаковая.";
 "Noise" = "Шум";
 "Noise reduction" = "Шумоподавление";
 "Noise reduction strength" = "Сила шумоподавления";
 "Of the video sound volume set in Sound. Other parts keep theirs." = "От громкости звука видео во вкладке «Звук». У других частей — своя.";
 "Part volume" = "Громкость части";
 "Put the playhead over the track" = "Поставьте курсор на дорожку";
-"Remove all keys" = "Убрать все ключи";
+
 "Speech sensitivity" = "Чувствительность к речи";
 "Video sound: advanced" = "Звук видео: дополнительно";
-"Volume %d%%" = "Громкость %d%%";
 "Volume at the playhead" = "Громкость на курсоре";
-"Volume keys" = "Ключи громкости";
+
 "Flat" = "Ровно";
 "Clear voice" = "Чистый голос";
 "Bright" = "Яркий";
@@ -749,9 +715,8 @@
 "Flash out" = "Быстрый выход";
 
 /* Mariko 2.0: picture */
-"Adjust" = "Цвет";
+"Adjust" = "Коррекция";
 "Chroma key" = "Хромакей";
-"Chroma: on" = "Хромакей: вкл.";
 "Color hue" = "Оттенок цвета";
 "Edge softness" = "Мягкость края";
 "Ellipse" = "Эллипс";
@@ -770,7 +735,6 @@
 "Stabilization" = "Стабилизация";
 "Stabilization strength" = "Сила стабилизации";
 "Stabilize" = "Стабилизация";
-"Stabilized" = "Стабилизация: вкл.";
 "Stabilize again" = "Стабилизировать заново";
 "Stabilizing" = "Стабилизируем";
 "Strength" = "Сила";
@@ -811,7 +775,6 @@
 "Pieces to cut" = "Что вырезать";
 "Quiet speech" = "Тихая речь";
 "Recognition and pause detection can be wrong: check the places you are not sure about. Cutting can be undone." = "Распознавание и поиск пауз могут ошибаться: проверьте сомнительные места. Вырезание можно отменить.";
-"Remove selected" = "Убрать выделенное";
 "Selected %d of %d · %@ s shorter" = "Выбрано %d из %d · короче на %@ с";
 "Sound check" = "Проверка звука";
 "Speech is only %d dB above the background." = "Речь всего на %d дБ громче фона.";
@@ -819,27 +782,20 @@
 "The check measures loudness only; it can be wrong about music or loud places." = "Проверка измеряет только громкость и может ошибаться на музыке или в шумных местах.";
 "The video has no sound to check" = "В видео нет звука для проверки";
 "This cannot be repaired in editing; record again if possible." = "Это не исправить монтажом; по возможности перезапишите.";
-"Transcript" = "Расшифровка";
 "Uneven loudness" = "Неровная громкость";
 
 /* UI audit */
 "Actions" = "Действия";
 "Export video" = "Экспорт видео";
-"File and recognition" = "Файл и распознавание";
 "In progress" = "Выполняется";
 "Opens the list of projects" = "Открывает список проектов";
 "Order" = "Порядок";
 "Picture" = "Картинка";
 "Project: %@" = "Проект: %@";
-"Frame: changed" = "Кадр: изменён";
-"Adjust: on" = "Цвет: вкл.";
-"Mask: on" = "Маска: вкл.";
-"9:16 faces: on" = "9:16 по лицам";
 "%d×%d · %d fps · %@" = "%d×%d · %d к/с · %@";
 "A preset fills in the settings below; you can change any of them." = "Набор заполняет настройки ниже; любую из них можно поменять.";
 "A project saves itself as soon as you add a video. Start with \"New project\"." = "Проект сохраняется сам, как только вы добавите видео. Начните с «Новый проект».";
 "About %@" = "Около %@";
-"Basic settings" = "Основное";
 "Delete «%@»?" = "Удалить «%@»?";
 "Double tap to go back to the editor" = "Дважды коснитесь, чтобы вернуться в редактор";
 "Double tap to open" = "Дважды коснитесь, чтобы открыть";
@@ -850,8 +806,6 @@
 "Parts: %d" = "Частей: %d";
 "Presets" = "Готовые наборы";
 "Preview of the saved video" = "Просмотр сохранённого видео";
-"Project actions: %@" = "Действия с проектом: %@";
-"Quality and size" = "Качество и размер";
 "Resolution" = "Разрешение";
 "The editing of this project is deleted and cannot be undone. Videos in Photos and already saved results stay." = "Монтаж этого проекта удалится, отменить это нельзя. Видео в «Фото» и уже сохранённые ролики останутся.";
 "overlays: %d" = "наложений: %d";
@@ -877,8 +831,8 @@
 "Quick check in 480p" = "Быстрая проверка в 480p";
 "Makes a small draft to watch before saving" = "Делает небольшой черновик, чтобы посмотреть перед сохранением";
 "Drag to move, use two fingers to resize and turn. The sliders below set exact values." = "Перетащите, чтобы сдвинуть; двумя пальцами меняйте размер и поворот. Точные значения задают ползунки ниже.";
-"The volume here still follows the keys that stayed in the cut-off sound." = "Громкость здесь ещё следует ключам, которые остались в отрезанном звуке.";
-"The keys stay on their sound when you cut, trim, move or speed up the part." = "Ключи остаются на своём звуке, когда вы режете, обрезаете, двигаете или ускоряете часть.";
+"The volume here still follows the keys that stayed in the cut-off sound." = "Громкость здесь ещё задают точки, которые остались в отрезанном звуке.";
+"The keys stay on their sound when you cut, trim, move or speed up the part." = "Точки остаются на своём звуке, когда вы режете, обрезаете, двигаете или ускоряете часть.";
 "The project changed after the export was interrupted. Start the export again." = "Проект изменился после прерванного экспорта. Запустите экспорт заново.";
 "The export was interrupted" = "Экспорт прервался";
 "Later" = "Позже";
@@ -924,7 +878,6 @@
 
 /* Zoom and chroma key */
 "Zoom the picture" = "Приближение";
-"Zoom: on" = "Приближение: вкл.";
 "Pinch to zoom, drag to choose the place. The slider below sets the zoom too." = "Щипком приближайте, пальцем двигайте картинку. Приближение задаёт и ползунок ниже.";
 "Put the playhead on a video part: a photo has its own motion." = "Поставьте линию на часть с видео: у фото своё движение.";
 "Zoom at the playhead" = "Приближение у линии";
@@ -955,10 +908,9 @@
 "Closer places: %d. The points can be changed." = "Приближений: %d. Точки можно изменить.";
 "The removed color" = "Убираемый цвет";
 "Remove the tint from the edges" = "Убрать отсвет с краёв";
-"A larger tolerance removes more shades. If edges of a face or clothes disappear, make it smaller." = "Чем больше допуск, тем больше оттенков убирается. Если пропадают края лица или одежды, уменьшите его.";
+"A larger tolerance removes more shades. If edges of a face or clothes disappear, make it smaller." = "Чем больше порог, тем больше оттенков убирается. Если пропадают края лица или одежды, уменьшите его.";
 "The frame could not be read" = "Не удалось прочитать кадр";
 
-"Background: on" = "Фон: вкл.";
 "Black background" = "Чёрный";
 "Blurred background" = "Размытый";
 "Color background" = "Цвет";
@@ -969,7 +921,6 @@
 "Another color" = "Другой цвет";
 "Dissolve" = "Наплыв";
 
-"A layer can also be chosen on the video or on the timeline." = "Слой можно выбрать и прямо на видео или на таймлайне.";
 "Add a picture or a GIF" = "Добавить картинку или GIF";
 "Delete this font?" = "Удалить этот шрифт?";
 "Layers" = "Слои";
@@ -977,7 +928,7 @@
 "No subtitles · create" = "Нет субтитров · создать";
 "What to put over the video" = "Что положить поверх видео";
 "Your picture" = "Своя картинка";
-"Video on top" = "Видео поверх";
+"Video on top" = "Видео";
 
 /* Modes: arrange, focus, adjust */
 "Arrange" = "Расположение";
@@ -1005,3 +956,37 @@
 "Drag the corners of the frame, or move it whole." = "Тяните углы рамки или двигайте её целиком.";
 "Drag the corners of the frame, or move it whole. Two fingers enlarge the picture." = "Тяните углы рамки или двигайте её целиком. Два пальца увеличивают картинку.";
 "%d by %d percent" = "%d на %d процентов";
+
+/* Actions of every object */
+"%@ · from %@ to %@" = "%@ · с %@ до %@";
+"Photo" = "Фото";
+"Follow the face" = "Следить за лицом";
+"Look" = "Вид";
+"Trim" = "Обрезка";
+"Processing" = "Обработка";
+"Fade in and out" = "Появление и затухание";
+"Volume points" = "Точки громкости";
+"Repeat and sound" = "Повтор и звук";
+"All text" = "Весь текст";
+"Highlight shift" = "Сдвиг подсветки";
+"Recognize again" = "Распознать заново";
+"Delete all" = "Удалить все";
+"Video and speech" = "Видео и речь";
+"Timing" = "Время";
+
+/* Layers */
+"Photo on top" = "Фото";
+"Photo over the video" = "Фото поверх видео";
+"In the project" = "В проекте";
+"No layers yet. A new one appears at the playhead." = "Слоёв пока нет. Новый слой появится у линии времени.";
+"Drag the photo on the video; pinch to resize." = "Двигайте фото по видео, щипком меняйте размер.";
+"The edges of the window can also be dragged on the timeline." = "Края окошка можно тянуть и на таймлайне.";
+
+/* Windows */
+"All" = "Все";
+"None of them" = "Ни одного";
+"Part %d" = "Часть %d";
+"Cut words: %d · %@ s" = "Вырезать слова: %d · %@ с";
+"Tap a word to select it, then another one to select everything between them. Filler words are underlined; ⏸ is a long pause." = "Коснитесь слова, чтобы выделить его, потом другого, чтобы выделить всё между ними. Слова-паразиты подчёркнуты, ⏸ — длинная пауза.";
+"Delete «%@»" = "Удалить «%@»";
+"Rename «%@»" = "Переименовать «%@»";

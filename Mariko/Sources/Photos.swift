@@ -164,6 +164,24 @@ enum PhotoImporter {
     }
 }
 
+extension OverlayItem {
+    /// A photo over the video, whole and in the middle; it can be made as long as wanted in both directions.
+    init(photo c: Clip, at pos: Double, total: Double, canvasAspect: Double) {
+        let start = min(pos, max(0, total - 0.3))
+        self.init(file: c.file, name: c.name, duration: min(PhotoImporter.defaultDuration, max(0.3, total - start)),
+                  srcDuration: PhotoImporter.sourceLength, dispW: c.dispW, dispH: c.dispH, hasAudio: false)
+        isPhoto = true
+        self.start = start
+        srcStart = PhotoImporter.sourceStart
+        // Transparent pictures keep their own outline.
+        shape = 0
+        cx = 0.5
+        cy = 0.4
+        // At most 60 % of the width and of the height of the frame.
+        scale = min(0.6, 0.6 * c.dispW / max(1, c.dispH) / max(0.1, canvasAspect))
+    }
+}
+
 extension Clip {
     /// The photo shows a piece of a motion that began before it or ends after it (a split photo).
     var continuesPhotoMotion: Bool {
@@ -174,7 +192,29 @@ extension Clip {
 
 extension Editor {
     /// Adds photos after the part under the playhead (or at the end).
-    func addPhotos(_ items: [PhotosPickerItem]) {
+    func addPhotos(_ items: [PhotosPickerItem]) { loadPhotos(items) { $0.insertParts($1) } }
+
+    /// Photos picked in Files, added like gallery photos.
+    func addPhotoFiles(_ urls: [URL]) { insertParts(copyPhotos(from: urls)) }
+
+    /// Puts photos over the video, each in a window of its own at the playhead.
+    func addPhotoOverlays(_ items: [PhotosPickerItem]) {
+        guard hasVideoForLayer() else { return }
+        loadPhotos(items) { $0.insertPhotoOverlays($1) }
+    }
+
+    func addPhotoOverlayFiles(_ urls: [URL]) {
+        guard hasVideoForLayer() else { return }
+        insertPhotoOverlays(copyPhotos(from: urls))
+    }
+
+    /// A layer needs a video under it.
+    func hasVideoForLayer() -> Bool {
+        if project.clips.isEmpty { showToast(localized("Add a video first")) }
+        return !project.clips.isEmpty
+    }
+
+    private func loadPhotos(_ items: [PhotosPickerItem], then use: @escaping @MainActor (Editor, [Clip]) -> Void) {
         guard !items.isEmpty else { return }
         pause()
         runWork(WorkProgress(title: localized("Adding photos"))) { [weak self] report in
@@ -202,13 +242,13 @@ extension Editor {
             await MainActor.run {
                 guard let self else { return }
                 if let failure { self.showToast(failure.localizedDescription) }
-                self.insertParts(added)
+                use(self, added)
             }
         }
     }
 
-    /// Photos picked in Files: copied into staging, then added like gallery photos.
-    func addPhotoFiles(_ urls: [URL]) {
+    /// Photos picked in Files, copied into the app.
+    private func copyPhotos(from urls: [URL]) -> [Clip] {
         var clips: [Clip] = []
         for url in urls {
             let ok = url.startAccessingSecurityScopedResource()
@@ -220,7 +260,17 @@ extension Editor {
                 showToast(error.localizedDescription)
             }
         }
-        insertParts(clips)
+        return clips
+    }
+
+    /// Windows with photos at the playhead, as one undo step; the last one is selected.
+    func insertPhotoOverlays(_ photos: [Clip]) {
+        guard !photos.isEmpty, !project.clips.isEmpty else { return }
+        pushUndo()
+        for c in photos { project.overlays.append(OverlayItem(photo: c, at: pos, total: total, canvasAspect: canvasAspect)) }
+        selectedOverlay = project.overlays.count - 1
+        clipsChanged()
+        showToast(localized("Drag the photo on the video; pinch to resize."))
     }
 
     /// Inserts parts after the part under the playhead (or at the end), as one undo step.

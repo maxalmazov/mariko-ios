@@ -19,7 +19,7 @@ extension Editor {
         s.anim = StickerStore.defaultAnim(key)
         project.stickers.append(s)
         selectedSticker = s.id
-        stickerTab = 0
+        isStickerLibraryOpen = false
         scheduleAutosave()
     }
 
@@ -34,8 +34,7 @@ extension Editor {
         guard let i = stickerIndex else { return }
         pushUndo()
         project.stickers.remove(at: i)
-        selectedSticker = nil
-        stickerTab = 1
+        selectedLayer = nil
         scheduleAutosave()
     }
 
@@ -68,21 +67,38 @@ struct StickerThumb: View {
     }
 }
 
-struct StickersPanel: View {
+/// The library of stickers with own pictures and GIFs; a tap puts one over the video.
+struct StickerLibrary: View {
     @ObservedObject var ed: Editor
     @State private var picking = false
     @State private var pickItem: PhotosPickerItem?
     @State private var fileImport = false
-    @State private var size: Double = 25
-    @State private var alpha: Double = 100
 
     var body: some View {
+        let packs = StickerStore.packNames.count
         VStack(alignment: .leading, spacing: 8) {
-            if let i = ed.stickerIndex {
-                Segmented(names: [localized("Settings"), localized("Library")], selected: ed.stickerTab) { ed.stickerTab = $0 }
-                if ed.stickerTab == 1 { library } else { settings(i) }
-            } else {
-                library
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(0...packs, id: \.self) { k in
+                        Chip(label: k < packs ? StickerStore.packNames[k] : localized("Mine / GIF"), selected: k == ed.stickerPack) {
+                            ed.stickerPack = k
+                        }
+                    }
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: isWide ? 128 : 64), spacing: 6)], spacing: 6) {
+                if ed.stickerPack < packs {
+                    ForEach(Array(StickerStore.pack(ed.stickerPack).enumerated()), id: \.element) { i, key in cell(key, number: i + 1) }
+                } else {
+                    PictureTile(width: 64, action: addMine) { MIcon(name: "ic_add", size: 28, tint: Theme.accent) }
+                        .accessibilityLabel(localized("Add a picture or a GIF"))
+                    ForEach(Array(StickerStore.mine().enumerated()), id: \.element) { i, key in cell(key, number: i + 1) }
+                }
+            }
+            .padding(.vertical, 4)
+            if ed.stickerPack == packs {
+                MText(localized("Tap \"+\": add your own picture (PNG, WebP, JPG) or an animated GIF from the gallery or files. They are kept in the app and work offline."),
+                      size: TextSize.secondary, color: Theme.text2)
             }
         }
         .photosPicker(isPresented: $picking, selection: $pickItem, matching: .images)
@@ -103,8 +119,19 @@ struct StickersPanel: View {
         .fileImporter(isPresented: $fileImport, allowedContentTypes: [.image]) { r in
             if case .success(let url) = r { addPicture(from: url) }
         }
-        .onAppear(perform: sync)
-        .onChange(of: ed.selectedSticker) { _, _ in sync() }
+    }
+
+    /// Captions are twice as wide as other stickers.
+    private var isWide: Bool { StickerStore.isWide(pack: ed.stickerPack) }
+
+    private func cell(_ key: String, number: Int) -> some View {
+        // A caption among other stickers has a tile of their size.
+        let wide = isWide && key.hasPrefix("t:")
+        return PictureTile(width: wide ? 128 : 64) { ed.addSticker(key) } content: {
+            StickerThumb(key: key, size: wide ? 120 : 56).padding(4)
+        }
+        .accessibilityLabel(localized("Sticker %d", number))
+        .accessibilityIdentifier("sticker")
     }
 
     private func addPicture(from url: URL) {
@@ -117,51 +144,6 @@ struct StickersPanel: View {
             ed.addSticker(key)
         } catch {
             ed.showToast(localized("The picture could not be added: %@", error.localizedDescription))
-        }
-    }
-
-    private func sync() {
-        guard let i = ed.stickerIndex else { return }
-        size = ed.project.stickers[i].scale * 100
-        alpha = ed.project.stickers[i].alpha * 100
-    }
-
-    private var library: some View {
-        let packs = StickerStore.packNames.count
-        return VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(0...packs, id: \.self) { k in
-                        Chip(label: k < packs ? StickerStore.packNames[k] : localized("Mine / GIF"), selected: k == ed.stickerPack) {
-                            ed.stickerPack = k
-                        }
-                    }
-                }
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 6) {
-                    if ed.stickerPack < packs {
-                        ForEach(StickerStore.pack(ed.stickerPack), id: \.self) { key in cell(key) }
-                    } else {
-                        PictureTile(width: 64, action: addMine) { MIcon(name: "ic_add", size: 28, tint: Theme.accent) }
-                            .accessibilityLabel(localized("Add a picture or a GIF"))
-                        ForEach(StickerStore.mine(), id: \.self) { key in cell(key) }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            if ed.stickerPack == packs {
-                MText(localized("Tap \"+\": add your own picture (PNG, WebP, JPG) or an animated GIF from the gallery or files. They are kept in the app and work offline."),
-                      size: TextSize.secondary, color: Theme.text2)
-            }
-            MText(localized("Tap a sticker to put it in the frame. Then \"Settings\" opens."), size: TextSize.secondary, color: Theme.text2)
-        }
-    }
-
-    private func cell(_ key: String) -> some View {
-        let wide = key.hasPrefix("t:")
-        return PictureTile(width: wide ? 128 : 64) { ed.addSticker(key) } content: {
-            StickerThumb(key: key, size: wide ? 120 : 56).padding(4)
         }
     }
 
@@ -182,89 +164,136 @@ struct StickersPanel: View {
             },
         ])
     }
+}
 
-    @ViewBuilder private func settings(_ i: Int) -> some View {
-        let st = ed.project.stickers[i]
-        HStack(spacing: 12) {
-            StickerThumb(key: st.key, size: 64).frame(width: 64, height: 64)
-            VStack(alignment: .leading, spacing: 2) {
-                MText(StickerStore.kind(st.key), size: TextSize.panelTitle, bold: true)
-                MText(localized("On the video from %@ to %@", TimeFmt.precise(st.start), TimeFmt.precise(st.end)), size: TextSize.secondary, color: Theme.text2)
+/// The selected sticker with its actions.
+struct StickerPanel: View {
+    @ObservedObject var ed: Editor
+
+    var body: some View {
+        if let i = ed.stickerIndex {
+            let st = ed.project.stickers[i]
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    StickerThumb(key: st.key, size: 40).frame(width: 40, height: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        MText(StickerStore.kind(st.key), size: TextSize.secondary, color: Theme.text2)
+                        MText(localized("On the video from %@ to %@", TimeFmt.precise(st.start), TimeFmt.precise(st.end)), size: TextSize.secondary, color: Theme.text2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                ObjectActions(kind: .sticker) { tile($0, st) }
+                if StickerStore.isAnimated(st.key) {
+                    MText(st.key.hasPrefix("a:") ? localized("The animation is built in and loops while the sticker is visible.")
+                          : localized("The GIF loops while the sticker is visible."), size: TextSize.secondary, color: Theme.text2)
+                }
             }
-            Spacer(minLength: 0)
         }
-        .card(padding: 10)
-        ContextBar(title: StickerStore.kind(st.key), actions: [
-            ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
+    }
+
+    private func tile(_ action: ObjectAction, _ st: Sticker) -> ContextAction {
+        switch action {
+        case .duplicate: return action.tile { ed.duplicateSticker() }
+        case .look: return action.tile { ed.open(.stickerLook) }
+        case .delete: return action.tile { ed.deleteSticker() }
+        case .motion: return action.tile(isOn: !st.keys.isEmpty) { ed.open(.stickerMotion) }
+        case .start:
+            return action.tile {
                 ed.updateSticker { s in
                     let len = s.end - s.start
                     s.start = ed.pos
                     s.end = max(s.end, ed.pos + 0.3)
                     if s.end - s.start < 0.3 { s.end = s.start + len }
                 }
-            },
-            ContextAction(id: "end", icon: "ic_forward", label: localized("End here")) {
+            }
+        case .end:
+            return action.tile {
                 if ed.pos <= st.start + 0.2 {
                     ed.showToast(localized("Put the playhead to the right of the sticker start"))
                 } else {
                     ed.updateSticker { $0.end = ed.pos }
                 }
-            },
-            ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateSticker() },
-            ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteSticker() },
-        ])
-        if !StickerStore.isAnimated(st.key) {
-            ListRow(icon: "ic_sticker", title: localized("Animation"),
-                    subtitle: StickerStore.animNames.indices.contains(st.anim) ? StickerStore.animNames[st.anim] : "", trailing: "ic_forward") {
-                ed.sheet = ActionSheetContent(title: localized("Sticker animation"), actions: StickerStore.animNames.indices.map { k in
-                    SheetAction(icon: "ic_sticker", title: StickerStore.animNames[k], selected: k == ed.stickerIndex.map { ed.project.stickers[$0].anim }, keepsOpen: true) {
-                        ed.updateSticker { $0.anim = k }
-                    }
-                })
             }
-        } else {
-            MText(st.key.hasPrefix("a:") ? localized("The animation is built in and loops while the sticker is visible.")
-                  : localized("The GIF loops while the sticker is visible."), size: TextSize.secondary, color: Theme.text2)
+        default:
+            assertionFailure("\(action) does not belong to a sticker")
+            return action.tile(isEnabled: false) {}
         }
-        SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
-            ed.updateSticker { s in
-                s.scale = size / 100
-                if !s.keys.isEmpty { s.setKey(ed.pos - s.start) }
-            }
-        }
-        SliderRow(title: localized("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
-            ed.updateSticker { s in
-                s.alpha = alpha / 100
-                if !s.keys.isEmpty { s.setKey(ed.pos - s.start) }
-            }
-        }
-        motion(st)
     }
+}
 
-    @ViewBuilder private func motion(_ st: Sticker) -> some View {
-        let tl = ed.pos - st.start
-        let inside = ed.pos >= st.start && ed.pos < st.end
-        SectionLabel(text: localized("Motion"))
-        MotionKeyTiles(hasKey: st.hasKey(near: tl), hasMotion: !st.keys.isEmpty) {
-            if !inside {
-                ed.showToast(localized("Put the playhead where the sticker is visible"))
-            } else {
-                ed.updateSticker { s in
-                    s.applyEval(tl)
-                    s.setKey(tl)
+/// Size, opacity and animation of the selected sticker.
+struct StickerLookControls: View {
+    @ObservedObject var ed: Editor
+    @State private var size: Double = 25
+    @State private var alpha: Double = 100
+
+    var body: some View {
+        if let i = ed.stickerIndex {
+            let st = ed.project.stickers[i]
+            VStack(alignment: .leading, spacing: 8) {
+                SliderRow(title: localized("Size"), range: 4...100, value: $size, format: { "\(Int($0))%" }) {
+                    change { $0.scale = size / 100 }
+                }
+                SliderRow(title: localized("Opacity"), range: 10...100, value: $alpha, format: { "\(Int($0))%" }) {
+                    change { $0.alpha = alpha / 100 }
+                }
+                if !StickerStore.isAnimated(st.key) {
+                    MText(localized("Animation"), size: TextSize.secondary, color: Theme.text2)
+                    FlowLayout(spacing: 8) {
+                        ForEach(StickerStore.animNames.indices, id: \.self) { k in
+                            Chip(label: StickerStore.animNames[k], selected: k == st.anim) { ed.updateSticker { $0.anim = k } }
+                        }
+                    }
                 }
             }
-        } onRemove: {
-            ed.updateSticker { $0.removeKey(near: tl) }
-        } onClear: {
-            ed.updateSticker { $0.keys.removeAll() }
+            .onAppear { sync(st) }
+            .onChange(of: st) { _, now in sync(now) }
         }
-        MText(st.keys.isEmpty
-              ? localized("Set a key in one place, move further in time, move the sticker: a second key appears, and the sticker travels between them by itself.")
-              : localized("Keys: %d. Move, resize or change opacity at any moment: a key is created by itself.", st.keys.count),
-              size: TextSize.caption, color: Theme.text2)
-        MText(localized("Ready-made motions"), size: TextSize.secondary, color: Theme.text2).padding(.top, 4)
-        MotionPresetTiles { ed.motionPreset($0) }
+    }
+
+    private func sync(_ st: Sticker) {
+        size = st.scale * 100
+        alpha = st.alpha * 100
+    }
+
+    private func change(_ apply: @escaping (inout Sticker) -> Void) {
+        ed.updateSticker { s in
+            apply(&s)
+            if !s.keys.isEmpty { s.setKey(ed.pos - s.start) }
+        }
+    }
+}
+
+struct StickerMotionControls: View {
+    @ObservedObject var ed: Editor
+
+    var body: some View {
+        if let i = ed.stickerIndex {
+            let st = ed.project.stickers[i], tl = ed.pos - st.start
+            let inside = ed.pos >= st.start && ed.pos < st.end
+            VStack(alignment: .leading, spacing: 8) {
+                MotionKeyTiles(hasKey: st.hasKey(near: tl), hasMotion: !st.keys.isEmpty) {
+                    if !inside {
+                        ed.showToast(localized("Put the playhead where the sticker is visible"))
+                    } else {
+                        ed.updateSticker { s in
+                            s.applyEval(tl)
+                            s.setKey(tl)
+                        }
+                    }
+                } onRemove: {
+                    ed.updateSticker { $0.removeKey(near: tl) }
+                } onClear: {
+                    ed.updateSticker { $0.keys.removeAll() }
+                }
+                MText(st.keys.isEmpty
+                      ? localized("Set a key in one place, move further in time, move the sticker: a second key appears, and the sticker travels between them by itself.")
+                      : localized("Keys: %d. Move, resize or change opacity at any moment: a key is created by itself.", st.keys.count),
+                      size: TextSize.caption, color: Theme.text2)
+                SectionLabel(text: localized("Ready-made motions"))
+                MotionPresetTiles { ed.motionPreset($0) }
+            }
+        }
     }
 }
 
@@ -313,7 +342,7 @@ struct StickerOverlay: View {
     }
 
     private func isMarked(_ s: Sticker) -> Bool {
-        ed.focus == nil ? ed.panel == .stickers && ed.selectedSticker == s.id : ed.arranged == .sticker(s.id)
+        ed.focus == nil ? ed.isOpen(.sticker(s.id)) : ed.arranged == .sticker(s.id)
     }
 
     @ViewBuilder private func item(_ i: Int) -> some View {
@@ -338,9 +367,7 @@ struct StickerOverlay: View {
                     .updating($isTouching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
-                    ed.selectedSticker = s.id
-                    ed.stickerTab = 0
-                    ed.selectOnVideo(.stickers)
+                    ed.selectOnVideo(.sticker(s.id))
                 }
                 .position(x: px, y: py)
         }
@@ -361,8 +388,7 @@ struct StickerOverlay: View {
         guard start == nil, pinch == nil, turn == nil else { return }
         ed.pause()
         ed.pushUndo()
-        ed.selectedSticker = s.id
-        ed.setMoving(true)
+        ed.setMoving(true, .sticker(s.id))
     }
 
     private func finish() {

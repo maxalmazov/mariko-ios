@@ -228,7 +228,7 @@ extension Editor {
         guard let i = titleIndex else { return }
         pushUndo()
         project.titles.remove(at: i)
-        selectedTitle = nil
+        selectedLayer = nil
         scheduleAutosave()
     }
 
@@ -324,7 +324,7 @@ struct TitleOverlay: View {
         let editing = editedID == title.id
         if let r = TitleImages.render(drawn(title, editing: editing), canvas: canvas) {
             let look = TitleAnimation.look(title, at: t - title.start)
-            let selected = ed.focus == nil ? ed.selectedTitle == title.id && (ed.panel == .titles || editing) : ed.arranged == .title(title.id)
+            let selected = ed.focus == nil ? ed.isOpen(.title(title.id)) || editing : ed.arranged == .title(title.id)
             let rest = editing && liveZoom != nil ? (liveZoom ?? 1) / max(0.01, zoomStart ?? 1) : 1
             Image(decorative: r.image, scale: scale)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
@@ -338,12 +338,11 @@ struct TitleOverlay: View {
                 .padding(28)
                 .contentShape(Rectangle())
                 // Before its animation has shown it, a title must not catch the finger meant for a sticker under it.
-                .allowsHitTesting(look.alpha > 0.05 || ed.panel == .titles || editing)
+                .allowsHitTesting(look.alpha > 0.05 || ed.isOpen(.title(title.id)) || editing)
                 .gesture(drag(original).simultaneously(with: resize(original)).updating($touching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
-                    ed.selectedTitle = title.id
-                    ed.selectOnVideo(.titles)
+                    ed.selectOnVideo(.title(title.id))
                 }
                 .accessibilityElement()
                 .accessibilityLabel(localized("Title: %@", title.text))
@@ -371,8 +370,7 @@ struct TitleOverlay: View {
     private func begin(_ title: TextTitle) {
         guard editedID != title.id else { return }
         ed.pause()
-        ed.setMoving(true)
-        if ed.selectedTitle != title.id { ed.selectedTitle = title.id }
+        ed.setMoving(true, .title(title.id))
         editedID = title.id
     }
 
@@ -441,41 +439,22 @@ struct TitleOverlay: View {
 
 // MARK: - Panel
 
-struct TitlesPanel: View {
+/// The selected title: its text first, right above the keyboard while typing, then its actions.
+struct TitlePanel: View {
     @ObservedObject var ed: Editor
     @State private var text = ""
-    @State private var box: Double = 0
-    @State private var animLength: Double = 0.4
     @FocusState private var editing: Bool
     /// The undo step of this typing is already there.
     @State private var typed = false
 
-    private static let colors: [UInt32] = [0xFFFFFFFF, 0xFF000000, 0xFFFFE600, 0xFFFF4D4D, 0xFF4DA3FF, 0xFF3DDC84, 0xFFE9449F, 0xFFFF8A1F]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let i = ed.titleIndex {
-                // The text field comes first, so it is right above the keyboard while typing.
+                let t = ed.project.titles[i]
                 textField
-                ContextBar(title: ed.project.titles[i].text, actions: [
-                    ContextAction(id: "start", icon: "ic_back", label: localized("Start here")) {
-                        let p = ed.pos
-                        ed.updateTitle { if p < $0.end - 0.2 { $0.start = p } }
-                    },
-                    ContextAction(id: "end", icon: "ic_forward", label: localized("End here")) {
-                        let p = ed.pos
-                        ed.updateTitle { if p > $0.start + 0.2 { $0.end = p } }
-                    },
-                    ContextAction(id: "duplicate", icon: "ic_overlay", label: localized("Duplicate")) { ed.duplicateTitle() },
-                    ContextAction(id: "delete", icon: "ic_delete", label: localized("Delete"), danger: true) { ed.deleteTitle() },
-                ])
-                settings(ed.project.titles[i])
-            } else {
-                MText(localized("Text titles are separate from subtitles: put any text anywhere for any time."), size: TextSize.secondary, color: Theme.text2)
-            }
-            HStack(spacing: 8) {
-                SecondaryButton(icon: "ic_add", label: localized("Add title")) { ed.addTitle() }
-                    .accessibilityLabel(localized("Add a text title at the playhead"))
+                ObjectActions(kind: .title) { tile($0, t) }
+                MText(localized("On the video from %@ to %@", TimeFmt.precise(t.start), TimeFmt.precise(t.end)), size: TextSize.secondary, color: Theme.text2)
+                MText(localized("Drag the title on the video to move it, pinch to resize, turn with two fingers."), size: TextSize.secondary, color: Theme.text2)
             }
         }
         .onAppear(perform: sync)
@@ -497,12 +476,32 @@ struct TitlesPanel: View {
         }
     }
 
+    private func tile(_ action: ObjectAction, _ t: TextTitle) -> ContextAction {
+        switch action {
+        case .text: return action.tile { ed.open(.titleText) }
+        case .duplicate: return action.tile { ed.duplicateTitle() }
+        case .delete: return action.tile { ed.deleteTitle() }
+        case .look: return action.tile { ed.open(.titleLook) }
+        case .appear: return action.tile { ed.open(.titleAppear) }
+        case .start:
+            return action.tile {
+                let p = ed.pos
+                ed.updateTitle { if p < $0.end - 0.2 { $0.start = p } }
+            }
+        case .end:
+            return action.tile {
+                let p = ed.pos
+                ed.updateTitle { if p > $0.start + 0.2 { $0.end = p } }
+            }
+        default:
+            assertionFailure("\(action) does not belong to a title")
+            return action.tile(isEnabled: false) {}
+        }
+    }
+
     private func sync() {
         guard let i = ed.titleIndex else { return }
-        let t = ed.project.titles[i]
-        text = t.text
-        box = t.style.boxOpacity
-        animLength = t.animDuration
+        text = ed.project.titles[i].text
     }
 
     private func commitText() {
@@ -511,7 +510,6 @@ struct TitlesPanel: View {
         ed.updateTitle { $0.text = value }
     }
 
-    @ViewBuilder
     /// Typing shows on the video at once; the whole edit is one undo step.
     private var textField: some View {
         TextField(localized("Title text"), text: $text, axis: .vertical)
@@ -526,66 +524,101 @@ struct TitlesPanel: View {
             }
             .accessibilityLabel(localized("Title text"))
     }
+}
 
-    @ViewBuilder
-    private func settings(_ t: TextTitle) -> some View {
-        MText(TimeFmt.clock(t.start) + " – " + TimeFmt.clock(t.end), size: TextSize.secondary, color: Theme.text2)
-        MText(localized("Font"), size: TextSize.secondary, color: Theme.text2)
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Presets.fonts.indices, id: \.self) { k in
-                    let f = Presets.fonts[k]
-                    Chip(label: localized(f.0), selected: t.style.family == f.1) { ed.updateTitle { $0.style.family = f.1 } }
+/// Font and size of the selected title.
+struct TitleTextControls: View {
+    @ObservedObject var ed: Editor
+
+    var body: some View {
+        if let i = ed.titleIndex {
+            let t = ed.project.titles[i]
+            VStack(alignment: .leading, spacing: 8) {
+                ChipRow {
+                    ForEach(Presets.fonts.indices, id: \.self) { k in
+                        let f = Presets.fonts[k]
+                        Chip(label: localized(f.0), selected: t.style.family == f.1) { ed.updateTitle { $0.style.family = f.1 } }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Chip(label: localized("Bold"), selected: t.style.bold) { ed.updateTitle { $0.style.bold.toggle() } }
+                    Chip(label: localized("Italic"), selected: t.style.italic) { ed.updateTitle { $0.style.italic.toggle() } }
+                }
+                // The slider ends where the text stops fitting the frame: further numbers would not change it.
+                let largest = max(2.1, ed.largestSize(of: t))
+                FineSliderRow(title: localized("Size"), range: 2...largest, step: 0.1, value: min(t.style.sizePct, largest),
+                              onBegin: { ed.pushUndo() },
+                              onChange: { v in ed.updateTitle(undo: false) { $0.style.sizePct = v } },
+                              onStep: { v in ed.updateTitle { $0.style.sizePct = v } })
+                // Scale enlarges the laid-out text without changing its line breaks, like two fingers on the video.
+                FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: t.style.scale * 100,
+                              format: { TimeFmt.decimal($0, places: 0) + "%" },
+                              onBegin: { ed.pushUndo() },
+                              onChange: { v in ed.updateTitle(undo: false) { $0.style.scale = v / 100 } },
+                              onStep: { v in ed.updateTitle { $0.style.scale = v / 100 } })
+            }
+        }
+    }
+}
+
+/// Color, outline and background of the selected title.
+struct TitleLookControls: View {
+    @ObservedObject var ed: Editor
+    @State private var box: Double = 0
+
+    private static let colors: [UInt32] = [0xFFFFFFFF, 0xFF000000, 0xFFFFE600, 0xFFFF4D4D, 0xFF4DA3FF, 0xFF3DDC84, 0xFFE9449F, 0xFFFF8A1F]
+
+    var body: some View {
+        if let i = ed.titleIndex {
+            let t = ed.project.titles[i]
+            VStack(alignment: .leading, spacing: 8) {
+                MText(localized("Text color"), size: TextSize.secondary, color: Theme.text2)
+                colorRow(selected: t.style.textColor, label: localized("Text color")) { c in ed.updateTitle { $0.style.textColor = c } }
+                Chip(label: localized("Outline"), selected: t.style.outline) { ed.updateTitle { $0.style.outline.toggle() } }
+                SliderRow(title: localized("Background"), range: 0...100, step: 5, value: $box, format: { "\(Int($0))%" }) {
+                    let v = box
+                    ed.updateTitle { $0.style.boxOpacity = v }
+                }
+                .accessibilityLabel(localized("Title background"))
+                if t.style.boxOpacity > 0 {
+                    colorRow(selected: t.style.boxColor, label: localized("Background color")) { c in ed.updateTitle { $0.style.boxColor = c } }
                 }
             }
+            .onAppear { box = t.style.boxOpacity }
+            .onChange(of: t.style.boxOpacity) { _, now in box = now }
         }
-        // The slider ends where the text stops fitting the frame: further numbers would not change it.
-        let largest = max(2.1, ed.largestSize(of: t))
-        FineSliderRow(title: localized("Size"), range: 2...largest, step: 0.1, value: min(t.style.sizePct, largest),
-                      onBegin: { ed.pushUndo() },
-                      onChange: { v in ed.updateTitle(undo: false) { $0.style.sizePct = v } },
-                      onStep: { v in ed.updateTitle { $0.style.sizePct = v } })
-        // Scale enlarges the laid-out text without changing its line breaks, like two fingers on the video.
-        FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: t.style.scale * 100,
-                      format: { TimeFmt.decimal($0, places: 0) + "%" },
-                      onBegin: { ed.pushUndo() },
-                      onChange: { v in ed.updateTitle(undo: false) { $0.style.scale = v / 100 } },
-                      onStep: { v in ed.updateTitle { $0.style.scale = v / 100 } })
-        MText(localized("Color"), size: TextSize.secondary, color: Theme.text2)
-        colorRow(selected: t.style.textColor, label: localized("Text color")) { c in ed.updateTitle { $0.style.textColor = c } }
-        HStack(spacing: 8) {
-            Chip(label: localized("Outline"), selected: t.style.outline) { ed.updateTitle { $0.style.outline.toggle() } }
-            Chip(label: localized("Bold"), selected: t.style.bold) { ed.updateTitle { $0.style.bold.toggle() } }
-            Chip(label: localized("Italic"), selected: t.style.italic) { ed.updateTitle { $0.style.italic.toggle() } }
-        }
-        SliderRow(title: localized("Background"), range: 0...100, step: 5, value: $box, format: { "\(Int($0))%" }) {
-            let v = box
-            ed.updateTitle { $0.style.boxOpacity = v }
-        }
-        .accessibilityLabel(localized("Title background"))
-        if t.style.boxOpacity > 0 {
-            colorRow(selected: t.style.boxColor, label: localized("Background color")) { c in ed.updateTitle { $0.style.boxColor = c } }
-        }
-        MText(localized("Animation"), size: TextSize.secondary, color: Theme.text2)
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(TitleAnimation.names.indices, id: \.self) { k in
-                    Chip(label: localized(TitleAnimation.names[k]), selected: t.anim == k) { ed.updateTitle { $0.anim = k } }
-                }
-            }
-        }
-        if t.anim != 0 {
-            SliderRow(title: localized("Animation length"), range: 0.1...2, step: 0.1, value: $animLength,
-                      format: { localized("%@ s", TimeFmt.decimal($0)) }) {
-                let v = animLength
-                ed.updateTitle { $0.animDuration = v }
-            }
-            .accessibilityLabel(localized("Animation length"))
-        }
-        MText(localized("Drag the title on the video to move it, pinch to resize, turn with two fingers."), size: TextSize.secondary, color: Theme.text2)
     }
 
     private func colorRow(selected: UInt32, label: String, _ pick: @escaping (UInt32) -> Void) -> some View {
         Swatches(colors: Self.colors, selected: selected, allowsCustom: false, onPick: pick).accessibilityElement(children: .contain).accessibilityLabel(label)
+    }
+}
+
+/// How the selected title appears and leaves.
+struct TitleAppearanceControls: View {
+    @ObservedObject var ed: Editor
+    @State private var length: Double = 0.4
+
+    var body: some View {
+        if let i = ed.titleIndex {
+            let t = ed.project.titles[i]
+            VStack(alignment: .leading, spacing: 8) {
+                FlowLayout(spacing: 8) {
+                    ForEach(TitleAnimation.names.indices, id: \.self) { k in
+                        Chip(label: localized(TitleAnimation.names[k]), selected: t.anim == k) { ed.updateTitle { $0.anim = k } }
+                    }
+                }
+                if t.anim != 0 {
+                    SliderRow(title: localized("Animation length"), range: 0.1...2, step: 0.1, value: $length,
+                              format: { localized("%@ s", TimeFmt.decimal($0)) }) {
+                        let v = length
+                        ed.updateTitle { $0.animDuration = v }
+                    }
+                    .accessibilityLabel(localized("Animation length"))
+                }
+            }
+            .onAppear { length = t.animDuration }
+            .onChange(of: t.animDuration) { _, now in length = now }
+        }
     }
 }

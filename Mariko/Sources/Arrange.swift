@@ -52,9 +52,7 @@ extension Editor {
 
     private var openPanelLayer: LayerRef? {
         switch panel {
-        case .titles: return selectedTitle.map { .title($0) }
-        case .stickers: return selectedSticker.map { .sticker($0) }
-        case .overlay: return selectedOverlay.map { .window($0) }
+        case .layers: return openLayer
         case .captions, .style: return .subtitle
         default: return nil
         }
@@ -100,14 +98,7 @@ extension Editor {
     /// Chooses an object in "Arrange"; the panel under it will show the same one.
     func arrange(_ layer: LayerRef?) {
         arranged = layer
-        switch layer {
-        case .title(let id): selectedTitle = id
-        case .sticker(let id):
-            selectedSticker = id
-            stickerTab = 0
-        case .window(let i): selectedOverlay = i
-        case .subtitle, nil: break
-        }
+        if let layer, layer != .subtitle { selectedLayer = layer }
     }
 
     /// What the bar of "Arrange" says about the chosen object.
@@ -116,7 +107,7 @@ extension Editor {
         case .subtitle: return localized("Subtitle") + (shownSubtitle.map { ": " + $0.text } ?? "")
         case .title(let id): return project.titles.first { $0.id == id }.map { localized("Text") + ": " + $0.text }
         case .sticker(let id): return project.stickers.first { $0.id == id }.map { StickerStore.kind($0.key) }
-        case .window(let i): return project.overlays.indices.contains(i) ? localized("Window %d", i + 1) : nil
+        case .window(let i): return project.overlays.indices.contains(i) ? windowName(i) : nil
         case nil: return nil
         }
     }

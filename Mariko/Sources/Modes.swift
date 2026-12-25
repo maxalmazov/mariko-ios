@@ -11,20 +11,38 @@ enum AdjustTool: Equatable {
     case chroma(Int)
     case backdrop, stabilize, reframe, volume, speedCurve
     case videoProcessing, videoSound
-    case trackProcessing(Int), trackSound(Int)
+    case trackVolume(Int), trackProcessing(Int), trackFades(Int), trackPoints(Int), trackDucking(Int), trackPlayback(Int), trackSubtitles(Int)
+    /// Length, fit and motion of a photo part.
+    case photo
+    case windowLook(Int), windowMotion(Int), windowTrim(Int), windowFilters(Int), windowVolume(Int)
+    case stickerLook, stickerMotion
+    case titleText, titleLook, titleAppear
 
     var title: String {
         switch self {
-        case .color: return localized("Color")
+        case .color: return localized("Adjust")
         case .chroma: return localized("Chroma key")
         case .backdrop: return localized("Background")
         case .stabilize: return localized("Stabilization")
-        case .reframe: return localized("Auto reframe 9:16")
+        case .reframe: return localized("Follow the face")
         case .volume: return localized("Part volume")
         case .speedCurve: return localized("Speed curve")
-        case .videoProcessing, .trackProcessing: return localized("Sound processing")
+        case .videoProcessing: return localized("Sound processing")
+        case .trackProcessing: return ObjectAction.processing.name
+        case .trackVolume, .windowVolume: return ObjectAction.volume.name
+        case .trackFades: return ObjectAction.fades.name
+        case .trackPoints: return ObjectAction.points.name
+        case .trackDucking: return ObjectAction.duck.name
+        case .trackPlayback: return ObjectAction.playback.name
+        case .trackSubtitles: return ObjectAction.trackSubtitles.name
+        case .photo: return ObjectAction.photo.name
+        case .windowLook, .stickerLook, .titleLook: return ObjectAction.look.name
+        case .windowMotion, .stickerMotion: return ObjectAction.motion.name
+        case .windowTrim: return ObjectAction.trim.name
+        case .windowFilters: return ObjectAction.filters.name
+        case .titleText: return ObjectAction.text.name
+        case .titleAppear: return ObjectAction.appear.name
         case .videoSound: return localized("Video sound: advanced")
-        case .trackSound: return localized("Advanced sound")
         }
     }
 
@@ -44,7 +62,10 @@ enum AdjustTool: Equatable {
         case .backdrop:
             guard let clip, p.clips.indices.contains(clip), p.backdrop(of: p.clips[clip]).kind != .black else { return nil }
             p.clips[clip].backdrop = Backdrop()
-        case .stabilize, .reframe, .volume, .speedCurve, .videoProcessing, .videoSound, .trackProcessing, .trackSound:
+        case .windowFilters(let i):
+            guard p.overlays.indices.contains(i), p.overlays[i].filter != 0 else { return nil }
+            p.overlays[i].filter = 0
+        default:
             return nil
         }
         return p
@@ -200,12 +221,29 @@ extension Editor {
     // MARK: Panel
 
     /// Opens the panel of an object touched on the video. It stays folded: the object is going to be moved, and the video must be large.
-    func selectOnVideo(_ target: Panel) {
-        guard panel != target else { return }
+    func selectOnVideo(_ layer: LayerRef) {
+        let target = layer == .subtitle ? Panel.captions : .layers
+        let wasOpen = panel == target && (layer == .subtitle || openLayer != nil)
         withAnimation(ModeMotion.change) {
-            panel = target
-            isPanelFolded = true
+            if layer != .subtitle { select(layer) }
+            if panel != target { panel = target }
+            if !wasOpen { isPanelFolded = true }
         }
+    }
+
+    /// Opens a layer chosen on the timeline or in the list, at the normal height of the panel.
+    func openLayer(_ layer: LayerRef) {
+        select(layer)
+        openPanel(.layers)
+    }
+
+    /// Selects a layer, or nothing: then the page of layers shows the list.
+    func select(_ layer: LayerRef?) {
+        guard selectedLayer != layer || isStickerLibraryOpen else { return }
+        // The open tool belonged to the previous one.
+        if adjust != nil { closeAdjust(.keep) }
+        isStickerLibraryOpen = false
+        selectedLayer = layer
     }
 
     /// Opens a panel at its normal height: something was chosen on the timeline or in a list.
@@ -221,9 +259,18 @@ extension Editor {
     }
 
     /// Fades everything but the video while an object is moved with a finger.
-    func setMoving(_ moving: Bool) {
+    /// - Parameter layer: The object. It becomes the selected one: at once when the page of layers is closed, otherwise when the
+    ///   finger is lifted, because the page and the timeline change with the selection and the video would jump under the finger.
+    func setMoving(_ moving: Bool, _ layer: LayerRef? = nil) {
         let now: HeldControl? = moving ? .object : nil
         if held != now { held = now }
+        if moving {
+            movedLayer = layer
+            if panel != .layers, focus == nil, let layer { selectedLayer = layer }
+        } else if let moved = movedLayer {
+            movedLayer = nil
+            if focus == nil { select(moved) }
+        }
     }
 }
 

@@ -75,6 +75,9 @@ enum StickerStore {
         return p
     }
 
+    /// Whether the pack consists of captions. The own pictures come after the last pack and are never wide.
+    static func isWide(pack i: Int) -> Bool { data.packs.indices.contains(i) && pack(i).first?.hasPrefix("t:") == true }
+
     static var animNames: [String] { data.animNames }
 
     static let dir: URL = {

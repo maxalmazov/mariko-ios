@@ -140,26 +140,36 @@ struct NoiseControl: View {
     }
 }
 
-/// Advanced sound of a track: equalizer, noise reduction, volume keys.
-struct TrackSoundControls: View {
+/// Processing of a track: a ready-made kind, the equalizer and noise reduction.
+struct TrackProcessingControls: View {
     @ObservedObject var ed: Editor
     let index: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if ed.project.audios.indices.contains(index) {
-                let a = ed.project.audios[index]
+        if let a = ed.project.audios[safe: index] {
+            VStack(alignment: .leading, spacing: 10) {
+                SoundProcessingChoices(current: a.fx) { k in ed.updateTrack(index) { $0.fx = k } }
                 SectionLabel(text: localized("Equalizer"))
                 EQControls(eq: a.eq) { e in ed.updateTrack(index) { $0.eq = e } }
                 SectionLabel(text: localized("Noise"))
                 NoiseControl(value: a.noiseReduction) { v in ed.updateTrack(index) { $0.noiseReduction = v } }
-                VolumeKeyControls(count: a.volumeKeys.filter { $0.t >= -0.001 && $0.t <= a.duration + 0.001 }.count,
-                                  isActive: !a.volumeKeys.isEmpty,
-                                  current: AudioEnvelope.keyGain(a.volumeKeys, at: ed.pos - a.start),
-                                  onSet: { ed.setVolumeKey(track: index, pct: $0) },
-                                  onRemove: { ed.removeVolumeKey(track: index) },
-                                  onClear: { ed.updateTrack(index) { $0.volumeKeys.removeAll() } })
             }
+        }
+    }
+}
+
+struct TrackPointControls: View {
+    @ObservedObject var ed: Editor
+    let index: Int
+
+    var body: some View {
+        if let a = ed.project.audios[safe: index] {
+            VolumeKeyControls(count: a.volumeKeys.filter { $0.t >= -0.001 && $0.t <= a.duration + 0.001 }.count,
+                              isActive: !a.volumeKeys.isEmpty,
+                              current: AudioEnvelope.keyGain(a.volumeKeys, at: ed.pos - a.start),
+                              onSet: { ed.setVolumeKey(track: index, pct: $0) },
+                              onRemove: { ed.removeVolumeKey(track: index) },
+                              onClear: { ed.updateTrack(index) { $0.volumeKeys.removeAll() } })
         }
     }
 }
