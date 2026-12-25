@@ -48,6 +48,7 @@ Mariko for iOS is a port of the Android app (`maxalmazov/mariko`) with the same 
 - Long videos: sound is read in 5-minute blocks for recognition and as a stream for pause detection, so memory stays small.
 - `Settings.swift`: settings by section (recognition, export, appearance, subtitle style, memory, about, license) and the user guide (`Resources/guide_ru.json`).
 - `Editor.swift`, `EditorView.swift`, `TimelineView.swift`, `Panels.swift`, `SoundPanel.swift`, `Screens.swift`: state and UI.
+- `Actions.swift`: what can be done with every object (a part, a photo, a track, a video or photo on top, a sticker, a title, a subtitle), which actions stand in the panel and which behind the three dots. `LayersPanel.swift`: the page "Слои" with the list of everything over the video; `WindowPanel.swift`, `StickersPanel.swift` and `Titles.swift` are the pages of one layer. `Photos.swift`: photos as parts of the video and as layers over it.
 - `ru.lproj/`: the Russian UI texts and permission prompts. `tools/check_strings.py` fails the build if a UI key has no translation.
 
 ## Editing features

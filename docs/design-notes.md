@@ -6,9 +6,9 @@ Nothing here breaks a function. The pictures show version 1.0.25; the last colum
 | # | Where | What | Picture | State |
 | --- | --- | --- | --- | --- |
 | 1 | Timeline without subtitles | Two hints are drawn over each other in the subtitle lane: "Субтитров пока нет · нажмите, чтобы создать" and "Субтитров нет — откройте «Субтитры»". Neither can be read. | ![](design-notes/timeline-hints.jpg) | solved: one hint, "Нет субтитров · создать" |
-| 2 | "Другие действия" | Long names break in the middle of a word: "Приближен-ие", "Стабилизац-ия"; "Убрать слова-паразиты" is cut. The same in "Все субтитры": "Расшифровк-а". | ![](design-notes/action-names.jpg) | solved: three columns when a word does not fit |
+| 2 | "Другие действия" | Long names break in the middle of a word: "Приближен-ие", "Стабилизац-ия"; "Убрать слова-паразиты" is cut. The same in "Все субтитры": "Расшифровк-а". | ![](design-notes/action-names.jpg) | solved: three columns when a word does not fit; the long names have become shorter ("Слова-паразиты", "Монтаж по тексту") |
 | 3 | Short messages | A message lies over the buttons of the open panel for a few seconds ("Вырезано кусков…", "Готово: строк…", the hint of a new window). | ![](design-notes/message-over-buttons.jpg) | solved: messages are at the top of the video |
-| 4 | Transcript | The buttons "Воспроизвести" and "Убрать выделенное" are cut to "Воспрои…" and "Убрать в…". | ![](design-notes/transcript-buttons.jpg) | solved: one button under the other |
+| 4 | Transcript | The buttons "Воспроизвести" and "Убрать выделенное" are cut to "Воспрои…" and "Убрать в…". | ![](design-notes/transcript-buttons.jpg) | solved: one button with the number of words and seconds |
 | 5 | Found pauses | The title is cut to "Найденные…". | ![](design-notes/pauses-title.jpg) | solved: the window has its own title row |
 | 6 | Finished video | The text of "Поделиться или сохранить в «Файлы»" touches both edges of the button. | ![](design-notes/share-button.jpg) | solved: the text takes two lines when needed |
 | 7 | Subtitle timing | The step buttons show "−0,1…" and "+0,1…". | ![](design-notes/timing-buttons.jpg) | solved |

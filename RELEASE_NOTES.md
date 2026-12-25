@@ -1,30 +1,30 @@
-The second part of the new design: only what is needed now is on the screen, and the video gets the space. Every function works as before; only its place or look has changed.
+The third and last part of the new design: everything that lies over the video has one page, and every object has the same kind of actions. New: photos over the video.
+
+## New
+
+- **Photo over the video.** "Слои" → "Фото" puts a picture from the gallery or from Files over the video at the playhead. It is moved, resized and turned with fingers like a video on top, and has the same tools: shape, size and opacity, chroma key, motion by keys, filters, color correction, mask and crop. Transparent places of a PNG stay transparent. Its edges on the timeline set how long it is seen. It works offline and is saved with the project; older projects open as before.
 
 ## What moved where
 
-- **Large video for moving things ("Расположение").** With a panel open, the button in the corner of the video shows it almost on the whole screen. Tap a title, a subtitle, a sticker or a window to choose it; then one finger moves it and two resize and turn it from any place, so a very small window can be moved without hitting it.
-- **The panel folds** with the handle at its top edge: its title and the tabs stay, and the video grows.
-- **Tools with sliders open in the panel**, not in a window over the video: color, volume, speed curve, background, stabilization, reframe, chroma key, sound processing. The check mark keeps the change as one step of Undo, the arrow takes it back. While a finger holds a slider, everything else fades. Hold the video to see it without the change.
-- **Mask, zoom, frame and the color to remove open on the whole screen**, with a few buttons under the picture. The cross takes everything back, the check mark keeps it.
-- **Picking the color of a background:** the window is shown large, a loupe shows the color under the finger, two fingers enlarge the picture up to 8 times, and "Результат" shows what is left.
-- **Short choices** (format, speed, transition) rise from the bottom without covering the video; it moves up. The choice is seen at once, and a tap outside closes the window.
-- "Допуск" of the chroma key is now "Порог". Zoom points are dragged on the line of time under the picture; they are still shown on the timeline.
+- **"Слои" is a page of its own**: four tiles (video, photo, text, sticker) and the list of all layers by time with a small picture. A tap on a row opens the layer and puts the playhead on it; the arrow in the title goes back to the list. "Текст" adds a title at once, "Стикер" opens the library.
+- **Three dots for every object.** The most used actions stand in the panel, the others are behind the three dots, in groups: for parts of the video, photos, music and voice, videos and photos on top, titles, stickers and subtitles. Actions that make no sense now are dimmed.
+- **Sound:** a tap on a track shows its actions. "Обработка", "Точки громкости", "Появление и затухание", "Повтор и звук" and "Тише под речью" each open in the panel.
+- **Subtitles:** the tile "Оформление" is gone, the switch at the top of the panel does this. Loading and saving .srt, the highlight shift, "Распознать заново" and "Удалить все" are behind the three dots.
+- **"Монтаж по тексту"** (was "Расшифровка") shows the speech in lines, and its button says how many words and seconds go.
+- **Found pauses:** "Все" and "Ни одного" switch the whole list.
+- **Projects:** rename and delete are buttons of the row. **Export** and **Settings** follow the new look.
+- **One word for one thing:** "Коррекция" (was "Цвет"), "Следить за лицом" (was "Авто-кадр 9:16"), "Слова-паразиты", "Точки громкости" (was "Ключи громкости"), "Видео" on the page of layers (was "Видео поверх"), "Тише под речью", "Склеить", "Левее", "Правее". The guide in the app is rewritten to match.
 
 ## Fixes
 
-- A paused preview could miss the last of several changes that follow each other quickly. It is now drawn again when nothing has changed for a moment.
-- Numbers in the color tool have a comma.
+- Stickers in the library have names for VoiceOver.
+- A layer that is dragged on the video is selected when the finger is lifted, so the panel no longer changes under a moving object.
 
 ## Known limits
 
-- The page of all layers, the new action rows and the new guide pictures are not in this version; they are the next part of the design.
-- In "Маска" and "Приближение" two fingers change the object, so the view itself is not enlarged there.
+- Titles have no motion by keys, only an appearance.
 - A new title is added where its appearance begins, so nothing is seen until the video is played or moved.
 
 ## What was tested
 
-- 578 unit tests, and the build of the app. New ones measure the video in every mode on three screen sizes with 9:16, 16:9 and 1:1, and check that closing a tool restores the project exactly, that keeping it is one step of Undo, and that nothing moves while a finger is down.
-- All 30 tests that go through the real screens, on simulators of a small (iPhone SE) and a large iPhone (17 Pro Max); the tests of the look also on iPhone 15. A few of them failed only because the machine was slow or the test touched a wrong place; they were corrected and passed in a later run on the same app code, not all in one run.
-- The screenshots of three sizes were looked at one by one. They are in `docs/design-screens`.
-- Once, on a very slow simulator, a part of the paused picture was drawn incomplete. It was not seen again, and the cause is unknown.
-- Nothing was tested on a real iPhone. The simulator draws without a graphics chip, so it says nothing about smoothness.
+@TESTED@
