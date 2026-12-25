@@ -169,7 +169,7 @@ struct StickersPanel: View {
     private func addMine() {
         ed.sheet = ActionSheetContent(title: localized("Your picture"), actions: [
             SheetAction(icon: "ic_photo", title: localized("From the gallery")) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { picking = true }
+                picking = true
             },
             SheetAction(icon: "ic_folder", title: localized("From files")) {
                 #if DEBUG
@@ -178,7 +178,7 @@ struct StickersPanel: View {
                     return
                 }
                 #endif
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { fileImport = true }
+                fileImport = true
             },
         ])
     }
@@ -217,7 +217,9 @@ struct StickersPanel: View {
             ListRow(icon: "ic_sticker", title: localized("Animation"),
                     subtitle: StickerStore.animNames.indices.contains(st.anim) ? StickerStore.animNames[st.anim] : "", trailing: "ic_forward") {
                 ed.sheet = ActionSheetContent(title: localized("Sticker animation"), actions: StickerStore.animNames.indices.map { k in
-                    SheetAction(icon: "ic_sticker", title: StickerStore.animNames[k], selected: k == st.anim) { ed.updateSticker { $0.anim = k } }
+                    SheetAction(icon: "ic_sticker", title: StickerStore.animNames[k], selected: k == ed.stickerIndex.map { ed.project.stickers[$0].anim }, keepsOpen: true) {
+                        ed.updateSticker { $0.anim = k }
+                    }
                 })
             }
         } else {
@@ -284,6 +286,8 @@ struct StickerOverlay: View {
     @State private var gifsReady = 0
     @State private var pinch: Double?
     @State private var turn: Double?
+    /// Turns false also when the system cancels the touch, so nothing stays faded or unsaved.
+    @GestureState private var isTouching = false
 
     var body: some View {
         ZStack {
@@ -294,6 +298,22 @@ struct StickerOverlay: View {
         .frame(width: size.width, height: size.height)
         .id(gifsReady)
         .onReceive(NotificationCenter.default.publisher(for: GifStore.notificationName).receive(on: RunLoop.main)) { _ in gifsReady += 1 }
+        .onChange(of: isTouching) { _, now in if !now { finish() } }
+        .onReceive(ed.layerTouches) { touch in
+            guard case .sticker(let id) = touch.layer, let i = ed.project.stickers.firstIndex(where: { $0.id == id }) else { return }
+            let s = ed.project.stickers[i]
+            switch touch.phase {
+            case .move(let d): moveSticker(i, s, by: d)
+            case .pinch(let magnification, let degrees):
+                if let magnification { resizeSticker(i, s, by: magnification) }
+                if let degrees { turnSticker(i, s, by: degrees) }
+            case .end: finish()
+            }
+        }
+    }
+
+    private func isMarked(_ s: Sticker) -> Bool {
+        ed.focus == nil ? ed.panel == .stickers && ed.selectedSticker == s.id : ed.arranged == .sticker(s.id)
     }
 
     @ViewBuilder private func item(_ i: Int) -> some View {
@@ -309,17 +329,18 @@ struct StickerOverlay: View {
             Image(decorative: img, scale: 1)
                 .resizable()
                 .frame(width: w, height: h)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(ed.panel == .stickers && ed.selectedSticker == s.id ? Theme.accent : .clear,
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(isMarked(s) ? Theme.accent : .clear,
                                                                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                 .opacity(st.alpha)
                 .rotationEffect(.degrees(st.rot + a.rot))
                 .contentShape(Rectangle())
-                .gesture(drag(i, s).simultaneously(with: pinchGesture(i, s)).simultaneously(with: rotateGesture(i, s)))
+                .gesture(drag(i, s).simultaneously(with: pinchGesture(i, s)).simultaneously(with: rotateGesture(i, s))
+                    .updating($isTouching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
                     ed.selectedSticker = s.id
                     ed.stickerTab = 0
-                    ed.panel = .stickers
+                    ed.selectOnVideo(.stickers)
                 }
                 .position(x: px, y: py)
         }
@@ -337,9 +358,53 @@ struct StickerOverlay: View {
     }
 
     private func begin(_ s: Sticker) {
+        guard start == nil, pinch == nil, turn == nil else { return }
         ed.pause()
         ed.pushUndo()
         ed.selectedSticker = s.id
+        ed.setMoving(true)
+    }
+
+    private func finish() {
+        guard start != nil || pinch != nil || turn != nil else { return }
+        start = nil
+        pinch = nil
+        turn = nil
+        dragLocked = false
+        ed.setMoving(false)
+        ed.scheduleAutosave()
+    }
+
+    private func moveSticker(_ i: Int, _ s: Sticker, by d: CGSize) {
+        if start == nil {
+            begin(s)
+            start = s.eval(ed.pos - s.start)
+        }
+        guard let b = start else { return }
+        change(i) { x in
+            let dx = Double(d.width / size.width), dy = Double(d.height / size.height)
+            x.cx = max(-0.2, min(1.2, b.cx + dx))
+            x.cy = max(-0.2, min(1.2, b.cy + dy))
+        }
+    }
+
+    private func resizeSticker(_ i: Int, _ s: Sticker, by magnification: Double) {
+        if pinch == nil {
+            begin(s)
+            pinch = s.eval(ed.pos - s.start).scale
+        }
+        let base = pinch ?? s.scale
+        change(i) { $0.scale = max(0.04, min(1.5, base * magnification)) }
+    }
+
+    private func turnSticker(_ i: Int, _ s: Sticker, by degrees: Double) {
+        if turn == nil {
+            begin(s)
+            turn = s.eval(ed.pos - s.start).rot
+        }
+        var r = (turn ?? 0) + degrees
+        if abs(r.truncatingRemainder(dividingBy: 360)) < 4 { r = 0 }
+        change(i) { $0.rot = r.rounded() }
     }
 
     private func drag(_ i: Int, _ s: Sticker) -> some Gesture {
@@ -347,46 +412,31 @@ struct StickerOverlay: View {
             .onChanged { v in
                 if pinch != nil || turn != nil { dragLocked = true }
                 guard !dragLocked else { return }
-                if start == nil {
-                    begin(s)
-                    start = s.eval(ed.pos - s.start)
-                }
-                guard let b = start else { return }
-                change(i) { x in
-                    let dx = Double(v.translation.width / size.width), dy = Double(v.translation.height / size.height)
-                    x.cx = max(-0.2, min(1.2, b.cx + dx))
-                    x.cy = max(-0.2, min(1.2, b.cy + dy))
-                }
+                moveSticker(i, s, by: v.translation)
             }
             .onEnded { _ in
                 start = nil
                 dragLocked = false
+                if pinch == nil && turn == nil { ed.setMoving(false) }
                 ed.scheduleAutosave()
             }
     }
 
     private func pinchGesture(_ i: Int, _ s: Sticker) -> some Gesture {
         MagnifyGesture()
-            .onChanged { v in
-                if pinch == nil {
-                    if start == nil { begin(s) }
-                    pinch = s.eval(ed.pos - s.start).scale
-                }
-                let base = pinch ?? s.scale
-                let m = Double(v.magnification)
-                change(i) { $0.scale = max(0.04, min(1.5, base * m)) }
+            .onChanged { resizeSticker(i, s, by: Double($0.magnification)) }
+            .onEnded { _ in
+                pinch = nil
+                if start == nil && turn == nil { ed.setMoving(false) }
             }
-            .onEnded { _ in pinch = nil }
     }
 
     private func rotateGesture(_ i: Int, _ s: Sticker) -> some Gesture {
         RotateGesture()
-            .onChanged { v in
-                if turn == nil { turn = s.eval(ed.pos - s.start).rot }
-                var r = (turn ?? 0) + v.rotation.degrees
-                if abs(r.truncatingRemainder(dividingBy: 360)) < 4 { r = 0 }
-                change(i) { $0.rot = r.rounded() }
+            .onChanged { turnSticker(i, s, by: $0.rotation.degrees) }
+            .onEnded { _ in
+                turn = nil
+                if start == nil && pinch == nil { ed.setMoving(false) }
             }
-            .onEnded { _ in turn = nil }
     }
 }
