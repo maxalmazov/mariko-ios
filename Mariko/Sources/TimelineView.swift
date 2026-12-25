@@ -1,6 +1,23 @@
 import SwiftUI
 import UIKit
 
+/// The lane of what an open panel is about.
+enum TimelineFocus: Equatable {
+    case video, subtitles, lane(TimelineLane)
+
+    init?(panel: Panel?) {
+        switch panel {
+        case .none: return nil
+        case .video, .filters, .layers: self = .video
+        case .captions, .style: self = .subtitles
+        case .sound: self = .lane(.audio)
+        case .overlay: self = .lane(.overlays)
+        case .stickers: self = .lane(.stickers)
+        case .titles: self = .lane(.titles)
+        }
+    }
+}
+
 /// Timeline like in video editors: tracks move under a fixed playhead in the center.
 struct TimelineView: View {
     @ObservedObject var ed: Editor
@@ -8,9 +25,13 @@ struct TimelineView: View {
     @ObservedObject private var film = FilmStrip.shared
     @ObservedObject private var waves = WaveformStore.shared
     @ObservedObject private var beats = BeatStore.shared
+    /// A panel is open on a short screen: lanes without the selected object are thin, so the video keeps its height. The user's
+    /// own choice of folded lanes stays as it is.
+    let foldsOtherLanes: Bool
     let onAddClip: () -> Void
 
-    init(ed: Editor, onAddClip: @escaping () -> Void) {
+    init(ed: Editor, foldsOtherLanes: Bool = false, onAddClip: @escaping () -> Void) {
+        self.foldsOtherLanes = foldsOtherLanes
         _ed = ObservedObject(wrappedValue: ed)
         _clock = ObservedObject(wrappedValue: ed.clock)
         self.onAddClip = onAddClip
@@ -42,40 +63,39 @@ struct TimelineView: View {
     private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, moveTitle, titleTrimStart, titleTrimEnd, overlayTrimStart, overlayTrimEnd,
                                   audioTrimStart, audioTrimEnd, reorderClip, moveCue, moveZoomKey }
 
-    private static let music = Color(argb: 0xFF1F7A6B)
-    private static let voice = Color(argb: 0xFFE5484D)
-    private static let window = Color(argb: 0xFF7B4DFF)
-    private static let stickerColor = Color(argb: 0xFFFF8A1F)
-    private static let titleColor = Color(argb: 0xFF3A7BD5)
-    private static let speech = Color(argb: 0xFF3DDC84)
-    private static let pause = Color(argb: 0xFFFFA23A)
-    private static let filler = Color(argb: 0xFFFFE600)
-
     private let rulerH: CGFloat = 22
     /// Heights of the main track, the subtitle lane, other lanes and window lanes for the workspace size.
     private var metrics: (clip: CGFloat, sub: CGFloat, lane: CGFloat, window: CGFloat) {
+        if let focus {
+            // Everything but the lane of the selected object is a thin row.
+            return (focus == .video ? 36 : foldH, focus == .subtitles ? 28 : foldH, 24, 34)
+        }
         switch ed.prefs.workspace {
         case .compact: return (40, 24, 20, 30)
         case .normal: return (52, 28, 24, 40)
         case .expanded: return (68, 32, 36, 54)
         }
     }
-    private var clipY: CGFloat { rulerH + 4 }
+    private var clipY: CGFloat { rulerH + (focus == nil ? 4 : 2) }
     private var clipH: CGFloat { metrics.clip }
     /// The thin speech strip under the main track.
     private var speechY: CGFloat { clipY + clipH + 2 }
-    private var subY: CGFloat { clipY + clipH + 8 }
+    private var subY: CGFloat { clipY + clipH + (focus == nil ? 8 : 3) }
     private var subH: CGFloat { metrics.sub }
-    private var overlayY: CGFloat { subY + subH + 6 }
+    private var overlayY: CGFloat { subY + subH + (focus == nil ? 6 : 3) }
     private var laneH: CGFloat { metrics.lane }
     /// Window lanes are taller: they show frames of the window video, like the main track.
     private var overlayH: CGFloat { metrics.window }
     /// Height of a folded lane: items show as thin colored bars.
-    private let foldH: CGFloat = 9
+    private var foldH: CGFloat { focus == nil ? 9 : 5 }
+
+    /// The only lane at full height while a panel is open on a short screen; nil: all of them, as the user has set.
+    private var focus: TimelineFocus? { foldsOtherLanes ? TimelineFocus(panel: ed.panel) : nil }
 
     /// A folded lane group shows all its items in one thin row. The compact workspace folds all of them.
     private func folded(_ lane: TimelineLane) -> Bool {
-        ed.prefs.workspace == .compact || ed.prefs.collapsedLanes.contains(lane)
+        if let focus { return focus != .lane(lane) }
+        return ed.prefs.workspace == .compact || ed.prefs.collapsedLanes.contains(lane)
     }
 
     private func rowH(_ lane: TimelineLane) -> CGFloat {
@@ -94,13 +114,15 @@ struct TimelineView: View {
     }
 
     /// With video but no music or voice yet, an empty dashed lane invites adding them.
-    private var musicPlaceholder: Bool { ed.project.audios.isEmpty && !ed.project.clips.isEmpty }
+    private var musicPlaceholder: Bool { ed.project.audios.isEmpty && !ed.project.clips.isEmpty && (focus == nil || focus == .lane(.audio)) }
 
     /// An empty lane: dashed outline and a hint, the same look for every kind of lane.
     private func drawEmptyLane(_ ctx: inout GraphicsContext, y: CGFloat, height: CGFloat, w: CGFloat, text: String, color: Color) {
         let r = CGRect(x: 8, y: y, width: w - 16, height: height)
         ctx.stroke(Path(roundedRect: r, cornerRadius: 6), with: .color(color.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        ctx.draw(Text(verbatim: text).font(AppFont.regular(11)).foregroundColor(Theme.text2), at: CGPoint(x: r.midX, y: r.midY))
+        ctx.draw(Text(verbatim: text).font(AppFont.regular(TextSize.caption)).foregroundColor(Theme.text2),
+                 // Right of the playhead: its line would cross the words.
+                 at: CGPoint(x: r.midX + 10, y: r.midY), anchor: .leading)
     }
 
     /// Windows spread over lanes like audio tracks.
@@ -274,7 +296,7 @@ struct TimelineView: View {
                 let x = xOf(s, w)
                 ctx.fill(Path(CGRect(x: x - 0.5, y: rulerH - 7, width: 1, height: 5)), with: .color(.white.opacity(0.27)))
                 let label = step < 1 ? TimeFmt.tenths(s) : TimeFmt.clock(s)
-                ctx.draw(Text(verbatim: label).font(AppFont.regular(11)).foregroundColor(Theme.text2),
+                ctx.draw(Text(verbatim: label).font(AppFont.regular(TextSize.caption)).foregroundColor(Theme.text2),
                          at: CGPoint(x: x + 3, y: rulerH - 12), anchor: .leading)
             }
             s += step
@@ -307,7 +329,7 @@ struct TimelineView: View {
                     x += tw
                 }
                 layer.fill(Path(r), with: .color(.black.opacity(0.33)))
-                if ed.prefs.layers.waveforms, c.hasAudio, !c.isPhoto,
+                if clipH > 30, ed.prefs.layers.waveforms, c.hasAudio, !c.isPhoto,
                    let wave = waves.data(file: c.file, url: c.url) {
                     let gain = min(1.6, ed.project.origVolPct / 100)
                     let band = CGRect(x: r.minX, y: r.maxY - r.height * 0.55, width: r.width, height: r.height * 0.55 - 14)
@@ -316,7 +338,7 @@ struct TimelineView: View {
                         map.source(local: Double(x - x0) / pxPerSec)
                     }
                 }
-                for point in c.visibleZoomKeys {
+                if clipH > 30 { for point in c.visibleZoomKeys {
                     // Zoom points: diamonds along the top; a hollow one was set by auto zoom.
                     let px = x0 + CGFloat(point.local * pxPerSec)
                     guard px > -10, px < w + 10 else { continue }
@@ -330,8 +352,8 @@ struct TimelineView: View {
                     }
                     layer.fill(diamond, with: .color(point.key.isAutomatic ? .black.opacity(0.6) : Theme.accent))
                     layer.stroke(diamond, with: .color(point.key.isAutomatic ? Theme.accent : .white), lineWidth: 1.5)
-                }
-                if !c.volumeKeys.isEmpty {
+                } }
+                if clipH > 30, !c.volumeKeys.isEmpty {
                     // Volume line of the points, over the lower half where the sound is drawn.
                     let band = CGRect(x: r.minX, y: r.maxY - r.height * 0.55, width: r.width, height: r.height * 0.55 - 14)
                     func level(_ gain: Double) -> CGFloat { band.maxY - CGFloat(gain) * band.height }
@@ -345,18 +367,18 @@ struct TimelineView: View {
                         first = false
                         lx += 4
                     }
-                    layer.stroke(line, with: .color(Self.filler), lineWidth: 1.5)
+                    layer.stroke(line, with: .color(Theme.filler), lineWidth: 1.5)
                     for k in c.visibleVolumeKeys {
                         let kx = x0 + CGFloat(k.t * pxPerSec)
-                        layer.fill(Path(ellipseIn: CGRect(x: kx - 3.5, y: level(k.pct / 100) - 3.5, width: 7, height: 7)), with: .color(Self.filler))
+                        layer.fill(Path(ellipseIn: CGRect(x: kx - 3.5, y: level(k.pct / 100) - 3.5, width: 7, height: 7)), with: .color(Theme.filler))
                     }
                 }
                 var tag = (c.isPhoto ? "\(n + 1) · " + localized("photo") : "\(n + 1)") + "  \(TimeFmt.clock(c.duration))"
                 if c.speedCurve.count >= 2 { tag += "  ∿" } else if abs(c.speed - 1) > 0.01 { tag += "  " + SpeedFmt.label(c.speed) }
-                layer.draw(Text(verbatim: tag).font(AppFont.semibold(11)).foregroundColor(.white),
-                           at: CGPoint(x: max(r.minX, 0) + 6, y: r.maxY - 12), anchor: .leading)
+                if clipH > 20 { layer.draw(Text(verbatim: tag).font(AppFont.semibold(TextSize.caption)).foregroundColor(.white),
+                           at: CGPoint(x: max(r.minX, 0) + 6, y: r.maxY - 12), anchor: .leading) }
             }
-            if c.isPhoto {
+            if c.isPhoto && clipH > 20 {
                 // Photos: a light inner frame tells them from video at a glance.
                 ctx.stroke(Path(roundedRect: r.insetBy(dx: 2, dy: 2), cornerRadius: 8), with: .color(.white.opacity(0.35)),
                            style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -375,8 +397,8 @@ struct TimelineView: View {
             let r = plusRect(lastEnd)
             ctx.fill(Path(roundedRect: r, cornerRadius: 6), with: .color(Theme.surface2))
             let cx = r.midX, cy = r.midY
-            ctx.fill(Path(CGRect(x: cx - 9, y: cy - 1.5, width: 18, height: 3)), with: .color(Theme.text))
-            ctx.fill(Path(CGRect(x: cx - 1.5, y: cy - 9, width: 3, height: 18)), with: .color(Theme.text))
+            if clipH > 20 { ctx.fill(Path(CGRect(x: cx - 9, y: cy - 1.5, width: 18, height: 3)), with: .color(Theme.text))
+            ctx.fill(Path(CGRect(x: cx - 1.5, y: cy - 9, width: 3, height: 18)), with: .color(Theme.text)) }
         }
 
         // Subtitle track: video lines, and track lines in the voice color on the same lane.
@@ -388,8 +410,8 @@ struct TimelineView: View {
                 if x1 < 0 || x0 > w { continue }
                 let covered = ed.project.subtitleOverride(at: off + (q.start + q.end) / 2) != nil
                 let isActive = active == CueRef(owner: .clip(ci), index: qi)
-                let color: Color = covered ? .white.opacity(0.2) : (isActive ? Theme.accent : Theme.cue)
-                cueBox(&ctx, CGRect(x: x0 + 1, y: subY, width: max(3, x1 - x0 - 2), height: subH), text: q.text, color: color)
+                let color: Color = covered ? .white.opacity(0.2) : Theme.cue
+                cueBox(&ctx, CGRect(x: x0 + 1, y: subY, width: max(3, x1 - x0 - 2), height: subH), text: q.text, color: color, isSelected: isActive)
             }
             off += c.duration
         }
@@ -399,7 +421,7 @@ struct TimelineView: View {
                 if x1 < 0 || x0 > w { continue }
                 let isActive = active == CueRef(owner: .audio(ai), index: qi)
                 cueBox(&ctx, CGRect(x: x0 + 1, y: subY, width: max(3, x1 - x0 - 2), height: subH), text: q.text,
-                       color: isActive ? Theme.accent : Self.voice)
+                       color: Theme.voice, isSelected: isActive)
             }
         }
         if ed.panel == .captions, let r = active {
@@ -411,10 +433,6 @@ struct TimelineView: View {
                 drawHandle(&ctx, edge: x1 - 1, top: subY, bottom: subY + subH, left: false)
             }
         }
-        if total > 0 && ed.cueCount == 0 {
-            ctx.draw(Text(verbatim: localized("No subtitles — open \"Subtitles\"")).font(AppFont.regular(11)).foregroundColor(Theme.text2),
-                     at: CGPoint(x: max(xOf(0, w), 0) + 8, y: subY + subH / 2), anchor: .leading)
-        }
 
         // Windows over the video.
         let oln = overlayLanes
@@ -422,7 +440,7 @@ struct TimelineView: View {
             let r = overlayRect(i, w, lanes: oln)
             if r.maxX < 0 || r.minX > w { continue }
             let shape = Path(roundedRect: r, cornerRadius: 6)
-            ctx.fill(shape, with: .color(Self.window.opacity(0.85)))
+            ctx.fill(shape, with: .color(Theme.overlay.opacity(0.85)))
             if !folded(.overlays) { ctx.drawLayer { l in
                 l.clip(to: shape)
                 // Frames of the window video along its whole length.
@@ -439,7 +457,7 @@ struct TimelineView: View {
                     x += tw
                 }
                 l.fill(Path(CGRect(x: r.minX, y: r.maxY - 15, width: r.width, height: 15)), with: .color(.black.opacity(0.45)))
-                l.draw(Text(verbatim: localized("Window %d", i + 1) + "  " + TimeFmt.clock(o.duration)).font(AppFont.semibold(10)).foregroundColor(.white),
+                l.draw(Text(verbatim: localized("Window %d", i + 1) + "  " + TimeFmt.clock(o.duration)).font(AppFont.semibold(TextSize.caption)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.maxY - 7.5), anchor: .leading)
             } }
             if ed.panel == .overlay && ed.selectedOverlay == i {
@@ -447,7 +465,7 @@ struct TimelineView: View {
                 drawHandle(&ctx, edge: r.minX, top: r.minY, bottom: r.maxY, left: true)
                 drawHandle(&ctx, edge: r.maxX, top: r.minY, bottom: r.maxY, left: false)
             } else {
-                ctx.stroke(shape, with: .color(Self.window), lineWidth: 1.5)
+                ctx.stroke(shape, with: .color(Theme.overlay), lineWidth: 1.5)
             }
         }
 
@@ -457,7 +475,7 @@ struct TimelineView: View {
             let r = stickerRect(i, w, lanes: sln)
             if r.maxX < 0 || r.minX > w { continue }
             let shape = Path(roundedRect: r, cornerRadius: 6)
-            ctx.fill(shape, with: .color(Self.stickerColor.opacity(0.85)))
+            ctx.fill(shape, with: .color(Theme.sticker.opacity(0.85)))
             if !folded(.stickers) { ctx.drawLayer { l in
                 l.clip(to: shape)
                 if let img = StickerStore.image(s.key, px: 64, t: 0.5) {
@@ -482,11 +500,11 @@ struct TimelineView: View {
             let r = titleRect(i, w, lanes: tln)
             if r.maxX < 0 || r.minX > w { continue }
             let shape = Path(roundedRect: r, cornerRadius: 6)
-            ctx.fill(shape, with: .color(Self.titleColor.opacity(0.9)))
+            ctx.fill(shape, with: .color(Theme.title.opacity(0.9)))
             if !folded(.titles) { ctx.drawLayer { l in
                 l.clip(to: shape)
                 l.draw(Text(verbatim: "T  " + title.text.replacingOccurrences(of: "\n", with: " "))
-                        .font(AppFont.regular(11)).foregroundColor(.white),
+                        .font(AppFont.regular(TextSize.caption)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
             } }
             if ed.panel == .titles && ed.selectedTitle == title.id {
@@ -501,7 +519,7 @@ struct TimelineView: View {
         for (i, a) in ed.project.audios.enumerated() {
             let r = trackRect(i, w, lanes: ln)
             if r.maxX < 0 || r.minX > w { continue }
-            let color = a.voice ? Self.voice : Self.music
+            let color = a.voice ? Theme.voice : Theme.music
             let shape = Path(roundedRect: r, cornerRadius: 6)
             ctx.fill(shape, with: .color(color.opacity(0.85)))
             // Repeats are drawn lighter.
@@ -522,7 +540,7 @@ struct TimelineView: View {
                         let bx = xOf(t, w)
                         if bx >= r.minX - 1 && bx <= r.maxX + 1 { ticks.addRect(CGRect(x: bx - 0.75, y: r.minY, width: 1.5, height: 6)) }
                     }
-                    l.fill(ticks, with: .color(Self.filler.opacity(0.9)))
+                    l.fill(ticks, with: .color(Theme.filler.opacity(0.9)))
                 }
                 if ed.prefs.layers.waveforms, let wave = waves.data(file: a.file, url: a.url) {
                     let gain = min(1.6, a.volPct / 100)
@@ -558,7 +576,7 @@ struct TimelineView: View {
                 var label = (a.voice ? "🎙 " : "♪ ") + a.name
                 if a.muteVideo { label += "  🔇" }
                 if a.duck { label += "  ↘" }
-                l.draw(Text(verbatim: label).font(AppFont.semibold(11)).foregroundColor(.white),
+                l.draw(Text(verbatim: label).font(AppFont.semibold(TextSize.caption)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
             } }
             if ed.panel == .sound && ed.selectedAudio == i {
@@ -576,7 +594,7 @@ struct TimelineView: View {
             ctx.fill(Path(roundedRect: CGRect(x: mx - 2, y: clipY - 4, width: 4, height: clipH + 8), cornerRadius: 2), with: .color(Theme.accent))
             let ghost = CGRect(x: reorderX - 36, y: clipY - 8, width: 72, height: clipH + 4)
             ctx.fill(Path(roundedRect: ghost, cornerRadius: 10), with: .color(Theme.accent.opacity(0.85)))
-            ctx.draw(Text(verbatim: "\(reorderFrom + 1)").font(AppFont.semibold(16)).foregroundColor(Theme.onAccent),
+            ctx.draw(Text(verbatim: "\(reorderFrom + 1)").font(AppFont.semibold(TextSize.panelTitle)).foregroundColor(Theme.onAccent),
                      at: CGPoint(x: ghost.midX, y: ghost.midY))
         }
 
@@ -586,28 +604,28 @@ struct TimelineView: View {
             var line = Path()
             line.move(to: CGPoint(x: gx, y: rulerH))
             line.addLine(to: CGPoint(x: gx, y: size.height))
-            ctx.stroke(line, with: .color(Self.filler), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            ctx.stroke(line, with: .color(Theme.filler), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
         }
         if let t = dragTime {
-            let label = Text(verbatim: TimeFmt.precise(t)).font(AppFont.semibold(11)).foregroundColor(Theme.onAccent)
+            let label = Text(verbatim: TimeFmt.precise(t)).font(AppFont.semibold(TextSize.caption)).foregroundColor(Theme.onAccent)
             let box = CGRect(x: w / 2 + 8, y: 2, width: 64, height: 18)
-            ctx.fill(Path(roundedRect: box, cornerRadius: 9), with: .color(snapGuide != nil ? Self.filler : Theme.accent))
+            ctx.fill(Path(roundedRect: box, cornerRadius: 9), with: .color(snapGuide != nil ? Theme.filler : Theme.accent))
             ctx.draw(label, at: CGPoint(x: box.midX, y: box.midY))
         }
 
-        if !ed.project.clips.isEmpty && ed.cueCount == 0 {
-            drawEmptyLane(&ctx, y: subY, height: subH, w: w, text: localized("No subtitles yet · tap to create"), color: Theme.cue)
+        if !ed.project.clips.isEmpty && ed.cueCount == 0 && (focus == nil || focus == .subtitles) {
+            drawEmptyLane(&ctx, y: subY, height: subH, w: w, text: localized("No subtitles · create"), color: Theme.cue)
         }
         if musicPlaceholder {
-            drawEmptyLane(&ctx, y: audioY, height: laneH, w: w, text: localized("No music or voice · tap to add"), color: Self.music)
+            drawEmptyLane(&ctx, y: audioY, height: laneH, w: w, text: localized("No sound · add"), color: Theme.music)
         }
 
         // Lane colors on the left edge: which kind of lane is which, without reading labels.
         var strips: [(CGFloat, CGFloat, Color)] = [(clipY, clipH, Theme.text2), (subY, subH, Theme.cue)]
-        if !ed.project.overlays.isEmpty { strips.append((overlayY, stickerY - overlayY - 3, Self.window)) }
-        if !ed.project.stickers.isEmpty { strips.append((stickerY, titleY - stickerY - 3, Self.stickerColor)) }
-        if !ed.project.titles.isEmpty { strips.append((titleY, audioY - titleY - 3, Self.titleColor)) }
-        if !ed.project.audios.isEmpty { strips.append((audioY, height - audioY - 9, Self.music)) }
+        if !ed.project.overlays.isEmpty { strips.append((overlayY, stickerY - overlayY - 3, Theme.overlay)) }
+        if !ed.project.stickers.isEmpty { strips.append((stickerY, titleY - stickerY - 3, Theme.sticker)) }
+        if !ed.project.titles.isEmpty { strips.append((titleY, audioY - titleY - 3, Theme.title)) }
+        if !ed.project.audios.isEmpty { strips.append((audioY, height - audioY - 9, Theme.music)) }
         for s in strips where s.1 > 2 {
             ctx.fill(Path(roundedRect: CGRect(x: 0, y: s.0, width: 3, height: s.1), cornerRadius: 1.5), with: .color(s.2))
         }
@@ -660,13 +678,13 @@ struct TimelineView: View {
             for s in marks.speech {
                 if let r = visible(s) { p.addRoundedRect(in: CGRect(x: r.minX, y: speechY, width: r.width, height: 4), cornerSize: CGSize(width: 2, height: 2)) }
             }
-            ctx.fill(p, with: .color(Self.speech))
+            ctx.fill(p, with: .color(Theme.speech))
         }
         if layers.pauses {
             for s in marks.pauses {
                 guard let r = visible(s) else { continue }
-                ctx.fill(Path(CGRect(x: r.minX, y: clipY, width: r.width, height: clipH)), with: .color(Self.pause.opacity(0.22)))
-                ctx.fill(Path(roundedRect: CGRect(x: r.minX, y: speechY, width: r.width, height: 4), cornerRadius: 2), with: .color(Self.pause))
+                ctx.fill(Path(CGRect(x: r.minX, y: clipY, width: r.width, height: clipH)), with: .color(Theme.pause.opacity(0.22)))
+                ctx.fill(Path(roundedRect: CGRect(x: r.minX, y: speechY, width: r.width, height: 4), cornerRadius: 2), with: .color(Theme.pause))
             }
         }
         if layers.fillers {
@@ -677,17 +695,19 @@ struct TimelineView: View {
                 tri.addLine(to: CGPoint(x: r.midX + 5, y: subY - 1))
                 tri.addLine(to: CGPoint(x: r.midX, y: subY + 6))
                 tri.closeSubpath()
-                ctx.fill(tri, with: .color(Self.filler))
-                ctx.fill(Path(CGRect(x: r.minX, y: subY + subH - 3, width: r.width, height: 3)), with: .color(Self.filler))
+                ctx.fill(tri, with: .color(Theme.filler))
+                ctx.fill(Path(CGRect(x: r.minX, y: subY + subH - 3, width: r.width, height: 3)), with: .color(Theme.filler))
             }
         }
     }
 
-    private func cueBox(_ ctx: inout GraphicsContext, _ r: CGRect, text: String, color: Color) {
+    private func cueBox(_ ctx: inout GraphicsContext, _ r: CGRect, text: String, color: Color, isSelected: Bool = false) {
         ctx.fill(Path(roundedRect: r, cornerRadius: 5), with: .color(color))
+        if isSelected { ctx.stroke(Path(roundedRect: r, cornerRadius: 5), with: .color(Theme.accent), lineWidth: 2.5) }
+        guard r.height > 14 else { return }
         ctx.drawLayer { layer in
             layer.clip(to: Path(r))
-            layer.draw(Text(verbatim: text.replacingOccurrences(of: "\n", with: " ")).font(AppFont.regular(11)).foregroundColor(.white),
+            layer.draw(Text(verbatim: text.replacingOccurrences(of: "\n", with: " ")).font(AppFont.regular(TextSize.caption)).foregroundColor(.white),
                        at: CGPoint(x: r.minX + 5, y: r.midY), anchor: .leading)
         }
     }

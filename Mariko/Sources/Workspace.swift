@@ -13,21 +13,17 @@ struct TimelineOptionsSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    MText(localized("Timeline view"), size: 18, bold: true)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
-                MText(localized("Timeline size"), size: 13, color: Theme.text2)
+                WindowTitle(title: localized("Timeline view"), onClose: { dismiss() })
+                MText(localized("Timeline size"), size: TextSize.secondary, color: Theme.text2)
                 WorkspacePicker(ed: ed)
-                MText(localized("Show"), size: 13, color: Theme.text2)
+                MText(localized("Show"), size: TextSize.secondary, color: Theme.text2)
                 SwitchRow(title: localized("Sound waves"), isOn: layer(\.waveforms))
                 SwitchRow(title: localized("Speech"), subtitle: localized("Green strip under the video where words are recognized"),
                           isOn: layer(\.speech))
                 SwitchRow(title: localized("Pauses"), subtitle: localized("Orange: long gaps between words"), isOn: layer(\.pauses))
                 if ed.prefs.layers.pauses {
                     SliderRow(title: localized("Pause from"), range: 0.3...3, step: 0.1, value: $threshold,
-                              format: { localized("%@ s", String(format: "%.1f", $0)) }) {
+                              format: { localized("%@ s", TimeFmt.decimal($0)) }) {
                         ed.prefs.layers.pauseThreshold = threshold
                     }
                     .accessibilityLabel(localized("Shortest pause shown"))
@@ -36,7 +32,7 @@ struct TimelineOptionsSheet: View {
                 SwitchRow(title: localized("Beats"), subtitle: localized("Yellow ticks on music tracks; edges stick to them"), isOn: layer(\.beats))
                 SwitchRow(title: localized("Snap to edges"), subtitle: localized("Moved and trimmed edges stick to parts, subtitles and the playhead"),
                           isOn: Binding(get: { ed.prefs.snapping }, set: { ed.prefs.snapping = $0 }))
-                MText(localized("Fold lanes"), size: 13, color: Theme.text2)
+                MText(localized("Fold lanes"), size: TextSize.secondary, color: Theme.text2)
                 ForEach(TimelineLane.allCases, id: \.self) { lane in
                     SwitchRow(title: localized(Self.laneNames[lane] ?? ""), isOn: Binding(
                         get: { ed.prefs.collapsedLanes.contains(lane) },
@@ -44,7 +40,7 @@ struct TimelineOptionsSheet: View {
                             if on { ed.prefs.collapsedLanes.insert(lane) } else { ed.prefs.collapsedLanes.remove(lane) }
                         }))
                 }
-                MText(localized("Marks only show what was recognized; nothing is changed by them."), size: 12, color: Theme.text2)
+                MText(localized("Marks only show what was recognized; nothing is changed by them."), size: TextSize.secondary, color: Theme.text2)
             }
             .padding(18)
         }
@@ -65,13 +61,8 @@ struct WorkspacePicker: View {
     static let names = ["Compact", "Normal size", "Expanded"]
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(Workspace.allCases, id: \.self) { ws in
-                Chip(label: localized(Self.names[ws.rawValue]), selected: ed.prefs.workspace == ws) {
-                    withAnimation(.easeInOut(duration: 0.25)) { ed.prefs.workspace = ws }
-                }
-                .accessibilityAddTraits(ed.prefs.workspace == ws ? .isSelected : [])
-            }
+        Segmented(names: Self.names.map { localized($0) }, selected: ed.prefs.workspace.rawValue) { k in
+            withAnimation(.easeInOut(duration: 0.25)) { ed.prefs.workspace = Workspace(rawValue: k) ?? .normal }
         }
     }
 }
