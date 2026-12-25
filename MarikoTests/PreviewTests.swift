@@ -27,6 +27,7 @@ struct PreviewTests {
     }
 
     /// An editor with its player layer on the screen, paused.
+    @MainActor
     private final class Screen {
         let ed = Editor()
         private let layer = AVPlayerLayer()
