@@ -13,8 +13,7 @@ final class ExportAndProjectTests: AppTestCase {
 
     func testExportInEveryMode() async throws {
         try launch(with: ["second.mp4"], files: ["srt": ["subs.srt"]])
-        try open("Субтитры")
-        try tap("Загрузить .srt")
+        try openMore("Загрузить .srt", in: "Субтитры")
         try waitForProject("the lines") { (self.clips.first?["cues"] as? [Any])?.count ?? 0 >= 2 }
 
         let plain = try export(["720p", "30 к/с", "H.264", "Нет субтитров"], name: "h264")
@@ -129,19 +128,17 @@ final class ExportAndProjectTests: AppTestCase {
         try waitForParts(1)
         XCTAssertNotEqual(project["id"] as? String, first)
         app.buttons["editor.projects"].tap()
-        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Действия с проектом'"))
-        try waitFor("two projects") { actions.count == 2 }
+        let rename = app.buttons.matching(identifier: "project.rename"), delete = app.buttons.matching(identifier: "project.delete")
+        try waitFor("two projects") { rename.count == 2 }
         screenshot("two-projects")
-        actions.element(boundBy: 1).tap()
-        try tap("Переименовать")
+        rename.element(boundBy: 1).tap()
         let name = app.textFields.firstMatch
         try waitFor("the name field") { name.exists }
         name.typeText(" старый")
         try answer("Сохранить")
-        actions.element(boundBy: 0).tap()
-        try tap("Удалить")
+        delete.element(boundBy: 0).tap()
         try answer("Удалить")
-        try waitFor("one project") { actions.count == 1 }
+        try waitFor("one project") { rename.count == 1 }
         screenshot("one-project")
     }
 }

@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import CoreImage
 import Foundation
 
 /// Reads the frame number that `media.py` draws into every frame: a white and a black cell, then ten bits,
@@ -77,6 +78,8 @@ struct FinishedVideo {
     var codec = ""
     /// The number in every frame, nil where none can be read.
     var codes: [Int?] = []
+    /// The first frame without a readable number, to see what is wrong with it.
+    var unreadable: CGImage?
     var times: [Double] = []
     var hasSubtitleTrack = false
     /// Loudest sample of every half second.
@@ -110,6 +113,11 @@ struct FinishedVideo {
                 let k = y * row + x * 4
                 return (Double(base[k]) + Double(base[k + 1]) + Double(base[k + 2])) / 3
             })
+            if out.unreadable == nil, out.codes.last == .some(nil) {
+                let image = CIImage(cvPixelBuffer: buffer)
+                out.unreadable = CIContext().createCGImage(image, from: image.extent)
+                print("UITEST unreadable frame \(out.codes.count - 1)")
+            }
         }
         if let audio = try await asset.loadTracks(withMediaType: .audio).first {
             let reader = try AVAssetReader(asset: asset)
