@@ -30,7 +30,7 @@ struct LocalizationTests {
     }
 
     @Test func aVideoOverTheMainOneIsNamedInOneWay() {
-        #expect(localized("Overlay") == "\u{412}\u{438}\u{434}\u{435}\u{43E} \u{43F}\u{43E}\u{432}\u{435}\u{440}\u{445}")
+        #expect(localized("Video on top") == "\u{412}\u{438}\u{434}\u{435}\u{43E}" && localized("Photo on top") == "\u{424}\u{43E}\u{442}\u{43E}")
         // The old name of the tool ("Поверх" as a label) appears nowhere.
         let old = "\u{41F}\u{43E}\u{432}\u{435}\u{440}\u{445}"
         #expect(!allRussianTexts.contains { $0.contains(old) })

@@ -18,6 +18,8 @@ private func fullEditor(aspect: Int = 1) -> Editor {
     o.scale = 0.11
     p.overlays = [o]
     p.titles = [TextTitle(text: "Title", start: 0, end: 6)]
+    p.stickers = [Sticker(key: "e:heart", start: 0, end: 6)]
+    p.audios = [AudioTrack(file: "m.m4a", name: "M", duration: 6)]
     ed.project = p
     ed.pos = 1
     ed.style = StyleSettings()
@@ -41,6 +43,21 @@ struct ModeStateTests {
             ed.pushUndo()
             ed.project.videoNoiseReduction = 0.5
         }),
+        (.windowLook(0), { ed in ed.updateOverlay(0) { $0.scale = 0.5 } }),
+        (.windowMotion(0), { ed in ed.setOverlayKey(0) }),
+        (.windowTrim(0), { ed in
+            ed.pushUndo()
+            ed.trimOverlay(0, srcStart: 1, srcEnd: 4)
+        }),
+        (.windowFilters(0), { ed in ed.updateOverlay(0) { $0.filter = 3 } }),
+        (.windowVolume(0), { ed in ed.updateOverlay(0) { $0.volPct = 30 } }),
+        (.trackVolume(0), { ed in ed.updateTrack(0) { $0.volPct = 30 } }),
+        (.trackProcessing(0), { ed in ed.updateTrack(0) { $0.fx = 2 } }),
+        (.trackFades(0), { ed in ed.updateTrack(0) { $0.fadeIn = 1 } }),
+        (.trackPoints(0), { ed in ed.setVolumeKey(track: 0, pct: 20) }),
+        (.trackDucking(0), { ed in ed.updateTrack(0) { $0.duck.toggle(); $0.duckLevelPct = 11 } }),
+        (.trackPlayback(0), { ed in ed.updateTrack(0) { $0.muteVideo = true } }),
+        (.trackSubtitles(0), { ed in ed.updateTrack(0) { $0.cues = [Cue(start: 0, end: 1, text: "a")] } }),
     ]
     private static let focusTools: [(FocusTool, (Editor) -> Void)] = [
         (.chromaColor(0), { ed in ed.pickChroma(0x00AA44, of: 0) }),
@@ -81,8 +98,7 @@ struct ModeStateTests {
     @Test func everyToolInThePanelIsOneStep() {
         for (tool, change) in Self.adjustTools {
             let ed = fullEditor()
-            ed.panel = .overlay
-            ed.selectedOverlay = 0
+            ed.openLayer(.window(0))
             check(ed, "\(tool)", open: {
                 ed.open(tool)
                 #expect(ed.adjust == tool && ed.focus == nil)
@@ -93,11 +109,25 @@ struct ModeStateTests {
         }
     }
 
+    @Test func everyToolOfATitleAndAStickerIsOneStep() {
+        let tools: [(AdjustTool, (Editor) -> LayerRef, (Editor) -> Void)] = [
+            (.titleText, { .title($0.project.titles[0].id) }, { ed in ed.updateTitle { $0.style.sizePct = 9 } }),
+            (.titleLook, { .title($0.project.titles[0].id) }, { ed in ed.updateTitle { $0.style.textColor = 0xFF123456 } }),
+            (.titleAppear, { .title($0.project.titles[0].id) }, { ed in ed.updateTitle { $0.anim = 2 } }),
+            (.stickerLook, { .sticker($0.project.stickers[0].id) }, { ed in ed.updateSticker { $0.scale = 0.7 } }),
+            (.stickerMotion, { .sticker($0.project.stickers[0].id) }, { ed in ed.updateSticker { $0.setKey(0.5) } }),
+        ]
+        for (tool, layer, change) in tools {
+            let ed = fullEditor()
+            ed.openLayer(layer(ed))
+            check(ed, "\(tool)", open: { ed.open(tool) }, change: { change(ed) }, close: { ed.closeAdjust($0) })
+        }
+    }
+
     @Test func everyToolOnThePictureIsOneStep() {
         for (tool, change) in Self.focusTools {
             let ed = fullEditor()
-            ed.panel = .overlay
-            ed.selectedOverlay = 0
+            ed.openLayer(.window(0))
             check(ed, "\(tool)", open: {
                 ed.open(tool)
                 #expect(ed.focus == tool)
@@ -110,7 +140,7 @@ struct ModeStateTests {
 
     @Test func aColorPickedOverAnOpenToolBelongsToIt() {
         let ed = fullEditor(), start = EditableContent(of: ed.project)
-        ed.panel = .overlay
+        ed.openLayer(.window(0))
         ed.open(.chroma(0))
         ed.open(.chromaColor(0))
         ed.pickChroma(0x123456, of: 0)
@@ -144,22 +174,24 @@ struct ModeStateTests {
         ed.panel = .video
         ed.open(.color(.clip))
         ed.updateClip { $0.color.exposure = 1 }
-        ed.selectOnVideo(.titles)
-        #expect(ed.adjust == nil && ed.panel == .titles && ed.isPanelFolded && ed.project.clips[0].color.exposure == 1)
+        let title = LayerRef.title(ed.project.titles[0].id)
+        ed.selectOnVideo(title)
+        #expect(ed.adjust == nil && ed.isOpen(title) && ed.isPanelFolded && ed.project.clips[0].color.exposure == 1)
     }
 
     @Test func whenThePanelIsFolded() {
         let ed = fullEditor()
-        ed.selectOnVideo(.overlay)
+        ed.selectOnVideo(.window(0))
         #expect(ed.isPanelFolded, "Touched on the video: it is going to be moved")
-        ed.openPanel(.overlay)
+        ed.openLayer(.window(0))
         #expect(!ed.isPanelFolded, "Chosen on the timeline: the panel has its height")
         ed.setPanelFolded(true)
         ed.toggleTool(.layers)
-        #expect(ed.panel == .overlay && !ed.isPanelFolded, "A tab opens a folded panel")
+        #expect(ed.isOpen(.window(0)) && !ed.isPanelFolded, "A tab opens a folded panel")
         ed.toggleTool(.layers)
         #expect(ed.panel == nil)
-        ed.selectOnVideo(.captions)
+        #expect(ed.openLayer == nil, "The next time the tab shows the list")
+        ed.selectOnVideo(.subtitle)
         ed.toggleTool(.video)
         #expect(ed.panel == .video && !ed.isPanelFolded)
         ed.setPanelFolded(true)
@@ -337,7 +369,12 @@ private final class EditorScreen {
 @MainActor
 struct ModeLayoutTests {
     private static let sizes = [CGSize(width: 375, height: 667), CGSize(width: 393, height: 852), CGSize(width: 430, height: 932)]
-    private static let panels: [Panel] = [.video, .captions, .sound, .layers, .filters, .titles, .overlay, .stickers]
+    /// Every tab, and the page of every kind of layer.
+    private static let pages: [(name: String, open: @MainActor (Editor) -> Void)] = [
+        ("window", { $0.openLayer(.window(0)) }), ("title", { $0.openLayer(.title($0.project.titles[0].id)) }),
+        ("sticker", { $0.openLayer(.sticker($0.project.stickers[0].id)) }), ("layers", { $0.select(nil); $0.panel = .layers }),
+        ("video", { $0.panel = .video }), ("captions", { $0.panel = .captions }), ("sound", { $0.panel = .sound }), ("filters", { $0.panel = .filters }),
+    ]
 
     @Test(arguments: [0, 1, 2]) func theVideoIsLargeWhenItIsTouched(_ n: Int) async throws {
         let size = Self.sizes[n]
@@ -347,11 +384,11 @@ struct ModeLayoutTests {
             let screen = try await EditorScreen(ed, size: size)
             defer { screen.close() }
             let player = try #require(screen.player)
-            for panel in aspect == 1 ? Self.panels : [.overlay] {
-                ed.panel = panel
+            for (panel, open) in aspect == 1 ? Self.pages : [Self.pages[0]] {
+                open(ed)
                 try await screen.settle()
-                let open = screen.picture
-                #expect(open.height > 60, "\(size) \(panel) \(open)")
+                let before = screen.picture
+                #expect(before.height > 60, "\(size) \(panel) \(before)")
                 ed.setPanelFolded(true)
                 try await screen.settle()
                 let folded = screen.picture
@@ -361,15 +398,17 @@ struct ModeLayoutTests {
                 let arranged = screen.picture
                 ed.closeFocus(.keep)
                 try await screen.settle()
-                #expect(screen.picture == open, "The same size after returning: \(size) \(panel)")
+                #expect(screen.picture == before, "The same size after returning: \(size) \(panel)")
                 #expect(screen.player === player, "The player started again")
                 if aspect == 1 {
                     let least: CGFloat = n == 0 ? 1.5 : 1.8
-                    #expect(arranged.height >= open.height * least, "\(size) \(panel): \(open.height) → \(arranged.height)")
-                    #expect(folded.height >= open.height * least, "\(size) \(panel): \(open.height) → folded \(folded.height)")
+                    #expect(arranged.height >= before.height * least, "\(size) \(panel): \(before.height) → \(arranged.height)")
+                    #expect(folded.height >= before.height * least, "\(size) \(panel): \(before.height) → folded \(folded.height)")
                     #expect(arranged.height >= size.height * 0.6, "\(size) \(panel): \(arranged.height)")
                 } else {
-                    #expect(arranged.width >= size.width - 1 && folded.height > open.height, "\(size) \(aspect): \(open) \(folded) \(arranged)")
+                    // A wide video may have the whole width, without the margins of 10 points, already with the panel open.
+                    let isWhole = before.width >= size.width - 21 && abs(folded.width - before.width) < 1
+                    #expect(arranged.width >= size.width - 1 && (folded.height > before.height || isWhole), "\(size) \(aspect): \(before) \(folded) \(arranged)")
                 }
                 #expect(arranged.minY >= 0 && arranged.maxY <= size.height + 1)
             }
@@ -381,8 +420,7 @@ struct ModeLayoutTests {
             let ed = fullEditor()
             let screen = try await EditorScreen(ed, size: size)
             defer { screen.close() }
-            ed.panel = .overlay
-            ed.selectedOverlay = 0
+            ed.openLayer(.window(0))
             for tool in [FocusTool.mask(.clip), .mask(.overlay(0)), .zoom, .chromaColor(0), .frame(.clip)] {
                 ed.open(tool)
                 if case .mask(let target) = tool {
@@ -428,8 +466,7 @@ struct ModeLayoutTests {
         let ed = fullEditor()
         let screen = try await EditorScreen(ed, size: Self.sizes[1])
         defer { screen.close() }
-        ed.panel = .overlay
-        ed.selectedOverlay = 0
+        ed.openLayer(.window(0))
         ed.open(.arrange)
         try await screen.settle()
         #expect(ed.arranged == .window(0), "The object of the panel is chosen")
@@ -454,7 +491,7 @@ struct ModeLayoutTests {
         ed.redo()
         ed.closeFocus(.keep)
         try await screen.settle()
-        #expect(ed.panel == .overlay && ed.selectedOverlay == 0 && ed.project.overlays[0] == moved)
+        #expect(ed.isOpen(.window(0)) && ed.project.overlays[0] == moved)
     }
 
     @Test func titlesAndSubtitlesMoveInArrangeToo() async throws {
@@ -464,7 +501,7 @@ struct ModeLayoutTests {
         ed.open(.arrange)
         try await screen.settle()
         let picture = screen.picture, id = ed.project.titles[0].id
-        let layers = ed.placedLayers(on: picture.size, scale: 2).map(\.layer)
+        let layers = ed.placedLayers(on: picture.size, scale: 2).map(\.layer).filter { if case .sticker = $0 { return false } else { return true } }
         #expect(layers == [.window(0), .title(id), .subtitle])
         for layer in [LayerRef.title(id), .subtitle] {
             ed.arrange(layer)
