@@ -47,31 +47,73 @@ struct StageView: View {
                         PlayerLayerView(player: ed.player)
                             .contentShape(Rectangle())
                             .onTapGesture { ed.togglePlay() }
+                            .onLongPressGesture(minimumDuration: 0.2) {
+                                ed.isComparing = ed.adjust?.withoutEffect(ed.project, at: ed.selectedClipIndex) != nil
+                            } onPressingChanged: { pressing in
+                                if !pressing { ed.isComparing = false }
+                            }
                             .accessibilityElement()
                             .accessibilityLabel(localized("Preview"))
                             .accessibilityHint(localized("Double tap to play or pause."))
                             .accessibilityAddTraits(.startsMediaSession)
-                        OverlayHandles(ed: ed, size: fit)
-                        StickerOverlay(ed: ed, size: fit)
-                        TitleOverlay(ed: ed, size: fit)
-                        if ed.project.burn || ed.project.subtitleTrack {
-                            SubtitleOverlay(ed: ed, size: fit)
+                            // An enlarged picture reaches under the other rows and would take their taps.
+                            .allowsHitTesting(ed.focus == nil)
+                        // In a mode that edits one object on the picture the others are not in the way.
+                        if ed.focus == nil || ed.focus == .arrange {
+                            Group {
+                                OverlayHandles(ed: ed, size: fit)
+                                StickerOverlay(ed: ed, size: fit)
+                                TitleOverlay(ed: ed, size: fit)
+                                if ed.project.burn || ed.project.subtitleTrack {
+                                    SubtitleOverlay(ed: ed, size: fit)
+                                }
+                            }
+                            .allowsHitTesting(ed.focus == nil)
                         }
                         // Only over a resting picture: nothing that is being edited is ever under it.
-                        if ed.panel == nil && !ed.playing && ed.work == nil { PlayMark() }
-                        // On top while a mask is edited, so its fingers do not move titles or windows.
-                        if let target = ed.maskTarget { MaskHandles(ed: ed, target: target, size: fit) }
-                        if ed.isEditingZoom { ZoomHandles(ed: ed, size: fit) }
-                        if let i = ed.colorPickOverlay { ColorPickHandles(ed: ed, index: i, size: fit) }
+                        if ed.panel == nil && ed.focus == nil && !ed.playing && ed.work == nil { PlayMark() }
+                        if case .mask(let target) = ed.focus { MaskHandles(ed: ed, target: target, size: fit) }
+                        if ed.focus == .zoom { ZoomHandles(ed: ed, size: fit) }
                     }
                     .frame(width: fit.width, height: fit.height)
                     .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 26))
+                    .clipShape(RoundedRectangle(cornerRadius: ed.focus == nil ? 26 : 0))
+                    .overlay(alignment: .bottomTrailing) {
+                        if ed.panel != nil && ed.focus == nil && ed.work == nil {
+                            PictureButton(icon: "ic_expand", label: localized("Arrange")) { ed.open(.arrange) }
+                                .fadesWhileHeld()
+                                .accessibilityHint(localized("Shows the whole picture large, to move things on it."))
+                                .accessibilityIdentifier("stage.expand")
+                        }
+                    }
+                    .scaleEffect(ed.viewZoom.scale)
+                    .offset(ed.viewZoom.offset)
+                    if ed.focus == .arrange { ArrangeSurface(ed: ed, picture: fit) }
+                    if case .frame(let target) = ed.focus { FrameEditor(ed: ed, target: target) }
+                    if case .chromaColor(let i) = ed.focus, ed.pages.chroma == .color { ChromaColorPicker(ed: ed, index: i) }
+                    if case .chromaColor(let i) = ed.focus, ed.pages.chroma == .result {
+                        TouchSurface(zoom: $ed.viewZoom, picture: fit, zoomsView: { true }, onDrag: { _ in }, onEnd: { _ in })
+                            .onAppear { show(window: i, picture: fit, area: avail) }
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .frame(width: avail.width, height: avail.height)
+            .overlay(alignment: .topTrailing) {
+                if ed.focus != nil && ed.viewZoom.isEnlarged { ViewZoomChip { withAnimation(ModeMotion.change) { ed.viewZoom = ViewZoom() } } }
+            }
+            .clipped()
             .showsMessages(of: ed)
         }
+    }
+
+    /// Enlarges the view so that a window fills it.
+    private func show(window i: Int, picture: CGSize, area: CGSize) {
+        guard let o = ed.project.overlays[safe: i] else { return }
+        let p = PicturePlacement(of: o, at: ed.pos - o.start, canvas: picture)
+        let part = CGRect(x: (p.center.x - p.size.width / 2) / picture.width, y: (p.center.y - p.size.height / 2) / picture.height,
+                          width: p.size.width / picture.width, height: p.size.height / picture.height)
+        withAnimation(ModeMotion.change) { ed.viewZoom = .showing(part, of: picture, in: area) }
     }
 }
 
@@ -82,6 +124,8 @@ struct OverlayHandles: View {
     @ObservedObject private var clock: Clock
     let size: CGSize
     @State private var start: MotionState?
+    /// Turns false also when the system cancels the touch, so nothing stays faded or unsaved.
+    @GestureState private var isTouching = false
 
     init(ed: Editor, size: CGSize) {
         _ed = ObservedObject(wrappedValue: ed)
@@ -99,19 +143,30 @@ struct OverlayHandles: View {
                 .fill(Color.white.opacity(0.001))
                 .overlay(
                     RoundedRectangle(cornerRadius: o.shape == 2 ? w / 2 : (o.shape == 1 ? min(w, h) * 0.12 : 0))
-                        .stroke(ed.panel == .overlay && ed.selectedOverlay == i ? Theme.accent : .clear, lineWidth: 2)
+                        .stroke(ed.panel == .overlay && ed.selectedOverlay == i && ed.focus == nil || ed.arranged == .window(i) ? Theme.accent : .clear, lineWidth: 2)
                 )
                 .frame(width: w, height: h)
                 .rotationEffect(.degrees(st.rot))
                 .contentShape(Rectangle())
-                .gesture(drag(i).simultaneously(with: pinch(i)).simultaneously(with: turn(i)))
+                .gesture(drag(i).simultaneously(with: pinch(i)).simultaneously(with: turn(i)).updating($isTouching) { _, state, _ in state = true })
+                .onChange(of: isTouching) { _, now in if !now { finish() } }
                 .onTapGesture {
                     ed.pause()
                     ed.selectedOverlay = i
-                    ed.panel = .overlay
+                    ed.selectOnVideo(.overlay)
                 }
                 .position(x: CGFloat(st.cx) * size.width, y: CGFloat(st.cy) * size.height)
                 .frame(width: size.width, height: size.height)
+                .onReceive(ed.layerTouches) { touch in
+                    guard case .window(let w) = touch.layer else { return }
+                    switch touch.phase {
+                    case .move(let d): move(w, by: d)
+                    case .pinch(let magnification, let degrees):
+                        if let magnification { resize(w, by: magnification) }
+                        if let degrees { turn(w, by: degrees) }
+                    case .end: finish()
+                    }
+                }
         }
     }
 
@@ -121,6 +176,7 @@ struct OverlayHandles: View {
             ed.pause()
             ed.pushUndo()
             ed.selectedOverlay = i
+            ed.setMoving(true)
             start = o.motionState(at: ed.pos - o.start)
         }
         return start
@@ -139,42 +195,48 @@ struct OverlayHandles: View {
     private func finish() {
         guard start != nil else { return }
         start = nil
+        ed.setMoving(false)
         ed.clipsChanged()
+    }
+
+    private func move(_ i: Int, by d: CGSize) {
+        guard begin(i) != nil else { return }
+        let dx = Double(d.width / size.width), dy = Double(d.height / size.height)
+        change(i) { o, s in
+            o.cx = max(-0.2, min(1.2, s.cx + dx))
+            o.cy = max(-0.2, min(1.2, s.cy + dy))
+        }
+    }
+
+    private func resize(_ i: Int, by magnification: Double) {
+        guard begin(i) != nil else { return }
+        change(i) { o, s in o.scale = max(0.04, min(1.2, s.scale * magnification)) }
+    }
+
+    private func turn(_ i: Int, by degrees: Double) {
+        guard begin(i) != nil else { return }
+        change(i) { o, s in
+            var r = s.rot + degrees
+            if abs(r.truncatingRemainder(dividingBy: 360)) < 4 { r = 0 }
+            o.rot = r.rounded()
+        }
     }
 
     private func drag(_ i: Int) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .onChanged { v in
-                guard begin(i) != nil else { return }
-                let dx = Double(v.translation.width / size.width), dy = Double(v.translation.height / size.height)
-                change(i) { o, s in
-                    o.cx = max(-0.2, min(1.2, s.cx + dx))
-                    o.cy = max(-0.2, min(1.2, s.cy + dy))
-                }
-            }
+            .onChanged { move(i, by: $0.translation) }
             .onEnded { _ in finish() }
     }
 
     private func pinch(_ i: Int) -> some Gesture {
         MagnifyGesture()
-            .onChanged { v in
-                guard begin(i) != nil else { return }
-                let m = Double(v.magnification)
-                change(i) { o, s in o.scale = max(0.04, min(1.2, s.scale * m)) }
-            }
+            .onChanged { resize(i, by: Double($0.magnification)) }
             .onEnded { _ in finish() }
     }
 
     private func turn(_ i: Int) -> some Gesture {
         RotateGesture()
-            .onChanged { v in
-                guard begin(i) != nil else { return }
-                change(i) { o, s in
-                    var r = s.rot + v.rotation.degrees
-                    if abs(r.truncatingRemainder(dividingBy: 360)) < 4 { r = 0 }
-                    o.rot = r.rounded()
-                }
-            }
+            .onChanged { turn(i, by: $0.rotation.degrees) }
             .onEnded { _ in finish() }
     }
 }
@@ -242,12 +304,13 @@ struct SubtitleOverlay: View {
     }
 
     var body: some View {
-        let current = currentText()
+        let current = ed.shownSubtitle
         let style = shownStyle
         ZStack {
             if let current, let r = picture(current, style: style) {
                 Image(decorative: r.image, scale: scale)
                     .scaleEffect(liveZoom.map { $0 / max(0.01, zoomStart ?? 1) } ?? 1)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(ed.arranged == .subtitle ? Theme.accent : .clear, lineWidth: 1.5))
                     .rotationEffect(.degrees(r.rotation))
                     .overlay(alignment: .top) {
                         if twoFingers { sizeBadge(style).offset(y: -30) }
@@ -258,7 +321,7 @@ struct SubtitleOverlay: View {
                     .gesture(dragGesture.simultaneously(with: resizeGesture).updating($touching) { _, state, _ in state = true })
                     .onTapGesture {
                         ed.pause()
-                        if ed.panel != .captions && ed.panel != .style { ed.panel = .captions }
+                        if ed.panel != .style { ed.selectOnVideo(.captions) }
                     }
                     .position(x: r.center.x / scale, y: r.center.y / scale)
             }
@@ -266,6 +329,14 @@ struct SubtitleOverlay: View {
         .frame(width: size.width, height: size.height)
         .onChange(of: touching) { _, now in
             if !now { commit() }
+        }
+        .onReceive(ed.layerTouches) { touch in
+            guard touch.layer == .subtitle else { return }
+            switch touch.phase {
+            case .move(let d): move(by: d)
+            case .pinch(let magnification, let degrees): resize(magnification, degrees)
+            case .end: commit()
+            }
         }
     }
 
@@ -282,54 +353,55 @@ struct SubtitleOverlay: View {
         Badge(text: localized("Scale %d%%", Int((s.scale * 100).rounded())) + (s.rotDeg != 0 ? " · \(Int(s.rotDeg))°" : ""))
     }
 
-    private func currentText() -> (text: String, active: Int, marks: [WordMark])? {
-        guard let r = ed.activeCue else { return nil }
-        let off = ed.ownerOffset(r.owner)
-        let q = ed.cue(r)
-        let active = ed.style.hlMode > 0 ? q.activeWordIndex(at: ed.pos - off) : -1
-        return (q.text, active, q.marks)
-    }
-
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
                 if twoFingers { lockedDrag = v.startLocation }
                 guard lockedDrag != v.startLocation else { return }
-                if dragStart == nil {
-                    ed.pause()
-                    dragStart = (ed.style.posXPct, ed.style.posPct)
-                }
-                guard let s = dragStart else { return }
-                livePos = (LiveTransform.position(from: s.x, moved: Double(v.translation.width), length: Double(size.width)),
-                           LiveTransform.position(from: s.y, moved: Double(v.translation.height), length: Double(size.height)))
+                move(by: v.translation)
             }
+    }
+
+    private func move(by d: CGSize) {
+        if dragStart == nil {
+            ed.pause()
+            ed.setMoving(true)
+            dragStart = (ed.style.posXPct, ed.style.posPct)
+        }
+        guard let s = dragStart else { return }
+        livePos = (LiveTransform.position(from: s.x, moved: Double(d.width), length: Double(size.width)),
+                   LiveTransform.position(from: s.y, moved: Double(d.height), length: Double(size.height)))
     }
 
     /// Pinch and turn as one gesture, so ending one of them does not restart the other.
     private var resizeGesture: some Gesture {
-        pinchAndTurn { magnification, degrees in
-            if !twoFingers {
-                ed.pause()
-                twoFingers = true
-            }
-            if let magnification {
-                if zoomStart == nil {
-                    let current = currentText()
-                    zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
-                    zoomStart = min(ed.style.scale, zoomMax)
-                }
-                liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
-            }
-            if let degrees {
-                if rotateStart == nil { rotateStart = ed.style.rotDeg }
-                liveAngle = LiveTransform.angle(from: rotateStart ?? ed.style.rotDeg, turn: degrees)
-            }
-        } onEnded: {
+        pinchAndTurn { resize($0, $1) } onEnded: {
             if twoFingers { commit() }
         }
     }
 
+    private func resize(_ magnification: Double?, _ degrees: Double?) {
+        if !twoFingers {
+            ed.pause()
+            ed.setMoving(true)
+            twoFingers = true
+        }
+        if let magnification {
+            if zoomStart == nil {
+                let current = ed.shownSubtitle
+                zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
+                zoomStart = min(ed.style.scale, zoomMax)
+            }
+            liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
+        }
+        if let degrees {
+            if rotateStart == nil { rotateStart = ed.style.rotDeg }
+            liveAngle = LiveTransform.angle(from: rotateStart ?? ed.style.rotDeg, turn: degrees)
+        }
+    }
+
     private func commit() {
+        ed.setMoving(false)
         let s = shownStyle
         // One gesture is one Undo step; none when nothing changed.
         ed.changeStyle { $0 = s }

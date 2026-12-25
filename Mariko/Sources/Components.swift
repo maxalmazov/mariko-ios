@@ -20,7 +20,7 @@ struct MText: View {
     }
 
     var body: some View {
-        Text(verbatim: text).font(AppFont.ui(size, bold: bold)).foregroundStyle(color)
+        Text(verbatim: text).font(AppFont.ui(size, bold: bold)).foregroundStyle(color).fadesWhileHeld()
     }
 }
 
@@ -60,7 +60,7 @@ struct PressArea<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Button(action: action, label: content).buttonStyle(PressStyle())
+        Button(action: action, label: content).buttonStyle(PressStyle()).fadesWhileHeld()
     }
 }
 
@@ -76,6 +76,7 @@ struct PrimaryButton: View {
     var body: some View {
         Button(action: action) { PrimaryLabel(label: label, fullWidth: fullWidth, loading: loading) }
             .buttonStyle(PressStyle())
+            .fadesWhileHeld()
             .disabled(loading)
             .accessibilityLabel(label)
             .accessibilityValue(loading ? localized("In progress") : "")
@@ -116,7 +117,7 @@ struct SecondaryButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { SecondaryLabel(icon: icon, label: label, danger: danger) }.buttonStyle(PressStyle())
+        Button(action: action) { SecondaryLabel(icon: icon, label: label, danger: danger) }.buttonStyle(PressStyle()).fadesWhileHeld()
     }
 }
 
@@ -195,6 +196,7 @@ struct IconButton: View {
                 .opacity(enabled ? 1 : Metrics.disabledOpacity)
         }
         .buttonStyle(PressStyle())
+        .fadesWhileHeld()
         .accessibilityLabel(label ?? Self.spokenName(for: icon))
     }
 }
@@ -204,6 +206,7 @@ struct Chip: View {
     static let height: CGFloat = 40
     let label: String
     var selected = false
+    var danger = false
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
@@ -211,7 +214,7 @@ struct Chip: View {
         Button(action: action) {
             Text(verbatim: label)
                 .font(AppFont.ui(TextSize.chip, bold: selected))
-                .foregroundStyle(selected ? Theme.onAccent : Theme.text)
+                .foregroundStyle(selected ? Theme.onAccent : danger ? Theme.danger : Theme.text)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 16)
@@ -221,6 +224,7 @@ struct Chip: View {
                 .opacity(enabled ? 1 : Metrics.disabledOpacity)
         }
         .buttonStyle(PressStyle())
+        .fadesWhileHeld()
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -253,6 +257,7 @@ struct Segmented: View {
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
+        .fadesWhileHeld()
     }
 }
 
@@ -308,6 +313,7 @@ struct ActionTile: View {
             .opacity(enabled ? 1 : Metrics.disabledOpacity)
         }
         .buttonStyle(PressStyle())
+        .fadesWhileHeld()
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -445,6 +451,7 @@ struct PictureTile<Content: View>: View {
             }
         }
         .buttonStyle(PressStyle())
+        .fadesWhileHeld()
         .accessibilityLabel(label ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -485,6 +492,7 @@ struct ListRow<Leading: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .fadesWhileHeld()
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
@@ -532,7 +540,8 @@ extension View {
     func panelLook() -> some View {
         background(UnevenRoundedRectangle(topLeadingRadius: Metrics.radiusLarge, topTrailingRadius: Metrics.radiusLarge, style: .continuous)
             .fill(Theme.surface)
-            .ignoresSafeArea(edges: .bottom))
+            .ignoresSafeArea(edges: .bottom)
+            .fadesWhileHeld())
     }
 
     /// A small window over the screen.
@@ -588,6 +597,11 @@ struct SliderRow: View {
     var format: (Double) -> String = { "\(Int($0.rounded()))" }
     /// Called when the finger is lifted.
     var onEnd: (() -> Void)? = nil
+    @State private var id = UUID()
+    @State private var isHeld = false
+    /// Changed, but `onEnd` does not know yet.
+    @State private var isChanged = false
+    @Environment(\.hold) private var hold
 
     var body: some View {
         VStack(spacing: 2) {
@@ -596,8 +610,12 @@ struct SliderRow: View {
                 Spacer()
                 MText(format(value), size: TextSize.secondary, bold: true).monospacedDigit()
             }
-            Slider(value: $value, in: range, step: step) { editing in
-                if !editing { onEnd?() }
+            Slider(value: Binding(get: { value }, set: { v in
+                guard v != value else { return }
+                value = v
+                isChanged = true
+            }), in: range, step: step) { editing in
+                if editing { begin() } else { end() }
             }
             .tint(Theme.accent)
             .padding(.horizontal, 4)
@@ -605,6 +623,25 @@ struct SliderRow: View {
             .accessibilityLabel(title)
             .accessibilityValue(format(value))
         }
+        .staysBrightWhile(isHeld)
+        .whenReleased(value) { end() }
+    }
+
+    private func begin() {
+        guard TouchWatch.isTouching else { return }
+        isHeld = true
+        hold(.slider(id))
+    }
+
+    /// The watch over the fingers and the slider itself both tell about the end, in any order; a value is reported once.
+    private func end() {
+        if isHeld {
+            isHeld = false
+            hold(nil)
+        }
+        guard isChanged else { return }
+        isChanged = false
+        onEnd?()
     }
 }
 
@@ -628,6 +665,9 @@ struct FineSliderRow: View {
 
     @State private var moving = false
     @State private var live: Double = 0
+    @State private var id = UUID()
+    @State private var isHeld = false
+    @Environment(\.hold) private var hold
 
     var body: some View {
         VStack(spacing: 2) {
@@ -642,6 +682,8 @@ struct FineSliderRow: View {
                 Slider(value: Binding(get: { moving ? live : value }, set: { v in
                     let r = Self.snapped(v, step: step, in: range)
                     if !moving {
+                        // The slider can repeat its value after the finger has left.
+                        guard abs(r - value) >= step / 2 else { return }
                         moving = true
                         live = value
                         onBegin()
@@ -651,10 +693,10 @@ struct FineSliderRow: View {
                         onChange(r)
                     }
                 }), in: range) { editing in
-                    if !editing && moving {
-                        moving = false
-                        onEnd()
-                    }
+                    guard editing else { return end() }
+                    guard TouchWatch.isTouching else { return }
+                    isHeld = true
+                    hold(.slider(id))
                 }
                 .tint(Theme.accent)
                 .accessibilityLabel(title)
@@ -663,6 +705,18 @@ struct FineSliderRow: View {
             }
             .frame(minHeight: Metrics.touch)
         }
+        .staysBrightWhile(isHeld)
+        .whenReleased(live) { end() }
+    }
+
+    private func end() {
+        if isHeld {
+            isHeld = false
+            hold(nil)
+        }
+        guard moving else { return }
+        moving = false
+        onEnd()
     }
 
     /// `value` rounded to the nearest multiple of `step` and kept inside `range`.
@@ -718,6 +772,7 @@ struct SwitchRow: View {
             .background(RoundedRectangle(cornerRadius: Metrics.radius).fill(Theme.surface2))
         }
         .buttonStyle(PressStyle())
+        .fadesWhileHeld()
     }
 }
 
@@ -730,6 +785,7 @@ struct SectionLabel: View {
             .foregroundStyle(Theme.text2)
             .padding(.top, 12)
             .padding(.bottom, 4)
+            .fadesWhileHeld()
     }
 }
 
@@ -786,6 +842,7 @@ struct Swatches: View {
                     .frame(width: Self.size, height: Self.size)
             }
         }
+        .fadesWhileHeld()
     }
 }
 
@@ -871,9 +928,13 @@ struct ToolTabs<ID: Hashable>: View {
     }
 }
 
-/// The first row of the tool panel; an inner page has an arrow back.
+/// The first row of the tool panel; an inner page has an arrow back. The small handle folds the panel to this row: a tap on
+/// it, or a swipe down on the row; a swipe up or another tap brings the panel back.
 struct PanelHeader: View {
     let title: String
+    var isFolded = false
+    /// Nil: the panel cannot be folded now.
+    var onFold: ((Bool) -> Void)? = nil
     var onBack: (() -> Void)? = nil
     let onDone: () -> Void
 
@@ -886,8 +947,31 @@ struct PanelHeader: View {
                 IconButton(icon: "ic_check", tint: Theme.accent, label: localized("Done"), action: onDone).accessibilityIdentifier("panel.done")
             }
             .frame(height: Metrics.touch)
-            Rectangle().fill(Theme.text2.opacity(0.15)).frame(height: 1).padding(.bottom, 8)
+            .contentShape(Rectangle())
+            .overlay(alignment: .top) { if let onFold { handle(onFold) } }
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { v in
+                guard let onFold, abs(v.translation.height) > abs(v.translation.width) else { return }
+                if v.translation.height > 14, !isFolded { onFold(true) }
+                if v.translation.height < -14, isFolded { onFold(false) }
+            })
+            if !isFolded {
+                Rectangle().fill(Theme.text2.opacity(0.15)).frame(height: 1).padding(.bottom, 8)
+            }
         }
+        .fadesWhileHeld()
+    }
+
+    private func handle(_ onFold: @escaping (Bool) -> Void) -> some View {
+        Button {
+            onFold(!isFolded)
+        } label: {
+            Capsule().fill(Theme.text2.opacity(0.5)).frame(width: 36, height: 4)
+                .frame(width: 120, height: Metrics.touch, alignment: .top)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(isFolded ? localized("Unfold the panel") : localized("Fold the panel"))
+        .accessibilityIdentifier("panel.handle")
     }
 }
 
@@ -973,19 +1057,35 @@ struct WindowTitle: View {
 
 /// A choice in a small window.
 struct SheetAction: Identifiable {
-    let id = UUID()
+    var id: String { title }
     let icon: String
     let title: String
     var subtitle: String? = nil
     var danger = false
     var selected = false
+    /// A choice that is seen on the video at once: the window stays, so the next one can be tried.
+    var keepsOpen = false
     let run: () -> Void
 }
 
+/// What a small window offers. The choices are made anew each time it is drawn, so the marked one is always the current one.
 struct ActionSheetContent: Identifiable {
+    struct More {
+        let title: String
+        let actions: () -> [SheetAction]
+    }
+
     let id = UUID()
     let title: String
-    let actions: [SheetAction]
+    let actions: () -> [SheetAction]
+    /// A second choice that depends on the first, as a row of chips.
+    let more: () -> More?
+
+    init(title: String, actions: @escaping @autoclosure () -> [SheetAction], more: @escaping () -> More? = { nil }) {
+        self.title = title
+        self.actions = actions
+        self.more = more
+    }
 }
 
 struct ActionSheetView: View {
@@ -1000,7 +1100,7 @@ struct ActionSheetView: View {
                 .padding(.top, 14)
             ScrollView {
                 VStack(spacing: Metrics.gap) {
-                    ForEach(content.actions) { a in
+                    ForEach(content.actions()) { a in
                         ListRow(icon: a.icon, title: a.title, subtitle: a.subtitle, danger: a.danger, selected: a.selected) {
                             chosen = a.run
                             dismiss()

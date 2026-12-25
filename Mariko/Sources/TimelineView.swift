@@ -37,7 +37,7 @@ struct TimelineView: View {
         self.onAddClip = onAddClip
     }
 
-    @State private var pxPerSec: Double = 60
+    private var pxPerSec: Double { ed.timelineScale }
     @State private var pinchBase: Double?
     @State private var mode: DragMode = .none
     @State private var scrubStart: Double = 0
@@ -61,7 +61,7 @@ struct TimelineView: View {
     @State private var dragTime: Double?
 
     private enum DragMode { case none, pending, scrub, trimLeft, trimRight, cueStart, cueEnd, moveTrack, moveOverlay, moveSticker, moveTitle, titleTrimStart, titleTrimEnd, overlayTrimStart, overlayTrimEnd,
-                                  audioTrimStart, audioTrimEnd, reorderClip, moveCue, moveZoomKey }
+                                  audioTrimStart, audioTrimEnd, reorderClip, moveCue }
 
     private let rulerH: CGFloat = 22
     /// Heights of the main track, the subtitle lane, other lanes and window lanes for the workspace size.
@@ -235,7 +235,7 @@ struct TimelineView: View {
                 MagnifyGesture()
                     .onChanged { v in
                         if pinchBase == nil { pinchBase = pxPerSec }
-                        pxPerSec = max(12, min(500, (pinchBase ?? 60) * v.magnification))
+                        ed.timelineScale = max(12, min(500, (pinchBase ?? 60) * v.magnification))
                     }
                     .onEnded { _ in pinchBase = nil }
             )
@@ -342,7 +342,7 @@ struct TimelineView: View {
                     // Zoom points: diamonds along the top; a hollow one was set by auto zoom.
                     let px = x0 + CGFloat(point.local * pxPerSec)
                     guard px > -10, px < w + 10 else { continue }
-                    let side: CGFloat = ed.isEditingZoom && n == ed.selectedClipIndex ? 7 : 5
+                    let side: CGFloat = 5
                     let diamond = Path { p in
                         p.move(to: CGPoint(x: px, y: r.minY + 9 - side))
                         p.addLine(to: CGPoint(x: px + side, y: r.minY + 9))
@@ -782,11 +782,6 @@ struct TimelineView: View {
                     reorderX = v.location.x
                     let t = timeAt(v.location.x, w)
                     reorderTarget = t <= 0 ? 0 : (ed.clipIndex(at: t) ?? reorderFrom)
-                case .moveZoomKey:
-                    guard var c = trimOrig else { break }
-                    c.moveZoomKey(at: trackIndex, to: trackStart + dt)
-                    ed.showZoom(of: c, at: trimIndex)
-                    if let moved = c.visibleZoomKeys.first(where: { $0.index == trackIndex }) { dragTime = ed.offset(of: trimIndex) + moved.local }
                 case .moveCue:
                     if let m = cueMove { ed.moveCue(owner: m.owner, original: m.cue, by: dt, within: m.bounds) }
                 case .overlayTrimStart, .overlayTrimEnd:
@@ -840,10 +835,6 @@ struct TimelineView: View {
                 case .audioTrimStart, .audioTrimEnd: ed.clipsChanged()
                 case .reorderClip: ed.moveClip(from: reorderFrom, to: reorderTarget)
                 case .moveCue: ed.scheduleAutosave()
-                case .moveZoomKey:
-                    if let original = trimOrig { ed.finishZoom(from: original) }
-                    // A tap without moving goes to the point.
-                    if abs(v.translation.width) < 6 { ed.seekToZoomKey(at: trackStart) }
                 case .overlayTrimStart, .overlayTrimEnd:
                     if let o = ed.project.overlays[safe: trackIndex] {
                         ed.pos = mode == .overlayTrimStart ? o.start + 0.001 : max(o.start, o.end - 0.15)
@@ -908,19 +899,6 @@ struct TimelineView: View {
 
     private func begin(at p: CGPoint, w: CGFloat) {
         mode = .pending
-        if ed.isEditingZoom, let i = ed.selectedClipIndex, p.y > clipY - 8, p.y < clipY + clipH + 8 {
-            let clip = ed.project.clips[i], x0 = xOf(ed.offset(of: i), w)
-            func distance(_ local: Double) -> CGFloat { abs(x0 + CGFloat(local * pxPerSec) - p.x) }
-            if let point = clip.visibleZoomKeys.min(by: { distance($0.local) < distance($1.local) }), distance(point.local) < 20 {
-                mode = .moveZoomKey
-                ed.pause()
-                trimIndex = i
-                trimOrig = clip
-                trackIndex = point.index
-                trackStart = point.local
-                return
-            }
-        }
         if ed.panel == .video, let i = ed.selectedClipIndex, p.y > clipY - 8, p.y < clipY + clipH + 8 {
             let x0 = xOf(ed.offset(of: i), w), x1 = xOf(ed.offset(of: i) + ed.project.clips[i].duration, w)
             if abs(p.x - x0) < 20 || abs(p.x - x1) < 20 {
@@ -1114,7 +1092,7 @@ struct TimelineView: View {
             let oln = overlayLanes
             if let i = ed.project.overlays.indices.first(where: { overlayRect($0, w, lanes: oln).insetBy(dx: 0, dy: -2).contains(p) }) {
                 ed.selectedOverlay = i
-                if ed.panel != .overlay { ed.panel = .overlay }
+                ed.openPanel(.overlay)
                 return
             }
         }
@@ -1124,7 +1102,7 @@ struct TimelineView: View {
             if let i = ed.project.stickers.indices.first(where: { stickerRect($0, w, lanes: sln).insetBy(dx: 0, dy: -2).contains(p) }) {
                 ed.selectedSticker = ed.project.stickers[i].id
                 ed.stickerTab = 0
-                if ed.panel != .stickers { ed.panel = .stickers }
+                ed.openPanel(.stickers)
                 return
             }
         }
@@ -1133,7 +1111,7 @@ struct TimelineView: View {
             let tln = titleLanes
             if let i = ed.project.titles.indices.first(where: { titleRect($0, w, lanes: tln).insetBy(dx: 0, dy: -2).contains(p) }) {
                 ed.selectedTitle = ed.project.titles[i].id
-                if ed.panel != .titles { ed.panel = .titles }
+                ed.openPanel(.titles)
                 return
             }
         }
@@ -1146,7 +1124,7 @@ struct TimelineView: View {
             let ln = lanes
             if let i = ed.project.audios.indices.first(where: { trackRect($0, w, lanes: ln).insetBy(dx: 0, dy: -2).contains(p) }) {
                 ed.selectedAudio = i
-                if ed.panel != .sound { ed.panel = .sound }
+                ed.openPanel(.sound)
                 return
             }
         }
@@ -1159,7 +1137,7 @@ struct TimelineView: View {
                 let off = ed.ownerOffset(o)
                 if let q = ed.cues(o).first(where: { t >= off + $0.start && t < off + $0.end }) {
                     ed.seek(to: off + q.start + 0.001)
-                    if ed.panel != .captions { ed.panel = .captions }
+                    ed.openPanel(.captions)
                     return
                 }
             }

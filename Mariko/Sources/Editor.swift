@@ -85,7 +85,34 @@ final class Editor: ObservableObject {
         }
     }
     @Published var playing = false
-    @Published var panel: Panel? { didSet { if panel != .sound && recorder != nil { stopRecording() } } }
+    @Published var panel: Panel? {
+        didSet {
+            if panel != .sound && recorder != nil { stopRecording() }
+            guard panel != oldValue else { return }
+            isPanelFolded = false
+            // Another object was chosen on the video or the timeline: the open tool belonged to the previous one.
+            if adjust != nil { closeAdjust(.keep) }
+        }
+    }
+    /// Only the header of the panel is shown, so the video is large.
+    @Published var isPanelFolded = false
+    /// The tool in the panel, and the tool that has taken the whole screen (it can lie over the first one).
+    @Published var adjust: AdjustTool?
+    @Published var focus: FocusTool?
+    var adjustStart: EditStep?
+    var focusStart: EditStep?
+    /// The preview shows the picture without the effect of the open tool, while a finger is on the video.
+    @Published var isComparing = false { didSet { if isComparing != oldValue { redrawPreview() } } }
+    /// The slider or the object a finger holds.
+    @Published var held: HeldControl?
+    @Published var viewZoom = ViewZoom()
+    @Published var pages = FocusPages()
+    /// Fingers of "Arrange", for the views of the objects.
+    let layerTouches = PassthroughSubject<LayerTouch, Never>()
+    /// The object chosen in "Arrange".
+    @Published var arranged: LayerRef?
+    /// Points per second of the timeline: kept while the timeline is not on the screen.
+    @Published var timelineScale: Double = 60
     @Published var styleTab = 0
     @Published var work: WorkProgress?
     @Published var toast: String?
@@ -114,12 +141,6 @@ final class Editor: ObservableObject {
     /// Selected sticker id, and the stickers panel tab (0 settings, 1 library) and pack.
     @Published var selectedSticker: UUID?
     @Published var selectedTitle: UUID?
-    /// The picture whose mask is being edited: its outline is shown over the preview.
-    @Published var maskTarget: EffectTarget?
-    /// The zoom window is open: fingers on the preview zoom the picture, and zoom points can be dragged.
-    @Published var isEditingZoom = false
-    /// The window whose background color is being picked with a finger (index in project.overlays).
-    @Published var colorPickOverlay: Int?
     @Published var stickerTab = 1
     @Published var stickerPack = 1
     /// Filters panel: color or style tab, and "apply to all parts".
@@ -163,7 +184,8 @@ final class Editor: ObservableObject {
     private var seekGeneration = 0
     /// The next seek must draw the frame again, even at the same time.
     private var redraws = false
-    private var lastSeek: CMTime?
+    private var redrawPlace: Int64 = 0
+    private var redrawTask: Task<Void, Never>?
     private var recordStart: Double = 0
     private var recordURL: URL?
 
@@ -319,9 +341,25 @@ final class Editor: ObservableObject {
         if !force && clamped == pos && seekTarget == nil && !seeking { return }
         pos = clamped
         redraws = redraws || force
+        if force { redrawAgainLater() }
         // Rounded up: just before a cut the player would show the last frame of the part that ends there.
         seekTarget = CMTime(value: Int64((pos * 600 - 0.001).rounded(.up)), timescale: 600)
         if !seeking { performSeek() }
+    }
+
+    /// A paused player can drop the last of several redraws that follow each other quickly, and then the old picture would stay
+    /// until the playhead moves. So the picture is drawn again when nothing has changed for a moment.
+    private func redrawAgainLater() {
+        redrawTask?.cancel()
+        redrawTask = Task { [weak self] in
+            for pause in [300, 900] {
+                try? await Task.sleep(for: .milliseconds(pause))
+                guard let self, !Task.isCancelled, !self.playing, self.player.currentItem != nil else { return }
+                self.redraws = true
+                if self.seekTarget == nil { self.seekTarget = CMTime(value: Int64((self.pos * 600 - 0.001).rounded(.up)), timescale: 600) }
+                if !self.seeking { self.performSeek() }
+            }
+        }
     }
 
     private func performSeek() {
@@ -333,11 +371,10 @@ final class Editor: ObservableObject {
         if redraws {
             // The picture changed but the time did not: a seek to the same time draws nothing, and it can even drop a frame
             // that is being drawn. A place a hair further inside the same frame makes the player draw again.
-            let hair = CMTime(value: target.seconds < total - 0.01 ? 1 : -1, timescale: 600)
-            target = target + hair
-            if target == lastSeek { target = target + hair }
+            // The places take turns, so a frame drawn before is never taken for the new one.
+            redrawPlace = redrawPlace % 4 + 1
+            target = target + CMTime(value: target.seconds < total - 0.01 ? redrawPlace : -redrawPlace, timescale: 600)
         }
-        lastSeek = target
         redraws = false
         seekGeneration += 1
         let generation = seekGeneration
@@ -357,10 +394,24 @@ final class Editor: ObservableObject {
         }
     }
 
+    /// The project as the preview shows it now: in some modes objects are hidden or an effect is off. The project itself stays.
+    private var shownProject: Project {
+        var p = project
+        if isComparing, let plain = adjust?.withoutEffect(p, at: selectedClipIndex) { p = plain }
+        if let focus { p = focus.seen(p) }
+        return p
+    }
+
+    /// Draws the picture again after a mode changed. The player item stays, so nothing flashes.
+    func redrawPreview() {
+        guard !project.clips.isEmpty else { return }
+        rebuild()
+    }
+
     /// Rebuilds the preview composition after the clips or sound changed.
     func rebuild() {
         rebuildTask?.cancel()
-        let p = project
+        let p = shownProject
         let aspect = canvasAspect
         if p.clips.isEmpty {
             pause()
@@ -418,7 +469,6 @@ final class Editor: ObservableObject {
         seekGeneration += 1
         seeking = false
         seekTarget = nil
-        lastSeek = nil
     }
 
     /// Reports a player item that failed instead of silently showing nothing, and shows the right frame of a ready one.
@@ -489,6 +539,33 @@ final class Editor: ObservableObject {
         styleAdjustmentStart = nil
         guard start.style != style else { return }
         history.record(start)
+        updateHistoryState()
+    }
+
+    /// The state before a tool was opened, with the history as it was.
+    struct EditStep {
+        fileprivate let state: HistoryState
+        fileprivate let history: EditHistory<HistoryState>
+        fileprivate let pos: Double
+    }
+
+    func beginStep() -> EditStep {
+        endStyleAdjustment()
+        return EditStep(state: historyState, history: history, pos: pos)
+    }
+
+    /// All changes since `start` become one Undo step, or none when nothing is different; or they are taken back.
+    func endStep(_ start: EditStep, _ end: ModeEnd) {
+        endStyleAdjustment()
+        let isChanged = historyState != start.state
+        history = start.history
+        switch end {
+        case .keep:
+            if isChanged { history.record(start.state) }
+        case .discard:
+            if isChanged { restore(start.state) }
+            seek(to: start.pos)
+        }
         updateHistoryState()
     }
 
@@ -607,6 +684,15 @@ final class Editor: ObservableObject {
         history.clear()
         styleAdjustmentStart = nil
         updateHistoryState()
+        // Nothing of the previous project is kept or taken back.
+        adjustStart = nil
+        focusStart = nil
+        adjust = nil
+        focus = nil
+        arranged = nil
+        held = nil
+        isComparing = false
+        viewZoom = ViewZoom()
         panel = nil
         selectedAudio = nil
         selectedOverlay = nil
