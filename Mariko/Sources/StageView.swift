@@ -57,6 +57,8 @@ struct StageView: View {
                         if ed.project.burn || ed.project.subtitleTrack {
                             SubtitleOverlay(ed: ed, size: fit)
                         }
+                        // Only over a resting picture: nothing that is being edited is ever under it.
+                        if ed.panel == nil && !ed.playing && ed.work == nil { PlayMark() }
                         // On top while a mask is edited, so its fingers do not move titles or windows.
                         if let target = ed.maskTarget { MaskHandles(ed: ed, target: target, size: fit) }
                         if ed.isEditingZoom { ZoomHandles(ed: ed, size: fit) }
@@ -68,6 +70,7 @@ struct StageView: View {
                 }
             }
             .frame(width: avail.width, height: avail.height)
+            .showsMessages(of: ed)
         }
     }
 }
@@ -183,18 +186,17 @@ struct EmptyStateView: View {
         VStack(spacing: 0) {
             Image("Logo").resizable().scaledToFit().frame(width: 96, height: 96)
             Text(verbatim: "Mariko")
-                .font(AppFont.brand(28))
+                .font(AppFont.brand(TextSize.logo))
                 .foregroundStyle(Theme.text)
                 .padding(.top, 10)
-            MText(localized("Voice subtitles, editing and music.\nSpeech is recognized right on the phone."), size: 14, color: Theme.text2)
+            MText(localized("Voice subtitles, editing and music.\nSpeech is recognized right on the phone."), color: Theme.text2)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
-            PrimaryButton(label: localized("Choose a video from the gallery"), height: 50, action: onPick)
+            PrimaryButton(label: localized("Choose a video from the gallery"), action: onPick)
                 .padding(.top, 22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 26).fill(Theme.bg))
     }
 }
 
@@ -224,7 +226,7 @@ struct SubtitleOverlay: View {
     @State private var liveAngle: Double?
     @State private var twoFingers = false
     /// Once a second finger joins, moving stops until all fingers are lifted (no sliding while resizing).
-    @State private var dragLocked = false
+    @State private var lockedDrag: CGPoint?
     @GestureState private var touching = false
 
     /// The style with the values of the gesture in progress.
@@ -277,13 +279,7 @@ struct SubtitleOverlay: View {
     }
 
     private func sizeBadge(_ s: StyleSettings) -> some View {
-        Text(verbatim: localized("Scale %d%%", Int((s.scale * 100).rounded())) + (s.rotDeg != 0 ? " · \(Int(s.rotDeg))°" : ""))
-            .font(AppFont.semibold(12))
-            .foregroundStyle(Theme.onAccent)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Theme.accent))
-            .fixedSize()
+        Badge(text: localized("Scale %d%%", Int((s.scale * 100).rounded())) + (s.rotDeg != 0 ? " · \(Int(s.rotDeg))°" : ""))
     }
 
     private func currentText() -> (text: String, active: Int, marks: [WordMark])? {
@@ -297,8 +293,8 @@ struct SubtitleOverlay: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
-                if twoFingers { dragLocked = true }
-                guard !dragLocked else { return }
+                if twoFingers { lockedDrag = v.startLocation }
+                guard lockedDrag != v.startLocation else { return }
                 if dragStart == nil {
                     ed.pause()
                     dragStart = (ed.style.posXPct, ed.style.posPct)
@@ -311,26 +307,26 @@ struct SubtitleOverlay: View {
 
     /// Pinch and turn as one gesture, so ending one of them does not restart the other.
     private var resizeGesture: some Gesture {
-        MagnifyGesture().simultaneously(with: RotateGesture())
-            .onChanged { v in
-                if !twoFingers {
-                    ed.pause()
-                    twoFingers = true
-                }
-                if let m = v.first?.magnification {
-                    if zoomStart == nil {
-                        let current = currentText()
-                        zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
-                        zoomStart = min(ed.style.scale, zoomMax)
-                    }
-                    liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: Double(m), upTo: zoomMax)
-                }
-                if let r = v.second?.rotation {
-                    if rotateStart == nil { rotateStart = ed.style.rotDeg }
-                    liveAngle = LiveTransform.angle(from: rotateStart ?? ed.style.rotDeg, turn: r.degrees)
-                }
+        pinchAndTurn { magnification, degrees in
+            if !twoFingers {
+                ed.pause()
+                twoFingers = true
             }
-            .onEnded { _ in twoFingers = false }
+            if let magnification {
+                if zoomStart == nil {
+                    let current = currentText()
+                    zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
+                    zoomStart = min(ed.style.scale, zoomMax)
+                }
+                liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
+            }
+            if let degrees {
+                if rotateStart == nil { rotateStart = ed.style.rotDeg }
+                liveAngle = LiveTransform.angle(from: rotateStart ?? ed.style.rotDeg, turn: degrees)
+            }
+        } onEnded: {
+            if twoFingers { commit() }
+        }
     }
 
     private func commit() {
@@ -344,7 +340,6 @@ struct SubtitleOverlay: View {
         rotateStart = nil
         liveAngle = nil
         twoFingers = false
-        dragLocked = false
     }
 }
 

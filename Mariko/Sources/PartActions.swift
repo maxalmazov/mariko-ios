@@ -44,72 +44,35 @@ enum PartActionLayout {
     static func all(isPhoto: Bool) -> [PartAction] { main(isPhoto: isPhoto) + more(isPhoto: isPhoto).flatMap(\.actions) }
 }
 
-/// Large equal tiles for a few actions: all of them visible at once, no sideways scrolling.
-struct ActionGrid: View {
-    let actions: [ContextAction]
-    static let minTile = CGSize(width: 72, height: 62)
-    private let columns = [GridItem(.adaptive(minimum: ActionGrid.minTile.width, maximum: 130), spacing: 6)]
-
-    var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-            ForEach(actions) { a in
-                Button(action: a.perform) {
-                    VStack(spacing: 4) {
-                        MIcon(name: a.icon, size: a.showsLabel ? 22 : 28, tint: a.danger ? Theme.danger : Theme.text)
-                        if a.showsLabel {
-                            Text(verbatim: a.label)
-                                .font(AppFont.regular(12))
-                                .foregroundStyle(a.danger ? Theme.danger : Theme.text)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: ActionGrid.minTile.height)
-                    .padding(.horizontal, 4)
-                    .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall + 2).fill(Theme.surface2))
-                    .opacity(a.enabled ? 1 : Metrics.disabledOpacity)
-                }
-                .buttonStyle(PressStyle())
-                .disabled(!a.enabled)
-                .accessibilityLabel(a.label)
-                .accessibilityIdentifier("action.\(a.id)")
-            }
-        }
-    }
-}
-
 /// The less used actions, in titled groups. An action runs after the sheet is gone, because many of them
 /// open a sheet of their own.
 struct MoreActionsSheet: View {
     let groups: [(title: String, actions: [ContextAction])]
     @Environment(\.dismiss) private var dismiss
+    @State private var chosen: (() -> Void)?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    MText(localized("Other actions"), size: 18, bold: true).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    IconButton(icon: "ic_close", label: localized("Close")) { dismiss() }
-                }
+                WindowTitle(title: localized("Other actions"), onClose: { dismiss() })
                 ForEach(groups.indices, id: \.self) { g in
                     ToolGroup(title: groups[g].title, actions: groups[g].actions.map(closing))
                 }
             }
-            .padding(18)
+            .padding(Metrics.padding)
         }
         .background(Theme.surface.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
         .presentationBackground(Theme.surface)
         .presentationDragIndicator(.visible)
+        .runsWhenClosed(chosen)
     }
 
     private func closing(_ a: ContextAction) -> ContextAction {
         ContextAction(id: a.id, icon: a.icon, label: a.label, danger: a.danger, enabled: a.enabled) {
+            chosen = a.perform
             dismiss()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { a.perform() }
         }
     }
 }
