@@ -222,7 +222,13 @@ final class DesignTests: AppTestCase {
         titleField.typeText("Сегодня\n")
         app.buttons["title.numbers"].tap()
         titleField.typeText("Кофе\nПрогулка")
-        checkButtons("the window of the text")
+        // The fonts and the colors scroll sideways; everything else is on the screen, over the keyboard.
+        for id in ["bullets", "numbers", "bold", "italic", "underline", "align", "smaller", "larger", "done"] {
+            let b = app.buttons["title." + id]
+            XCTAssertTrue(b.isHittable && b.frame.minX >= 0 && b.frame.maxX <= app.frame.maxX, "\(id): \(b.frame)")
+            XCTAssertLessThanOrEqual(b.frame.maxY, app.keyboards.firstMatch.frame.minY + 1, id)
+        }
+        XCTAssertGreaterThan(titleField.frame.height, 55, "No room to write")
         designShot("37-text-window", after: 1)
         app.buttons["title.done"].tap()
         try waitFor("the title") { self.app.buttons["panel.back"].exists && !self.titleField.exists }
