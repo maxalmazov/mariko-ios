@@ -256,6 +256,59 @@ final class DesignTests: AppTestCase {
         designShot("21-settings")
     }
 
+    /// The panel over the video and the timeline: opened by a swipe or its button, closed by a choice, a swipe or a tap beside it.
+    func testExpandedPanel() throws {
+        try launch(with: ["speech.mp4"])
+        try waitForPicture()
+        try open("Фильтры")
+        let button = app.buttons["panel.expand"], done = app.buttons["panel.done"]
+        settle(done)
+        let picture = stage.frame, usual = done.frame
+        func isUsual() -> Bool { abs(done.frame.minY - usual.minY) < 2 }
+        // The check mark has its place and is drawn there, not cut off.
+        func isLarge() -> Bool {
+            let f = done.frame, screen = app.frame.size
+            guard abs(f.minY / screen.height - 0.2) < 0.08, let image = XCUIScreen.main.screenshot().image.cgImage, let p = Pixels(image) else { return false }
+            return stride(from: 0.2, to: 0.8, by: 0.02).contains { x in
+                stride(from: 0.2, to: 0.8, by: 0.02).contains { y in
+                    let c = p.color(at: CGPoint(x: (f.minX + f.width * x) / screen.width, y: (f.minY + f.height * y) / screen.height))
+                    return c.r > 180 && c.g < 110
+                }
+            }
+        }
+        button.tap()
+        try waitFor("the large panel") { isLarge() }
+        checkTabs()
+        checkButtons("the large panel")
+        designShot("35-panel-expanded")
+        // A choice shows the video and the timeline, which have not moved.
+        let filter = app.buttons.matching(NSPredicate(format: "label == 'Ч/Б'")).firstMatch
+        try reveal(filter, "a filter")
+        filter.tap()
+        try waitFor("the usual panel after a choice") { isUsual() }
+        XCTAssertEqual(stage.frame, picture)
+        // Fingers on the header.
+        func swipeHeader(_ dy: CGFloat) {
+            let from = done.coordinate(withNormalizedOffset: CGVector(dx: -1.8, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: dy)))
+        }
+        swipeHeader(-120)
+        try waitFor("the large panel after a swipe") { isLarge() }
+        swipeHeader(120)
+        try waitFor("the usual panel after a swipe") { isUsual() }
+        // A tap on what is seen of the video.
+        button.tap()
+        try waitFor("the large panel again") { isLarge() }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        try waitFor("the usual panel after a tap beside it") { isUsual() }
+        // The other tabs open in the large panel too, and a tool has the same button.
+        button.tap()
+        try waitFor("the large panel") { isLarge() }
+        app.buttons["tool.ic_text"].tap()
+        try waitFor("the subtitles in it") { isLarge() && self.app.buttons["tool.ic_text"].isSelected }
+        designShot("36-subtitles-expanded")
+    }
+
     func testEmptyScreenAndThemes() throws {
         launch()
         try waitFor("the empty screen") { self.find("Выбрать видео из галереи").exists }

@@ -16,9 +16,11 @@ struct EditorView: View {
     @State private var showProjects = false
     @State private var showSettings = false
     @State private var showExport = false
-    @State private var showFiles = false
-    @State private var filesForOverlay = false
     @State private var showTimelineOptions = false
+    /// The height of the panel with the tabs before it was expanded.
+    @State private var usualPanelHeight: CGFloat = 0
+    /// About the height of the tabs under an open panel.
+    private static let tabsHeight: CGFloat = 60
     /// While the keyboard is up, the timeline and tool tabs step aside so the text field stays visible.
     @State private var keyboardUp = false
     @Environment(\.scenePhase) private var scenePhase
@@ -53,10 +55,20 @@ struct EditorView: View {
                 }
                 .fadesWhileHeld()
                 .stepsAside(isAside)
-                bottomArea(maxPanelHeight: geo.size.height * (keyboardUp ? 0.62 : panelShare))
+                let isExpanded = ed.isPanelExpanded && ed.panel != nil && !isAside
+                bottomArea(maxPanelHeight: isExpanded ? geo.size.height * 0.8 - (ed.adjust == nil ? Self.tabsHeight : 0)
+                                                      : geo.size.height * (keyboardUp ? 0.62 : panelShare), isExpanded: isExpanded)
+                    // Before the frame: it cuts off what is higher than its view.
+                    .stepsAside(onlyPicture || ed.sheet != nil)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !ed.isPanelExpanded { usualPanelHeight = $0 } }
+                    // The expanded panel lies over the video and the timeline, which keep their places under it.
+                    .frame(height: isExpanded && usualPanelHeight > 0 ? usualPanelHeight : nil, alignment: .bottom)
+                    .background(alignment: .bottom) {
+                        if isExpanded { makesPanelSmaller.frame(height: geo.size.height + 100) }
+                    }
+                    .zIndex(isExpanded ? 1 : 0)
                     // The panel takes its share only while the rest fits: on a small iPhone the tool tabs were pushed below the screen.
                     .layoutPriority(1)
-                    .stepsAside(onlyPicture || ed.sheet != nil)
                 if let tool = ed.focus {
                     FocusBottom(ed: ed, tool: tool, maxHeight: FocusBottom.barHeight(of: tool, screen: geo))
                         .layoutPriority(1)
@@ -110,9 +122,6 @@ struct EditorView: View {
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
         .sheet(item: $ed.importFailure) { ImportErrorView(failure: $0) }
         .sheet(item: $ed.exported, onDismiss: { ed.discardExport() }) { ExportResultView(video: $0) }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: VideoImporter.fileTypes, allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r, !urls.isEmpty { ed.addVideoFiles(urls, overlay: filesForOverlay) }
-        }
         .fullScreenCover(item: Binding(get: { ed.checkURL.map { CheckItem(url: $0) } },
                                        set: { if $0 == nil { ed.checkURL = nil } })) { item in
             CheckPlayerView(url: item.url) {
@@ -171,6 +180,18 @@ struct EditorView: View {
     /// Too low for a panel and every lane together with a video worth looking at (iPhone SE).
     private func isShort(_ geo: GeometryProxy) -> Bool {
         geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom < 700
+    }
+
+    /// What is seen of the video and the timeline over the expanded panel: a tap there brings them back.
+    private var makesPanelSmaller: some View {
+        Color.black.opacity(0.5)
+            .contentShape(Rectangle())
+            .onTapGesture { ed.setPanelExpanded(false) }
+            .fadesWhileHeld()
+            .transition(.opacity)
+            .accessibilityElement()
+            .accessibilityLabel(localized("Make the panel smaller"))
+            .accessibilityAddTraits(.isButton)
     }
 
     private var closesSmallWindow: some View {
@@ -277,8 +298,7 @@ struct EditorView: View {
                     return
                 }
                 #endif
-                filesForOverlay = overlay
-                showFiles = true
+                FilePicker.open(VideoImporter.fileTypes, allowsMultipleSelection: true) { ed.addVideoFiles($0, overlay: overlay) }
             },
         ])
     }
@@ -298,10 +318,10 @@ struct EditorView: View {
     ]
 
     @ViewBuilder
-    private func bottomArea(maxPanelHeight: CGFloat) -> some View {
+    private func bottomArea(maxPanelHeight: CGFloat, isExpanded: Bool) -> some View {
         VStack(spacing: 0) {
             if let panel = ed.panel {
-                PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, onPickVideo: { chooseSource(overlay: false) },
+                PanelHost(ed: ed, panel: panel, maxHeight: maxPanelHeight, isExpanded: isExpanded, onPickVideo: { chooseSource(overlay: false) },
                           onPickOverlay: { chooseSource(overlay: true) })
             }
             // The tool tabs stay visible, except while typing and while a tool is open in the panel; the open one is marked.

@@ -72,7 +72,6 @@ struct StickerLibrary: View {
     @ObservedObject var ed: Editor
     @State private var picking = false
     @State private var pickItem: PhotosPickerItem?
-    @State private var fileImport = false
 
     var body: some View {
         let packs = StickerStore.packNames.count
@@ -116,9 +115,6 @@ struct StickerLibrary: View {
                 }
             }
         }
-        .fileImporter(isPresented: $fileImport, allowedContentTypes: [.image]) { r in
-            if case .success(let url) = r { addPicture(from: url) }
-        }
     }
 
     /// Captions are twice as wide as other stickers.
@@ -160,7 +156,7 @@ struct StickerLibrary: View {
                     return
                 }
                 #endif
-                fileImport = true
+                FilePicker.openOne([.image]) { addPicture(from: $0) }
             },
         ])
     }

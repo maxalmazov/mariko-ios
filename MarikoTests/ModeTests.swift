@@ -199,6 +199,37 @@ struct ModeStateTests {
         #expect(!ed.isPanelFolded, "A tool needs its controls")
     }
 
+    @Test func whenThePanelIsExpanded() {
+        let ed = fullEditor()
+        ed.setPanelExpanded(true)
+        #expect(!ed.isPanelExpanded, "There is no panel")
+        ed.panel = .video
+        ed.setPanelExpanded(true)
+        ed.toggleTool(.filters)
+        #expect(ed.isPanelExpanded, "The tabs change its content")
+        ed.setPanelFolded(true)
+        #expect(ed.isPanelFolded && !ed.isPanelExpanded)
+        ed.setPanelExpanded(true)
+        #expect(!ed.isPanelFolded && ed.isPanelExpanded)
+        ed.open(.volume)
+        #expect(!ed.isPanelExpanded, "A tool shows what it does")
+        ed.setPanelExpanded(true)
+        ed.closeAdjust(.keep)
+        #expect(!ed.isPanelExpanded)
+        ed.setPanelExpanded(true)
+        ed.sheet = ActionSheetContent(title: "", actions: [])
+        #expect(!ed.isPanelExpanded, "A small window takes its place")
+        ed.sheet = nil
+        ed.setPanelExpanded(true)
+        ed.open(.arrange)
+        ed.closeFocus(.keep)
+        #expect(!ed.isPanelExpanded)
+        ed.setPanelExpanded(true)
+        ed.closePanel()
+        ed.panel = .sound
+        #expect(!ed.isPanelExpanded, "It opens at its usual height")
+    }
+
     @Test func onlyTheEditedWindowIsDrawn() {
         var p = fullEditor().project
         p.overlays.append(p.overlays[0])

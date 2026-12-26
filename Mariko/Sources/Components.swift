@@ -116,8 +116,13 @@ struct SecondaryButton: View {
     var danger = false
     let action: () -> Void
 
+    @Environment(\.onChoice) private var onChoice
+
     var body: some View {
-        Button(action: action) { SecondaryLabel(icon: icon, label: label, danger: danger) }.buttonStyle(PressStyle()).fadesWhileHeld()
+        Button {
+            action()
+            onChoice()
+        } label: { SecondaryLabel(icon: icon, label: label, danger: danger) }.buttonStyle(PressStyle()).fadesWhileHeld()
     }
 }
 
@@ -294,8 +299,13 @@ struct ActionTile: View {
 
     private var tint: Color { danger ? Theme.danger : selected ? Theme.accent : Theme.text }
 
+    @Environment(\.onChoice) private var onChoice
+
     var body: some View {
-        Button(action: action) {
+        Button {
+            action()
+            onChoice()
+        } label: {
             VStack(spacing: 6) {
                 if let icon {
                     MIcon(name: icon, size: showsLabel ? 22 : 28, tint: tint)
@@ -443,8 +453,13 @@ struct PictureTile<Content: View>: View {
     let action: () -> Void
     @ViewBuilder let content: () -> Content
 
+    @Environment(\.onChoice) private var onChoice
+
     var body: some View {
-        Button(action: action) {
+        Button {
+            action()
+            onChoice()
+        } label: {
             VStack(spacing: 3) {
                 content()
                     .frame(width: width, height: height)
@@ -477,8 +492,13 @@ struct ListRow<Leading: View>: View {
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
 
+    @Environment(\.onChoice) private var onChoice
+
     var body: some View {
-        Button(action: action) {
+        Button {
+            action()
+            onChoice()
+        } label: {
             HStack(spacing: 12) {
                 leading()
                 VStack(alignment: .leading, spacing: 2) {
@@ -941,8 +961,10 @@ struct ToolTabs<ID: Hashable>: View {
 struct PanelHeader: View {
     let title: String
     var isFolded = false
+    var isExpanded = false
     /// Nil: the panel cannot be folded now.
     var onFold: ((Bool) -> Void)? = nil
+    var onExpand: ((Bool) -> Void)? = nil
     var onBack: (() -> Void)? = nil
     let onDone: () -> Void
 
@@ -952,15 +974,24 @@ struct PanelHeader: View {
                 if let onBack { IconButton(icon: "ic_back", action: onBack).padding(.leading, -10).accessibilityIdentifier("panel.back") }
                 MText(title, size: TextSize.panelTitle, bold: true).accessibilityAddTraits(.isHeader)
                 Spacer()
+                if let onExpand {
+                    IconButton(icon: isExpanded ? "ic_down" : "ic_up", tint: Theme.text2,
+                               label: isExpanded ? localized("Make the panel smaller") : localized("Make the panel larger")) { onExpand(!isExpanded) }
+                        .accessibilityIdentifier("panel.expand")
+                }
                 IconButton(icon: "ic_check", tint: Theme.accent, label: localized("Done"), action: onDone).accessibilityIdentifier("panel.done")
             }
             .frame(height: Metrics.touch)
             .contentShape(Rectangle())
-            .overlay(alignment: .top) { if let onFold { handle(onFold) } }
+            .overlay(alignment: .top) { if onFold != nil || onExpand != nil { handle } }
             .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { v in
-                guard let onFold, abs(v.translation.height) > abs(v.translation.width) else { return }
-                if v.translation.height > 14, !isFolded { onFold(true) }
-                if v.translation.height < -14, isFolded { onFold(false) }
+                guard abs(v.translation.height) > max(14, abs(v.translation.width)) else { return }
+                // One height at a time: folded, usual, over the video.
+                if v.translation.height > 0 {
+                    if isExpanded { onExpand?(false) } else if !isFolded { onFold?(true) }
+                } else {
+                    if isFolded { onFold?(false) } else if !isExpanded { onExpand?(true) }
+                }
             })
             if !isFolded {
                 Rectangle().fill(Theme.text2.opacity(0.15)).frame(height: 1).padding(.bottom, 8)
@@ -969,16 +1000,18 @@ struct PanelHeader: View {
         .fadesWhileHeld()
     }
 
-    private func handle(_ onFold: @escaping (Bool) -> Void) -> some View {
+    /// Folds and unfolds the panel. An expanded one, and that of a tool, which cannot be folded, changes between the larger heights.
+    private var handle: some View {
         Button {
-            onFold(!isFolded)
+            if let onFold, !isExpanded { onFold(!isFolded) } else { onExpand?(!isExpanded) }
         } label: {
             Capsule().fill(Theme.text2.opacity(0.5)).frame(width: 36, height: 4)
                 .frame(width: 120, height: Metrics.touch, alignment: .top)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel(isFolded ? localized("Unfold the panel") : localized("Fold the panel"))
+        .accessibilityLabel(isFolded ? localized("Unfold the panel") : isExpanded ? localized("Make the panel smaller")
+                            : onFold != nil ? localized("Fold the panel") : localized("Make the panel larger"))
         .accessibilityIdentifier("panel.handle")
     }
 }

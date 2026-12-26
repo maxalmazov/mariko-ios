@@ -49,10 +49,12 @@ class AppTestCase: XCTestCase {
         launch(files: all, extra: extra)
         try pickVideos()
         // Right after the simulator has started, its media services can stall on the first video. Only then: once more.
-        if !Self.hasImported, !wait(120, { self.clips.count == videos.count }), app.buttons["Отмена"].exists {
-            // It may end by itself just now.
-            app.buttons["Отмена"].tap()
-            if !wait(5, { self.clips.count == videos.count }) {
+        if !Self.hasImported, !wait(120, { self.clips.count == videos.count }), let cancel = try? app.buttons["Отмена"].snapshot().frame {
+            // It may end by itself just now, so the button can be gone: a tap on a place needs no button.
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: cancel.midX, dy: cancel.midY)).tap()
+            // Then either the videos are there, or the button that adds the first one is.
+            _ = wait(60) { self.clips.count == videos.count || self.find("Выбрать видео из галереи").exists }
+            if !wait(10, { self.clips.count == videos.count }) {
                 print("UITEST the first import after the start of the simulator was repeated")
                 try pickVideos()
             }

@@ -96,6 +96,8 @@ final class Editor: ObservableObject {
     }
     /// Only the header of the panel is shown, so the video is large.
     @Published var isPanelFolded = false
+    /// The panel covers the timeline and the video, to look through what it has.
+    @Published var isPanelExpanded = false
     /// The tool in the panel, and the tool that has taken the whole screen (it can lie over the first one).
     @Published var adjust: AdjustTool?
     @Published var focus: FocusTool?
@@ -116,7 +118,7 @@ final class Editor: ObservableObject {
     @Published var styleTab = 0
     @Published var work: WorkProgress?
     @Published var toast: String?
-    @Published var sheet: ActionSheetContent?
+    @Published var sheet: ActionSheetContent? { didSet { if sheet != nil, isPanelExpanded { isPanelExpanded = false } } }
     /// A video that could not be added: shown in a window with the details.
     @Published var importFailure: ImportFailure?
     @Published var canUndo = false

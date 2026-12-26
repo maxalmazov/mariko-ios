@@ -10,7 +10,6 @@ struct VideoPanel: View {
     let onPickVideo: () -> Void
     @State private var fillers: FillerChoice?
     @State private var photoItems: [PhotosPickerItem] = []
-    @State private var photoFilesOpen = false
     @State private var transcriptOpen = false
 
     var body: some View {
@@ -36,9 +35,6 @@ struct VideoPanel: View {
             ed.addPhotos(items)
             photoItems = []
         }
-        .fileImporter(isPresented: $photoFilesOpen, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { ed.addPhotoFiles(urls) }
-        }
         .sheet(item: $fillers) { FillerSheet(ed: ed, choice: $0) }
     }
 
@@ -56,7 +52,7 @@ struct VideoPanel: View {
                     return
                 }
                 #endif
-                photoFilesOpen = true
+                FilePicker.open([.image], allowsMultipleSelection: true) { ed.addPhotoFiles($0) }
             }
                 .accessibilityLabel(localized("Add photos from Files"))
         }

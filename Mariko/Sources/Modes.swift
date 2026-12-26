@@ -158,6 +158,7 @@ extension Editor {
         adjustStart = beginStep()
         withAnimation(ModeMotion.change) {
             isPanelFolded = false
+            isPanelExpanded = false
             adjust = tool
         }
         announce(tool.title)
@@ -168,7 +169,10 @@ extension Editor {
         isComparing = false
         if let start = adjustStart { endStep(start, end) }
         adjustStart = nil
-        withAnimation(ModeMotion.change) { adjust = nil }
+        withAnimation(ModeMotion.change) {
+            isPanelExpanded = false
+            adjust = nil
+        }
         announce(nil)
     }
 
@@ -182,7 +186,10 @@ extension Editor {
         viewZoom = ViewZoom()
         pages = FocusPages()
         prepare(tool)
-        withAnimation(ModeMotion.change) { focus = tool }
+        withAnimation(ModeMotion.change) {
+            isPanelExpanded = false
+            focus = tool
+        }
         redrawPreview()
         announce(tool.title)
     }
@@ -255,7 +262,19 @@ extension Editor {
     func setPanelFolded(_ folded: Bool) {
         guard panel != nil, isPanelFolded != folded else { return }
         if folded { hideKeyboard() }
-        withAnimation(ModeMotion.change) { isPanelFolded = folded }
+        withAnimation(ModeMotion.change) {
+            isPanelFolded = folded
+            isPanelExpanded = false
+        }
+    }
+
+    /// Lays the panel over the timeline and the video, or gives it its usual height again.
+    func setPanelExpanded(_ expanded: Bool) {
+        guard panel != nil, isPanelExpanded != expanded else { return }
+        withAnimation(ModeMotion.change) {
+            if expanded { isPanelFolded = false }
+            isPanelExpanded = expanded
+        }
     }
 
     /// Fades everything but the video while an object is moved with a finger.

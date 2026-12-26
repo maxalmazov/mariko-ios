@@ -3,7 +3,6 @@ import UniformTypeIdentifiers
 
 struct SoundPanel: View {
     @ObservedObject var ed: Editor
-    @State private var importing = false
     @State private var origVol: Double = 100
 
     var body: some View {
@@ -13,9 +12,6 @@ struct SoundPanel: View {
             } else {
                 content
             }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { r in
-            if case .success(let url) = r { ed.addMusic(from: url) }
         }
         .onAppear { origVol = ed.project.origVolPct }
         // Undo moves the slider back too.
@@ -70,7 +66,7 @@ struct SoundPanel: View {
                     return
                 }
                 #endif
-                importing = true
+                FilePicker.openOne([.audio]) { ed.addMusic(from: $0) }
             },
             ContextAction(id: "voice", icon: "ic_mic", label: localized("Record voice")) { ed.startRecording() },
         ])

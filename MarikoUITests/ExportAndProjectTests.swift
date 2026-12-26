@@ -88,6 +88,79 @@ final class ExportAndProjectTests: AppTestCase {
         XCTAssertEqual(v.duration, 90, accuracy: 0.1)
     }
 
+    /// The real picker of the system opens from every button; the other tests get their files without it.
+    func testSystemFilePickers() throws {
+        try launch(with: ["second.mp4"])
+        // The next start has no files prepared.
+        app.terminate()
+        launch(reset: false)
+        let picker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        var closed: [String] = []
+        func check(_ name: String, _ tapButton: () throws -> Void) throws {
+            try tapButton()
+            if wait(40, { picker.exists }) {
+                screenshot("picker-" + name)
+                picker.buttons.firstMatch.exists ? cancelPicker(picker) : app.swipeDown()
+                _ = wait(20) { !picker.exists }
+                settle(app.buttons["editor.export"])
+            } else {
+                closed.append(name)
+                screenshot("no-picker-" + name)
+            }
+        }
+        try check("photo") { try open("Видео"); try tap("Добавить фото из Файлов") }
+        try check("video") { try open("Видео"); try tap("Добавить видео"); try tap("Из «Файлов»") }
+        try check("music") { try open("Звук"); try tap("Музыка из файла") }
+        try check("photo-layer") {
+            try openLayers()
+            app.buttons["action.layer.photo"].tap()
+            try tap("Из «Файлов»")
+        }
+        try check("srt") { try openMore("Загрузить .srt", in: "Субтитры") }
+        XCTAssertEqual(closed, [], "These buttons open nothing")
+
+        // A file chosen in the window becomes a track.
+        try putIntoFiles("music.m4a")
+        try open("Звук")
+        try tap("Музыка из файла")
+        try waitFor("the picker", 40) { picker.exists }
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'music'")).firstMatch
+        if !wait(10, { file.exists }) {
+            for name in ["Browse", "Обзор"] where app.buttons[name].exists { app.buttons[name].tap() }
+            for name in ["On My iPhone", "На iPhone"] {
+                let place = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+                if wait(5, { place.exists }) { place.tap() }
+            }
+        }
+        screenshot("files")
+        try waitFor("the file", 20) { file.exists }
+        file.tap()
+        try waitForProject("a track", 60) { self.list("audios").count == 1 }
+    }
+
+    /// Puts a file where the system window shows it: "On My iPhone" of the simulator.
+    private func putIntoFiles(_ name: String) throws {
+        let shared = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Shared/AppGroup")
+        let files = FileManager.default
+        let folders = try files.contentsOfDirectory(at: shared, includingPropertiesForKeys: nil)
+            .map { $0.appendingPathComponent("File Provider Storage") }.filter { files.fileExists(atPath: $0.path) }
+        print("UITEST folders of Files: \(folders.map(\.path))")
+        XCTAssertFalse(folders.isEmpty, "No folder of the app Files")
+        for folder in folders {
+            let place = folder.appendingPathComponent(name)
+            if !files.fileExists(atPath: place.path) { try files.copyItem(atPath: Self.media(name), toPath: place.path) }
+        }
+    }
+
+    private func cancelPicker(_ picker: XCUIElement) {
+        for name in ["Cancel", "Отменить", "Отмена"] where picker.buttons[name].exists {
+            picker.buttons[name].tap()
+            return
+        }
+        app.swipeDown(velocity: .fast)
+    }
+
     func testConversionOfProRes() async throws {
         try launch(with: ["prores.mov"])
         screenshot("converted")

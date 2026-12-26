@@ -6,6 +6,8 @@ struct PanelHost: View {
     @ObservedObject var ed: Editor
     let panel: Panel
     let maxHeight: CGFloat
+    /// The panel lies over the video and the timeline, as high as `maxHeight` lets it be.
+    var isExpanded = false
     let onPickVideo: () -> Void
     let onPickOverlay: () -> Void
 
@@ -25,7 +27,7 @@ struct PanelHost: View {
         VStack(spacing: 0) {
             header
             if let tool = ed.adjust {
-                ToolControls(maxHeight: contentHeight) { AdjustContent(ed: ed, tool: tool) }.id(tool.title)
+                ToolControls(maxHeight: contentHeight, isExpanded: isExpanded) { AdjustContent(ed: ed, tool: tool) }.id(tool.title)
             }
             ScrollView {
                 Group {
@@ -43,13 +45,15 @@ struct PanelHost: View {
             .scrollIndicators(.automatic)
             .scrollDismissesKeyboard(.interactively)
             // The same height for every tool, so switching tools does not move the preview or the timeline.
-            .frame(minHeight: isAside ? 0 : 80, maxHeight: contentHeight)
+            .frame(minHeight: isAside ? 0 : isExpanded ? contentHeight : 80, maxHeight: contentHeight)
             .stepsAside(isAside)
             // Another page starts at its top.
             .id(page)
         }
         .padding(.horizontal, Metrics.padding)
         .padding(.top, 2)
+        // What was chosen is seen on the video and the timeline at once.
+        .environment(\.onChoice, { ed.setPanelExpanded(false) })
         .panelLook()
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
@@ -60,9 +64,10 @@ struct PanelHost: View {
 
     @ViewBuilder private var header: some View {
         if let tool = ed.adjust {
-            PanelHeader(title: tool.title, onBack: { ed.closeAdjust(.discard) }) { ed.closeAdjust(.keep) }
+            PanelHeader(title: tool.title, isExpanded: ed.isPanelExpanded, onExpand: { ed.setPanelExpanded($0) }, onBack: { ed.closeAdjust(.discard) }) { ed.closeAdjust(.keep) }
         } else {
-            PanelHeader(title: title, isFolded: ed.isPanelFolded, onFold: { ed.setPanelFolded($0) },
+            PanelHeader(title: title, isFolded: ed.isPanelFolded, isExpanded: ed.isPanelExpanded, onFold: { ed.setPanelFolded($0) },
+                        onExpand: { ed.setPanelExpanded($0) },
                         onBack: panel == .layers && LayersPanel.isInnerPage(ed) ? { withAnimation(ModeMotion.change) { ed.select(nil) } } : nil) { close() }
         }
     }
@@ -125,6 +130,7 @@ extension Editor {
             scheduleAutosave()
         }
         hideKeyboard()
+        isPanelExpanded = false
         panel = nil
         // The next time the tab shows the list again.
         select(nil)
@@ -177,10 +183,8 @@ struct CaptionsPanel: View {
     @State private var showList = false
     @State private var shiftOpen = false
     @State private var shiftMs: Double = 0
-    @State private var importing = false
     @State private var confirmClear = false
     @State private var confirmRecognize = false
-    @State private var srtFile: SrtDocument?
 
     private var activeID: UUID? {
         guard let r = ed.activeCue else { return nil }
@@ -241,12 +245,6 @@ struct CaptionsPanel: View {
         .dialog(localized("Subtitles already exist"), isPresented: $confirmRecognize,
                 message: localized("Current subtitles (and your edits) will be created again. You can undo with the arrow at the top."),
                 actions: recognizeAnswers)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { r in
-            if case .success(let url) = r { importSrt(from: url) }
-        }
-        .fileExporter(isPresented: Binding(get: { srtFile != nil }, set: { if !$0 { srtFile = nil } }),
-                      document: srtFile, contentType: UTType(filenameExtension: "srt") ?? .plainText,
-                      defaultFilename: "subtitles.srt") { _ in }
     }
 
     private func tile(_ action: ObjectAction) -> ContextAction {
@@ -264,7 +262,7 @@ struct CaptionsPanel: View {
             }
         case .transcript: return action.tile(isEnabled: hasCues) { transcriptOpen = true }
         case .shift: return action.tile(isEnabled: hasCues) { shiftOpen = true }
-        case .save: return action.tile(isEnabled: hasCues) { srtFile = SrtDocument(text: ed.srtText()) }
+        case .save: return action.tile(isEnabled: hasCues) { saveSrt() }
         case .load:
             return action.tile {
                 #if DEBUG
@@ -273,13 +271,21 @@ struct CaptionsPanel: View {
                     return
                 }
                 #endif
-                importing = true
+                FilePicker.openOne([UTType(filenameExtension: "srt") ?? .plainText, .plainText]) { importSrt(from: $0) }
             }
         case .recognize: return action.tile(isEnabled: hasCues) { askRecognize() }
         case .clear: return action.tile(isEnabled: hasCues) { confirmClear = true }
         default:
             assertionFailure("\(action) does not belong to a subtitle")
             return action.tile(isEnabled: false) {}
+        }
+    }
+
+    private func saveSrt() {
+        do {
+            try FilePicker.save(ed.srtText(), as: "subtitles.srt")
+        } catch {
+            ed.showToast(error.localizedDescription)
         }
     }
 
@@ -338,21 +344,6 @@ struct CaptionsPanel: View {
         .padding(Metrics.padding)
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
-    }
-}
-
-struct SrtDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [UTType(filenameExtension: "srt") ?? .plainText] }
-    var text: String
-
-    init(text: String) { self.text = text }
-
-    init(configuration: ReadConfiguration) throws {
-        text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self)
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 
@@ -418,7 +409,17 @@ struct StylePanel: View {
     @State private var deleting: StyleSettings.Named?
     @State private var deletingFont: FontStore.Installed?
     @State private var userFonts: [FontStore.Installed] = []
-    @State private var fontImport = false
+
+    private func addFont(from url: URL) {
+        do {
+            let f = try FontStore.install(from: url)
+            userFonts = FontStore.installed()
+            ed.changeStyle { $0.family = f.family }
+            ed.showToast(localized("Font added: %@", f.name))
+        } catch {
+            ed.showToast(error.localizedDescription)
+        }
+    }
 
     private let tabs1 = ["Templates", "Highlight", "Font", "Color"]
     private let tabs2 = ["Background", "Outline", "Position"]
@@ -540,7 +541,9 @@ struct StylePanel: View {
                 .simultaneousGesture(LongPressGesture().onEnded { _ in deletingFont = f })
                 .accessibilityAction(named: localized("Delete")) { deletingFont = f }
             }
-            ActionTile(icon: "ic_add", label: localized("Own font")) { fontImport = true }
+            ActionTile(icon: "ic_add", label: localized("Own font")) {
+                FilePicker.openOne([.font, UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font]) { addFont(from: $0) }
+            }
         }
         .onAppear { userFonts = FontStore.installed() }
         .dialog(localized("Delete this font?"), isPresented: Binding(get: { deletingFont != nil }, set: { if !$0 { deletingFont = nil } }),
@@ -553,19 +556,6 @@ struct StylePanel: View {
                     },
                     .cancel(),
                 ])
-        .fileImporter(isPresented: $fontImport, allowedContentTypes: [.font, UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font]) { r in
-            guard case .success(let url) = r else { return }
-            let ok = url.startAccessingSecurityScopedResource()
-            defer { if ok { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let f = try FontStore.install(from: url)
-                userFonts = FontStore.installed()
-                ed.changeStyle { $0.family = f.family }
-                ed.showToast(localized("Font added: %@", f.name))
-            } catch {
-                ed.showToast(error.localizedDescription)
-            }
-        }
         TileLayout(labels: [localized("Bold"), localized("Italic")]) {
             ActionTile(glyph: localized("B"), glyphFont: AppFont.extraBold(22), label: localized("Bold"), selected: ed.style.bold) { ed.changeStyle { $0.bold.toggle() } }
             ActionTile(glyph: localized("I"), glyphFont: AppFont.regular(22).italic(), label: localized("Italic"), selected: ed.style.italic) { ed.changeStyle { $0.italic.toggle() } }
