@@ -258,7 +258,7 @@ struct DissolveRenderTests {
             #expect(built.asset.tracks(withMediaType: .video).count == 1)
             let instructions = built.video.instructions.compactMap { $0 as? FrameInstruction }
             #expect(instructions.count == 2 && instructions.allSatisfy { $0.dissolve == nil && $0.requiredSourceTrackIDs?.count == 1 })
-            #expect(instructions[0].main.inMode == 0 && instructions[0].main.outMode == mode && instructions[1].main.inMode == mode)
+            #expect(instructions[0].main?.inMode == 0 && instructions[0].main?.outMode == mode && instructions[1].main?.inMode == mode)
         }
     }
 
