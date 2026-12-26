@@ -11,4 +11,5 @@
 - 595 unit tests, and the build of the app.
 - A new test presses the buttons for a photo, a video, music, a photo layer and .srt without prepared files, and waits for the real window of the system. On 1.0.28 it failed for all of them but the video; now all open. It then chooses a sound in that window, and the track is added.
 - A new test of the expanded panel: opened with the button and by a swipe, closed by a choice, a swipe and a tap beside it.
+- The tests that go through all the screens, on simulators of a small and a large iPhone, those of the look also on iPhone 15. One of them failed in the first run while the simulator was importing its first video; the test was corrected and passed.
 - Nothing was tested on a real iPhone. The buttons for stickers and fonts, and saving .srt, use the same window, but were not pressed in a test.
