@@ -992,3 +992,16 @@
 "Tap a word to select it, then another one to select everything between them. Filler words are underlined; ⏸ is a long pause." = "Коснитесь слова, чтобы выделить его, потом другого, чтобы выделить всё между ними. Слова-паразиты подчёркнуты, ⏸ — длинная пауза.";
 "Delete «%@»" = "Удалить «%@»";
 "Rename «%@»" = "Переименовать «%@»";
+"Alignment: center" = "Выравнивание: по центру";
+"Alignment: left" = "Выравнивание: слева";
+"Alignment: right" = "Выравнивание: справа";
+"Keys: %d. Move, resize or turn the text at any moment: a key is created by itself." = "Ключей: %d. Двигайте, меняйте размер или поворачивайте текст в любой момент: ключ создастся сам.";
+"Larger letters" = "Буквы больше";
+"List" = "Список";
+"New text" = "Новый текст";
+"Numbered list" = "Нумерованный список";
+"Put the playhead where the text is visible" = "Поставьте линию туда, где текст виден";
+"Select a word to change only it. Without a selection the whole text changes." = "Выделите слово, чтобы изменить только его. Без выделения меняется весь текст.";
+"Set a key, move further in time and move the text: it travels between the keys by itself." = "Поставьте ключ, перейдите дальше по времени и подвиньте текст: между ключами он поедет сам.";
+"Smaller letters" = "Буквы меньше";
+"Underlined" = "Подчёркнутый";

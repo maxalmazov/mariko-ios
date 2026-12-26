@@ -108,9 +108,9 @@ struct AdjustContent: View {
         case .windowVolume(let i): WindowVolumeControls(ed: ed, index: i)
         case .stickerLook: StickerLookControls(ed: ed)
         case .stickerMotion: StickerMotionControls(ed: ed)
-        case .titleText: TitleTextControls(ed: ed)
         case .titleLook: TitleLookControls(ed: ed)
         case .titleAppear: TitleAppearanceControls(ed: ed)
+        case .titleMotion: TitleMotionControls(ed: ed)
         }
     }
 }

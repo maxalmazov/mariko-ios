@@ -111,7 +111,7 @@ struct ModeStateTests {
 
     @Test func everyToolOfATitleAndAStickerIsOneStep() {
         let tools: [(AdjustTool, (Editor) -> LayerRef, (Editor) -> Void)] = [
-            (.titleText, { .title($0.project.titles[0].id) }, { ed in ed.updateTitle { $0.style.sizePct = 9 } }),
+            (.titleMotion, { .title($0.project.titles[0].id) }, { ed in ed.updateTitle { $0.keys = [MotionKey(t: 0, cx: 0.5, cy: 0.5, scale: 1, rot: 0, alpha: 1)] } }),
             (.titleLook, { .title($0.project.titles[0].id) }, { ed in ed.updateTitle { $0.style.textColor = 0xFF123456 } }),
             (.titleAppear, { .title($0.project.titles[0].id) }, { ed in ed.updateTitle { $0.anim = 2 } }),
             (.stickerLook, { .sticker($0.project.stickers[0].id) }, { ed in ed.updateSticker { $0.scale = 0.7 } }),
@@ -504,12 +504,15 @@ struct ModeLayoutTests {
         let start = ed.project.overlays[0], picture = screen.picture, steps = ed.canUndo
         #expect(!steps)
         func send(_ phase: LayerTouch.Phase) { ed.layerTouches.send(LayerTouch(layer: .window(0), phase: phase)) }
+        // A finger starts where it is, and two fingers as far apart as they are.
+        send(.move(.zero))
         for k in 1...5 { send(.move(CGSize(width: -picture.width * 0.04 * CGFloat(k), height: picture.height * 0.02 * CGFloat(k)))) }
         #expect(ed.held == .object && screen.picture == picture)
         send(.end)
         #expect(ed.held == nil)
         let moved = ed.project.overlays[0]
         #expect(abs(moved.cx - (start.cx - 0.2)) < 0.001 && abs(moved.cy - (start.cy + 0.1)) < 0.001, "\(moved.cx) \(moved.cy)")
+        send(.pinch(magnification: 1, degrees: 0))
         send(.pinch(magnification: 2, degrees: 30))
         send(.end)
         let turned = ed.project.overlays[0]
@@ -525,6 +528,30 @@ struct ModeLayoutTests {
         #expect(ed.isOpen(.window(0)) && ed.project.overlays[0] == moved)
     }
 
+    /// The system can break a gesture off and go on with it: the object keeps the size it has.
+    @Test func aBrokenOffPinchDoesNotMakeTheTextJump() async throws {
+        let ed = fullEditor()
+        let screen = try await EditorScreen(ed, size: Self.sizes[1])
+        defer { screen.close() }
+        ed.open(.arrange)
+        try await screen.settle()
+        let layer = LayerRef.title(ed.project.titles[0].id)
+        ed.arrange(layer)
+        func send(_ phase: LayerTouch.Phase) async throws {
+            ed.layerTouches.send(LayerTouch(layer: layer, phase: phase))
+            try await screen.settle()
+        }
+        for m in [1, 1.2, 1.5] { try await send(.pinch(magnification: m, degrees: nil)) }
+        try await send(.end)
+        #expect(abs(ed.project.titles[0].style.scale - 1.5) < 0.001)
+        // The same fingers, still on the screen.
+        for m in [1.5, 1.8] { try await send(.pinch(magnification: m, degrees: nil)) }
+        try await send(.end)
+        #expect(abs(ed.project.titles[0].style.scale - 1.8) < 0.011, "\(ed.project.titles[0].style.scale)")
+        ed.undo()
+        #expect(abs(ed.project.titles[0].style.scale - 1.5) < 0.001)
+    }
+
     @Test func titlesAndSubtitlesMoveInArrangeToo() async throws {
         let ed = fullEditor()
         let screen = try await EditorScreen(ed, size: Self.sizes[1])
@@ -537,6 +564,7 @@ struct ModeLayoutTests {
         for layer in [LayerRef.title(id), .subtitle] {
             ed.arrange(layer)
             let before = layer == .subtitle ? ed.style.posPct : ed.project.titles[0].style.posPct
+            ed.layerTouches.send(LayerTouch(layer: layer, phase: .move(.zero)))
             ed.layerTouches.send(LayerTouch(layer: layer, phase: .move(CGSize(width: 0, height: -picture.height * 0.1))))
             try await screen.settle()
             ed.layerTouches.send(LayerTouch(layer: layer, phase: .end))

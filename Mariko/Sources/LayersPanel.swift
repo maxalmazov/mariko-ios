@@ -121,7 +121,7 @@ private struct LayerList: View {
             ActionGrid(actions: [
                 ContextAction(id: "layer.overlay", icon: "ic_overlay", label: localized("Video on top")) { if ed.hasVideoForLayer() { onPickVideo() } },
                 ContextAction(id: "layer.photo", icon: "ic_photo", label: localized("Photo on top")) { if ed.hasVideoForLayer() { choosePhoto() } },
-                ContextAction(id: "layer.text", icon: "ic_title", label: localized("Text")) { ed.addTitle() },
+                ContextAction(id: "layer.text", icon: "ic_title", label: localized("Text")) { ed.startTitle() },
                 ContextAction(id: "layer.sticker", icon: "ic_sticker", label: localized("Sticker")) { ed.isStickerLibraryOpen = true },
             ])
             if layers.isEmpty {
