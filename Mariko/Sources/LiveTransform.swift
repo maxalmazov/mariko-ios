@@ -40,3 +40,37 @@ enum LiveTransform {
         return min(100, max(0, start + moved / length * 100))
     }
 }
+
+/// What fingers have done since an object was taken.
+///
+/// A gesture reports its whole way from the first touch. When the system breaks it off in the middle (a second finger joins, one is
+/// lifted, a late end arrives), the object is saved and taken again, and the whole way would be applied to it once more: it would jump
+/// to a very large or a very small size. So the first report after taking the object is where its way begins.
+struct FingerWay: Equatable {
+    private var translation: CGSize?
+    private var magnification: Double?
+    private var degrees: Double?
+
+    mutating func moved(_ now: CGSize) -> CGSize {
+        let from = translation ?? (hypot(now.width, now.height) < Self.nearDrag ? .zero : now)
+        translation = from
+        return CGSize(width: now.width - from.width, height: now.height - from.height)
+    }
+
+    mutating func magnified(_ now: Double) -> Double {
+        let from = magnification ?? (abs(now - 1) < Self.nearPinch ? 1 : now)
+        magnification = from
+        return now / max(0.001, from)
+    }
+
+    mutating func turned(_ now: Double) -> Double {
+        let from = degrees ?? (abs(now) < Self.nearTurn ? 0 : now)
+        degrees = from
+        return now - from
+    }
+
+    /// The first report of a new gesture is about this small.
+    static let nearDrag: CGFloat = 8
+    static let nearPinch = 0.03
+    static let nearTurn = 3.0
+}

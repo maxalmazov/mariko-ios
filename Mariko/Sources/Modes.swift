@@ -16,7 +16,7 @@ enum AdjustTool: Equatable {
     case photo
     case windowLook(Int), windowMotion(Int), windowTrim(Int), windowFilters(Int), windowVolume(Int)
     case stickerLook, stickerMotion
-    case titleText, titleLook, titleAppear
+    case titleLook, titleAppear, titleMotion
 
     var title: String {
         switch self {
@@ -37,10 +37,9 @@ enum AdjustTool: Equatable {
         case .trackSubtitles: return ObjectAction.trackSubtitles.name
         case .photo: return ObjectAction.photo.name
         case .windowLook, .stickerLook, .titleLook: return ObjectAction.look.name
-        case .windowMotion, .stickerMotion: return ObjectAction.motion.name
+        case .windowMotion, .stickerMotion, .titleMotion: return ObjectAction.motion.name
         case .windowTrim: return ObjectAction.trim.name
         case .windowFilters: return ObjectAction.filters.name
-        case .titleText: return ObjectAction.text.name
         case .titleAppear: return ObjectAction.appear.name
         case .videoSound: return localized("Video sound: advanced")
         }

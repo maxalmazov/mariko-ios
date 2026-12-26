@@ -216,9 +216,18 @@ final class DesignTests: AppTestCase {
         try addLayer("Фото")
         checkButtons("a photo on top")
         designShot("34-layer-photo")
-        try addLayer("Текст")
+        try openLayers()
+        app.buttons["action.layer.text"].tap()
+        try waitFor("the window of the text") { self.titleField.exists && self.app.keyboards.firstMatch.exists }
+        titleField.typeText("Сегодня\n")
+        app.buttons["title.numbers"].tap()
+        titleField.typeText("Кофе\nПрогулка")
+        checkButtons("the window of the text")
+        designShot("37-text-window", after: 1)
+        app.buttons["title.done"].tap()
+        try waitFor("the title") { self.app.buttons["panel.back"].exists && !self.titleField.exists }
         checkButtons("a title")
-        designShot("14-layer-text")
+        designShot("14-layer-text", after: 1)
         try addLayer("Стикер")
         try waitFor("the stickers") { self.app.buttons.matching(identifier: "sticker").firstMatch.exists }
         designShot("16-sticker-library", after: 3)

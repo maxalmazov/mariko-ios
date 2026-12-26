@@ -248,12 +248,13 @@ class AppTestCase: XCTestCase {
     }
 
     /// Adds a layer with a tile of the page "Слои". A new layer opens at once; of the stickers the library is opened.
-    func addLayer(_ kind: String) throws {
+    func addLayer(_ kind: String, text: String = "Привет") throws {
         let tiles = ["Видео": "overlay", "Фото": "photo", "Текст": "text", "Стикер": "sticker"]
         try openLayers()
         let tile = app.buttons["action.layer." + (tiles[kind] ?? kind)]
         try reveal(tile, kind)
         tile.tap()
+        if kind == "Текст" { try write(text) }
         guard ["Видео", "Фото"].contains(kind) else {
             try waitFor("the page «\(kind)»") { self.app.buttons["panel.back"].exists }
             return
@@ -262,6 +263,19 @@ class AppTestCase: XCTestCase {
         try tap("Из «Файлов»")
         try waitForProject("a window", 240) { self.list("overlays").count == count + 1 }
         try waitFor("the page «\(kind)»") { self.app.buttons["panel.back"].exists }
+    }
+
+    /// The window where a title is written.
+    var titleField: XCUIElement { app.textViews["title.text"] }
+
+    /// Types into the open window of a title and puts it on the video.
+    func write(_ text: String) throws {
+        try waitFor("the window of the text", 20) { self.titleField.exists }
+        try waitFor("the keyboard", 30) { self.app.keyboards.firstMatch.exists }
+        titleField.typeText(text)
+        settle(app.buttons["title.done"])
+        app.buttons["title.done"].tap()
+        try waitFor("the closed window") { !self.titleField.exists }
     }
 
     /// The rows of the list of layers.

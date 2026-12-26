@@ -150,15 +150,6 @@ struct TextFitTests {
         #expect(largest < 16)
         #expect(SubtitleRenderer.fits(text, style: style(largest), canvas: canvas))
     }
-
-    @MainActor
-    @Test func titleSizeIsLimitedToTheFrame() {
-        let ed = Editor()
-        let short = TextTitle(text: "Hi", start: 0, end: 3)
-        let long = TextTitle(text: "Supercalifragilistic", start: 0, end: 3)
-        #expect(ed.largestSize(of: long) < 30)
-        #expect(ed.largestSize(of: long) < ed.largestSize(of: short))
-    }
 }
 
 @Suite("Zoom like Instagram stories")
@@ -223,5 +214,35 @@ struct ZoomTests {
         let partial = try JSONDecoder().decode(StyleSettings.self, from: Data(#"{"sizePct":7}"#.utf8))
         #expect(partial.sizePct == 7)
         #expect(partial == { var d = StyleSettings(); d.sizePct = 7; return d }())
+    }
+}
+
+@Suite("The way of fingers")
+struct FingerWayTests {
+    @Test func aWholeGestureIsUsedAsItIs() {
+        var way = FingerWay()
+        #expect(way.magnified(1.01) == 1.01 && way.magnified(2) == 2)
+        #expect(way.turned(1) == 1 && way.turned(-40) == -40)
+        #expect(way.moved(CGSize(width: 3, height: 0)) == CGSize(width: 3, height: 0) && way.moved(CGSize(width: 90, height: 8)).width == 90)
+    }
+
+    /// The gesture goes on after the object was saved and taken again: only what comes from now on is applied. Before, the whole way was
+    /// applied once more, and a text at 200 % jumped to 400 %.
+    @Test func aGestureBrokenOffInTheMiddleDoesNotJump() {
+        var scale = 1.0, way = FingerWay()
+        for m in stride(from: 1.0, through: 2, by: 0.02) { scale = LiveTransform.zoom(from: 1, magnification: way.magnified(m), upTo: 8) }
+        #expect(abs(scale - 2) < 0.03)
+        let taken = scale
+        way = FingerWay()
+        var last = taken
+        for m in stride(from: 2.02, through: 3, by: 0.02) {
+            let now = LiveTransform.zoom(from: taken, magnification: way.magnified(m), upTo: 8)
+            #expect(abs(now - last) < 0.06, "\(last) → \(now)")
+            last = now
+        }
+        #expect(abs(last - 3) < 0.05)
+        way = FingerWay()
+        #expect(way.moved(CGSize(width: 120, height: -50)) == .zero && way.moved(CGSize(width: 125, height: -50)) == CGSize(width: 5, height: 0))
+        #expect(way.turned(80) == 0 && way.turned(85) == 5)
     }
 }

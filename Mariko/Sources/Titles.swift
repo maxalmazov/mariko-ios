@@ -14,6 +14,11 @@ struct TextTitle: Codable, Identifiable, Equatable {
     /// Appearance and disappearance: see `TitleAnimation.names`.
     var anim = 1
     var animDuration = 0.4
+    /// The text with its look as it was written. Nil in titles of older versions, which are broken into lines by the width of the frame
+    /// until they are edited.
+    var rich: RichText?
+    /// Motion by keys, times from the start of the title.
+    var keys: [MotionKey] = []
 
     init(text: String, start: Double, end: Double, style: StyleSettings = TextTitle.defaultStyle) {
         self.text = text
@@ -34,6 +39,35 @@ struct TextTitle: Codable, Identifiable, Equatable {
         style.hlMode = 0
         anim = try c.decodeIfPresent(Int.self, forKey: .anim) ?? 1
         animDuration = try c.decodeIfPresent(Double.self, forKey: .animDuration) ?? 0.4
+        rich = try c.decodeIfPresent(RichText.self, forKey: .rich)
+        keys = try c.decodeIfPresent([MotionKey].self, forKey: .keys) ?? []
+    }
+
+    init(_ rich: RichText, start: Double, end: Double, style: StyleSettings = TextTitle.defaultStyle) {
+        self.init(text: rich.text, start: start, end: end, style: style)
+        self.rich = rich
+    }
+
+    /// Puts another text in.
+    mutating func write(_ text: RichText) {
+        rich = text
+        self.text = text.text
+        if let color = text.color { style.textColor = color }
+    }
+
+    /// The color of the whole text; nil when it has several.
+    var color: UInt32? { rich == nil ? style.textColor : rich?.color }
+
+    mutating func setColor(_ color: UInt32) {
+        style.textColor = color
+        rich = rich?.colored(color)
+    }
+
+    /// Changes the zoom, and that of every key by as much.
+    mutating func setScale(_ scale: Double) {
+        let k = scale / max(0.01, style.scale)
+        style.scale = scale
+        for i in keys.indices { keys[i].scale *= k }
     }
 
     static var defaultStyle: StyleSettings {
@@ -51,6 +85,33 @@ struct TextTitle: Codable, Identifiable, Equatable {
     }
 
     func isVisible(at t: Double) -> Bool { t >= start && t < end && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+extension TextTitle {
+    /// Place, zoom, turn and opacity at `t` seconds after the start.
+    func motionState(at t: Double) -> MotionState {
+        Motion.state(of: keys, at: t, fallback: MotionState(cx: style.posXPct / 100, cy: style.posPct / 100, scale: style.scale, rot: style.rotDeg, alpha: 1))
+    }
+
+    /// Puts the title as `state` says; with keys, one is written at `t`.
+    mutating func place(_ state: MotionState, at t: Double) {
+        style.posXPct = state.cx * 100
+        style.posPct = state.cy * 100
+        style.scale = state.scale
+        style.rotDeg = state.rot
+        if !keys.isEmpty { keys = Motion.setting(state, at: t, in: keys, length: end - start) }
+    }
+
+    /// Moves the beginning; the keys stay at their moments of the video.
+    mutating func moveStart(to time: Double) {
+        for i in keys.indices { keys[i].t -= time - start }
+        start = time
+    }
+
+    func hasKey(near t: Double) -> Bool { keys.contains { abs($0.t - t) < 0.1 } }
+
+    /// The largest zoom on a frame of `canvas` pixels.
+    func maxScale(canvas: CGSize) -> Double { rich?.maxScale(canvas: canvas) ?? SubtitleRenderer.maxScale(text, style: style, canvas: canvas) }
 }
 
 /// Appearance and disappearance of titles; the same numbers drive preview and export.
@@ -107,7 +168,8 @@ enum TitleImages {
         s.posPct = 0
         s.rotDeg = 0
         guard let data = try? keyEncoder.encode(s) else { return nil }
-        return "\(title.text.hashValue)|\(data.hashValue)|\(Int(canvas.width))x\(Int(canvas.height))"
+        let rich = title.rich.flatMap { try? keyEncoder.encode($0) }
+        return "\(title.text.hashValue)|\(rich?.hashValue ?? 0)|\(data.hashValue)|\(Int(canvas.width))x\(Int(canvas.height))"
     }
 
     /// The cached picture placed by the title's own position and rotation (as the renderer places it).
@@ -132,7 +194,9 @@ enum TitleImages {
             s.order.append(k)
             return r
         }) { return placed(hit, title, canvas) }
-        guard let r = SubtitleRenderer.render(title.text, style: title.style, canvas: canvas, active: -1) else { return nil }
+        let drawn = title.rich.map { $0.render(style: title.style, canvas: canvas) }
+            ?? SubtitleRenderer.render(title.text, style: title.style, canvas: canvas, active: -1)
+        guard let r = drawn else { return nil }
         if let k {
             state.withLockUnchecked { s in
                 s.items[k] = r
@@ -142,6 +206,36 @@ enum TitleImages {
             }
         }
         return placed(r, title, canvas)
+    }
+
+    /// A title at a moment of its motion: its picture and how it lies on the frame.
+    struct Posed {
+        let image: CGImage
+        /// The size of the picture in pixels, before `factor`.
+        let size: CGSize
+        let center: CGPoint
+        let rotation: Double
+        /// The picture is drawn once for all sizes of a motion and enlarged or made smaller by this.
+        let factor: Double
+        let alpha: Double
+    }
+
+    /// - Parameters:
+    ///   - pose: Where the title is, if not where its motion puts it `t` seconds after its start.
+    ///   - drawnScale: The zoom of the picture to use, so that it is not drawn again while fingers change the zoom.
+    static func posed(_ title: TextTitle, at t: Double, canvas: CGSize, pose: MotionState? = nil, drawnScale: Double? = nil) -> Posed? {
+        let s = pose ?? title.motionState(at: t)
+        var drawn = title
+        drawn.style.scale = drawnScale ?? title.keys.map(\.scale).max() ?? title.style.scale
+        guard let r = render(drawn, canvas: canvas) else { return nil }
+        // The picture can be smaller than asked for, see `maxScale`; for the usual case there is nothing to measure.
+        var factor = 1.0
+        if s.scale != drawn.style.scale {
+            let cap = title.maxScale(canvas: canvas)
+            factor = min(s.scale, cap) / max(0.01, min(drawn.style.scale, cap))
+        }
+        return Posed(image: r.image, size: r.size, center: CGPoint(x: canvas.width * CGFloat(s.cx), y: canvas.height * CGFloat(s.cy)),
+                     rotation: s.rot, factor: factor, alpha: max(0, min(1, s.alpha)))
     }
 
     static var count: Int { state.withLockUnchecked { $0.items.count } }
@@ -163,18 +257,18 @@ final class TitleTrack: Sendable {
     func draw(over base: CIImage, at t: Double, canvas size: CGSize) -> CIImage {
         var out = base
         for title in titles where title.isVisible(at: t) {
-            guard let r = TitleImages.render(title, canvas: size) else { continue }
-            let look = TitleAnimation.look(title, at: t - title.start)
-            guard look.alpha > 0.001 else { continue }
+            guard let r = TitleImages.posed(title, at: t - title.start, canvas: size) else { continue }
+            let look = TitleAnimation.look(title, at: t - title.start), alpha = look.alpha * r.alpha
+            guard alpha > 0.001 else { continue }
             var img = CIImage(cgImage: r.image)
             // Core Image origin is bottom-left; rotation is clockwise on screen.
             let cy = size.height - r.center.y - CGFloat(look.dy) * size.height
             img = img.transformed(by: CGAffineTransform(translationX: -r.size.width / 2, y: -r.size.height / 2)
-                .concatenating(CGAffineTransform(scaleX: look.scale, y: look.scale))
+                .concatenating(CGAffineTransform(scaleX: look.scale * r.factor, y: look.scale * r.factor))
                 .concatenating(CGAffineTransform(rotationAngle: -r.rotation * .pi / 180))
                 .concatenating(CGAffineTransform(translationX: r.center.x, y: cy)))
-            if look.alpha < 0.999 {
-                img = img.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(look.alpha))])
+            if alpha < 0.999 {
+                img = img.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(alpha))])
             }
             out = img.composited(over: out)
         }
@@ -193,7 +287,15 @@ extension Editor {
         return project.titles.indices.last { project.titles[$0].isVisible(at: pos) }
     }
 
-    func addTitle() {
+    /// How a title looks at the playhead. A paused selected title is shown whole: at its first and last moments its appearance would
+    /// hide it, and a new title would not be seen at all.
+    func look(of title: TextTitle, at t: Double) -> TitleAnimation.Look {
+        let isChosen = focus == nil ? isOpen(.title(title.id)) : arranged == .title(title.id)
+        return isChosen && !playing ? TitleAnimation.Look() : TitleAnimation.look(title, at: t - title.start)
+    }
+
+    /// Puts a new title at the playhead and selects it.
+    func addTitle(_ text: RichText = RichText(localized("Title"))) {
         guard !project.clips.isEmpty else {
             showToast(localized("Add a video first"))
             return
@@ -206,7 +308,9 @@ extension Editor {
         if let last = project.titles.last(where: { $0.end > start && $0.start < start + 3 }) {
             style.posPct = min(90, last.style.posPct + 12)
         }
-        let t = TextTitle(text: localized("Title"), start: start, end: min(total, start + 3), style: style)
+        if let color = text.color { style.textColor = color }
+        style.scale = text.fittingScale(canvas: fitCanvas)
+        let t = TextTitle(text, start: start, end: min(total, start + 3), style: style)
         project.titles.append(t)
         selectedTitle = t.id
         scheduleAutosave()
@@ -256,18 +360,13 @@ struct TitleOverlay: View {
     let size: CGSize
     @Environment(\.displayScale) private var scale
 
-    /// Values of the gesture in progress. The title is drawn from them and saved once, when every finger
-    /// is lifted; saving on every step re-laid the whole editor and made the title jump.
-    @State private var dragStart: (x: Double, y: Double)?
-    @State private var livePos: (x: Double, y: Double)?
-    /// Zoom under the fingers. Like in Instagram stories, two fingers zoom the laid-out text as a whole:
-    /// line breaks stay, nothing is redrawn while the fingers move, and the sharp picture is drawn once
-    /// on release. The font size (and so the line breaks) is set with the slider in the panel.
-    @State private var zoomStart: Double?
-    @State private var zoomMax: Double = 8
-    @State private var liveZoom: Double?
-    @State private var rotateStart: Double?
-    @State private var liveAngle: Double?
+    /// The title under the fingers. It is drawn from `live` and saved once, when every finger is lifted; saving on every step re-laid the
+    /// whole editor and made the title jump. Two fingers zoom the text as a whole: nothing is laid out or drawn again while they move.
+    @State private var editedID: UUID?
+    @State private var taken: MotionState?
+    @State private var live: MotionState?
+    @State private var way = FingerWay()
+    @State private var maxZoom: Double = 8
     @State private var twoFingers = false
     /// True while any finger is on a title; it also turns false when the system cancels the touch, which
     /// does not call `onEnded`, so the gesture is always saved and cleared.
@@ -275,7 +374,6 @@ struct TitleOverlay: View {
     /// Moving stops for the rest of a touch once a second finger joined, so the title does not slide
     /// while it is being resized.
     @State private var lockedDrag: CGPoint?
-    @State private var editedID: UUID?
 
     init(ed: Editor, size: CGSize) {
         _ed = ObservedObject(wrappedValue: ed)
@@ -304,45 +402,39 @@ struct TitleOverlay: View {
         }
     }
 
-    /// The title with the values of the gesture in progress.
-    private func shown(_ title: TextTitle) -> TextTitle {
-        guard title.id == editedID else { return title }
-        var t = title
-        if let p = livePos {
-            t.style.posXPct = p.x
-            t.style.posPct = p.y
-        }
-        if let z = liveZoom { t.style.scale = z }
-        if let a = liveAngle { t.style.rotDeg = a }
-        return t
-    }
-
     @ViewBuilder
-    private func titleView(_ original: TextTitle, at t: Double) -> some View {
+    private func titleView(_ title: TextTitle, at t: Double) -> some View {
         let canvas = CGSize(width: size.width * scale, height: size.height * scale)
-        let title = shown(original)
         let editing = editedID == title.id
-        if let r = TitleImages.render(drawn(title, editing: editing), canvas: canvas) {
-            let look = TitleAnimation.look(title, at: t - title.start)
+        // While fingers are on it: the picture from before, enlarged on the screen; with keys there is one picture for all sizes.
+        if let r = TitleImages.posed(title, at: t - title.start, canvas: canvas, pose: editing ? live : nil,
+                                     drawnScale: editing && title.keys.isEmpty ? taken?.scale : nil) {
+            let look = editing ? TitleAnimation.Look() : ed.look(of: title, at: t)
             let selected = ed.focus == nil ? ed.isOpen(.title(title.id)) || editing : ed.arranged == .title(title.id)
-            let rest = editing && liveZoom != nil ? (liveZoom ?? 1) / max(0.01, zoomStart ?? 1) : 1
+            // A motion can hide the title too; the selected one stays in sight while it is edited.
+            let alpha = look.alpha * (selected && !ed.playing ? max(0.35, r.alpha) : r.alpha)
             Image(decorative: r.image, scale: scale)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
-                .scaleEffect(look.scale * rest)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5 / max(0.2, r.factor)))
+                .scaleEffect(look.scale * r.factor)
                 .rotationEffect(.degrees(r.rotation))
-                .opacity(look.alpha)
-                .overlay(alignment: .top) {
-                    if editing && twoFingers { sizeBadge(title).offset(y: -30) }
+                .opacity(alpha)
+                .overlay {
+                    if editing && twoFingers, let live {
+                        Badge(text: badge(live)).offset(y: -(r.size.height * r.factor / scale / 2 + 18))
+                    }
                 }
+                // The size follows the fingers at once, whatever else is being animated on the screen.
+                .transaction { if editing { $0.animation = nil } }
                 // A larger touch area, so small titles can be caught with two fingers.
                 .padding(28)
                 .contentShape(Rectangle())
                 // Before its animation has shown it, a title must not catch the finger meant for a sticker under it.
-                .allowsHitTesting(look.alpha > 0.05 || ed.isOpen(.title(title.id)) || editing)
-                .gesture(drag(original).simultaneously(with: resize(original)).updating($touching) { _, state, _ in state = true })
+                .allowsHitTesting(alpha > 0.05 || ed.isOpen(.title(title.id)) || editing)
+                .gesture(drag(title).simultaneously(with: resize(title)).updating($touching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
-                    ed.selectOnVideo(.title(title.id))
+                    // The selected title is opened for writing by one more tap.
+                    if ed.focus == nil && ed.isOpen(.title(title.id)) { ed.editTitle() } else { ed.selectOnVideo(.title(title.id)) }
                 }
                 .accessibilityElement()
                 .accessibilityLabel(localized("Title: %@", title.text))
@@ -351,27 +443,25 @@ struct TitleOverlay: View {
         }
     }
 
-    /// The title as drawn: while zooming, at the zoom from before the gesture, enlarged on screen.
-    private func drawn(_ title: TextTitle, editing: Bool) -> TextTitle {
-        guard editing, let z = zoomStart else { return title }
-        var t = title
-        t.style.scale = z
-        return t
-    }
-
     /// The zoom and angle being set, shown above the title while two fingers are on it.
-    private func sizeBadge(_ title: TextTitle) -> some View {
-        let deg = title.style.rotDeg
-        return Badge(text: localized("Scale %d%%", Int((title.style.scale * 100).rounded())) + (deg != 0 ? " · \(Int(deg))°" : ""))
+    private func badge(_ s: MotionState) -> String {
+        localized("Scale %d%%", Int((s.scale * 100).rounded())) + (s.rot != 0 ? " · \(Int(s.rot))°" : "")
     }
 
     /// Gestures only select the title: the panel opens on a tap. Opening it mid-drag would resize the preview
     /// under the finger and make the title jump.
     private func begin(_ title: TextTitle) {
-        guard editedID != title.id else { return }
+        guard editedID != title.id || taken == nil else { return }
         ed.pause()
         ed.setMoving(true, .title(title.id))
         editedID = title.id
+        maxZoom = title.maxScale(canvas: CGSize(width: size.width * scale, height: size.height * scale))
+        var state = title.motionState(at: ed.pos - title.start)
+        // The picture is drawn at most at the largest zoom, so the gesture starts from there.
+        state.scale = min(state.scale, maxZoom)
+        taken = state
+        live = state
+        way = FingerWay()
     }
 
     private func drag(_ title: TextTitle) -> some Gesture {
@@ -384,15 +474,15 @@ struct TitleOverlay: View {
             }
     }
 
-    private func move(_ title: TextTitle, by d: CGSize) {
+    private func move(_ title: TextTitle, by translation: CGSize) {
         begin(title)
-        if dragStart == nil { dragStart = (title.style.posXPct, title.style.posPct) }
-        guard let s = dragStart else { return }
-        livePos = (LiveTransform.position(from: s.x, moved: Double(d.width), length: Double(size.width)),
-                   LiveTransform.position(from: s.y, moved: Double(d.height), length: Double(size.height)))
+        guard let taken else { return }
+        let d = way.moved(translation)
+        live?.cx = LiveTransform.position(from: taken.cx * 100, moved: Double(d.width), length: Double(size.width)) / 100
+        live?.cy = LiveTransform.position(from: taken.cy * 100, moved: Double(d.height), length: Double(size.height)) / 100
     }
 
-    /// Pinch and turn as one gesture, so lifting the turn does not restart the resize (that was the jump).
+    /// Pinch and turn as one gesture, so lifting the turn does not restart the resize.
     private func resize(_ title: TextTitle) -> some Gesture {
         pinchAndTurn { resize(title, $0, $1) } onEnded: {
             if twoFingers { commit() }
@@ -402,36 +492,25 @@ struct TitleOverlay: View {
     private func resize(_ title: TextTitle, _ magnification: Double?, _ degrees: Double?) {
         begin(title)
         twoFingers = true
-        if let magnification {
-            if zoomStart == nil {
-                let canvas = CGSize(width: size.width * scale, height: size.height * scale)
-                zoomMax = SubtitleRenderer.maxScale(title.text, style: title.style, canvas: canvas)
-                // The picture is drawn at most at the largest zoom, so the gesture starts from there.
-                zoomStart = min(title.style.scale, zoomMax)
-            }
-            liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
-        }
-        if let degrees {
-            if rotateStart == nil { rotateStart = title.style.rotDeg }
-            liveAngle = LiveTransform.angle(from: rotateStart ?? title.style.rotDeg, turn: degrees)
-        }
+        guard let taken else { return }
+        if let magnification { live?.scale = LiveTransform.zoom(from: taken.scale, magnification: way.magnified(magnification), upTo: maxZoom) }
+        if let degrees { live?.rot = LiveTransform.angle(from: taken.rot, turn: way.turned(degrees)) }
     }
 
     /// Saves what the gesture set, as one undo step, and clears the gesture.
     private func commit() {
         ed.setMoving(false)
-        if let id = editedID, let old = ed.project.titles.first(where: { $0.id == id }) {
-            let new = shown(old)
-            if new.style != old.style {
-                ed.updateTitle { $0.style = new.style }
+        if let id = editedID, let live, live != taken, let i = ed.project.titles.firstIndex(where: { $0.id == id }) {
+            var title = ed.project.titles[i]
+            title.place(live, at: ed.pos - title.start)
+            if title != ed.project.titles[i] {
+                ed.pushUndo()
+                ed.project.titles[i] = title
+                ed.scheduleAutosave()
             }
         }
-        dragStart = nil
-        livePos = nil
-        zoomStart = nil
-        liveZoom = nil
-        rotateStart = nil
-        liveAngle = nil
+        taken = nil
+        live = nil
         twoFingers = false
         editedID = nil
     }
@@ -439,46 +518,25 @@ struct TitleOverlay: View {
 
 // MARK: - Panel
 
-/// The selected title: its text first, right above the keyboard while typing, then its actions.
+/// The selected title with its actions. Its text is written in a window of its own, see `TitleEditorWindow`.
 struct TitlePanel: View {
     @ObservedObject var ed: Editor
-    @State private var text = ""
-    @FocusState private var editing: Bool
-    /// The undo step of this typing is already there.
-    @State private var typed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let i = ed.titleIndex {
                 let t = ed.project.titles[i]
-                textField
                 ObjectActions(kind: .title) { tile($0, t) }
                 MText(localized("On the video from %@ to %@", TimeFmt.precise(t.start), TimeFmt.precise(t.end)), size: TextSize.secondary, color: Theme.text2)
                 MText(localized("Drag the title on the video to move it, pinch to resize, turn with two fingers."), size: TextSize.secondary, color: Theme.text2)
-            }
-        }
-        .onAppear(perform: sync)
-        .onChange(of: ed.selectedTitle) { _, _ in sync() }
-        // Undo changes the text while the field is open: without this the old text would be put back on closing it.
-        .onChange(of: ed.titleIndex.map { ed.project.titles[$0].text }) { _, now in
-            guard let now, now != text else { return }
-            text = now
-            typed = false
-        }
-        .onChange(of: editing) { _, now in
-            if now {
-                ed.pause()
-                // The undo step comes with the first changed letter: opening the keyboard alone changes nothing.
-                typed = false
-            } else {
-                commitText()
             }
         }
     }
 
     private func tile(_ action: ObjectAction, _ t: TextTitle) -> ContextAction {
         switch action {
-        case .text: return action.tile { ed.open(.titleText) }
+        case .text: return action.tile { ed.editTitle() }
+        case .motion: return action.tile(isOn: !t.keys.isEmpty) { ed.open(.titleMotion) }
         case .duplicate: return action.tile { ed.duplicateTitle() }
         case .delete: return action.tile { ed.deleteTitle() }
         case .look: return action.tile { ed.open(.titleLook) }
@@ -486,7 +544,7 @@ struct TitlePanel: View {
         case .start:
             return action.tile {
                 let p = ed.pos
-                ed.updateTitle { if p < $0.end - 0.2 { $0.start = p } }
+                ed.updateTitle { if p < $0.end - 0.2 { $0.moveStart(to: p) } }
             }
         case .end:
             return action.tile {
@@ -498,82 +556,28 @@ struct TitlePanel: View {
             return action.tile(isEnabled: false) {}
         }
     }
-
-    private func sync() {
-        guard let i = ed.titleIndex else { return }
-        text = ed.project.titles[i].text
-    }
-
-    private func commitText() {
-        guard let i = ed.titleIndex, ed.project.titles[i].text != text else { return }
-        let value = text
-        ed.updateTitle { $0.text = value }
-    }
-
-    /// Typing shows on the video at once; the whole edit is one undo step.
-    private var textField: some View {
-        TextField(localized("Title text"), text: $text, axis: .vertical)
-            .focused($editing)
-            .lineLimit(1...4)
-            .fieldLook()
-            .onSubmit { editing = false }
-            .onChange(of: text) { _, v in
-                guard editing, let i = ed.titleIndex, ed.project.titles[i].text != v else { return }
-                ed.updateTitle(undo: !typed) { $0.text = v }
-                typed = true
-            }
-            .accessibilityLabel(localized("Title text"))
-    }
 }
 
-/// Font and size of the selected title.
-struct TitleTextControls: View {
-    @ObservedObject var ed: Editor
-
-    var body: some View {
-        if let i = ed.titleIndex {
-            let t = ed.project.titles[i]
-            VStack(alignment: .leading, spacing: 8) {
-                ChipRow {
-                    ForEach(Presets.fonts.indices, id: \.self) { k in
-                        let f = Presets.fonts[k]
-                        Chip(label: localized(f.0), selected: t.style.family == f.1) { ed.updateTitle { $0.style.family = f.1 } }
-                    }
-                }
-                HStack(spacing: 8) {
-                    Chip(label: localized("Bold"), selected: t.style.bold) { ed.updateTitle { $0.style.bold.toggle() } }
-                    Chip(label: localized("Italic"), selected: t.style.italic) { ed.updateTitle { $0.style.italic.toggle() } }
-                }
-                // The slider ends where the text stops fitting the frame: further numbers would not change it.
-                let largest = max(2.1, ed.largestSize(of: t))
-                FineSliderRow(title: localized("Size"), range: 2...largest, step: 0.1, value: min(t.style.sizePct, largest),
-                              onBegin: { ed.pushUndo() },
-                              onChange: { v in ed.updateTitle(undo: false) { $0.style.sizePct = v } },
-                              onStep: { v in ed.updateTitle { $0.style.sizePct = v } })
-                // Scale enlarges the laid-out text without changing its line breaks, like two fingers on the video.
-                FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: t.style.scale * 100,
-                              format: { TimeFmt.decimal($0, places: 0) + "%" },
-                              onBegin: { ed.pushUndo() },
-                              onChange: { v in ed.updateTitle(undo: false) { $0.style.scale = v / 100 } },
-                              onStep: { v in ed.updateTitle { $0.style.scale = v / 100 } })
-            }
-        }
-    }
-}
-
-/// Color, outline and background of the selected title.
+/// Zoom, color, outline and background of the selected title.
 struct TitleLookControls: View {
     @ObservedObject var ed: Editor
     @State private var box: Double = 0
 
-    private static let colors: [UInt32] = [0xFFFFFFFF, 0xFF000000, 0xFFFFE600, 0xFFFF4D4D, 0xFF4DA3FF, 0xFF3DDC84, 0xFFE9449F, 0xFFFF8A1F]
+    static let colors: [UInt32] = [0xFFFFFFFF, 0xFF000000, 0xFFFFE600, 0xFFFF4D4D, 0xFF4DA3FF, 0xFF3DDC84, 0xFFE9449F, 0xFFFF8A1F]
 
     var body: some View {
         if let i = ed.titleIndex {
             let t = ed.project.titles[i]
             VStack(alignment: .leading, spacing: 8) {
+                // Enlarges the text as a whole, like two fingers on the video. The slider ends where the text does not get larger.
+                let largest = max(0.3, t.maxScale(canvas: ed.fitCanvas)), state = t.motionState(at: ed.pos - t.start)
+                FineSliderRow(title: localized("Scale"), range: 20...(largest * 100), step: 1, value: min(state.scale, largest) * 100,
+                              format: { TimeFmt.decimal($0, places: 0) + "%" },
+                              onBegin: { ed.pushUndo() },
+                              onChange: { setScale($0, undo: false) },
+                              onStep: { setScale($0, undo: true) })
                 MText(localized("Text color"), size: TextSize.secondary, color: Theme.text2)
-                colorRow(selected: t.style.textColor, label: localized("Text color")) { c in ed.updateTitle { $0.style.textColor = c } }
+                colorRow(selected: t.color, label: localized("Text color")) { c in ed.updateTitle { $0.setColor(c) } }
                 Chip(label: localized("Outline"), selected: t.style.outline) { ed.updateTitle { $0.style.outline.toggle() } }
                 SliderRow(title: localized("Background"), range: 0...100, step: 5, value: $box, format: { "\(Int($0))%" }) {
                     let v = box
@@ -589,7 +593,16 @@ struct TitleLookControls: View {
         }
     }
 
-    private func colorRow(selected: UInt32, label: String, _ pick: @escaping (UInt32) -> Void) -> some View {
+    private func setScale(_ percent: Double, undo: Bool) {
+        ed.updateTitle(undo: undo) { t in
+            let at = ed.pos - t.start
+            var state = t.motionState(at: at)
+            state.scale = percent / 100
+            t.place(state, at: at)
+        }
+    }
+
+    private func colorRow(selected: UInt32?, label: String, _ pick: @escaping (UInt32) -> Void) -> some View {
         Swatches(colors: Self.colors, selected: selected, allowsCustom: false, onPick: pick).accessibilityElement(children: .contain).accessibilityLabel(label)
     }
 }
@@ -619,6 +632,47 @@ struct TitleAppearanceControls: View {
             }
             .onAppear { length = t.animDuration }
             .onChange(of: t.animDuration) { _, now in length = now }
+        }
+    }
+}
+
+/// Motion of the selected title by keys.
+struct TitleMotionControls: View {
+    @ObservedObject var ed: Editor
+
+    var body: some View {
+        if let i = ed.titleIndex {
+            let title = ed.project.titles[i], t = ed.pos - title.start
+            VStack(alignment: .leading, spacing: 8) {
+                MotionKeyTiles(hasKey: title.hasKey(near: t), hasMotion: !title.keys.isEmpty) {
+                    guard title.isVisible(at: ed.pos) else {
+                        ed.showToast(localized("Put the playhead where the text is visible"))
+                        return
+                    }
+                    ed.updateTitle { $0.keys = Motion.setting($0.motionState(at: t), at: t, in: $0.keys, length: $0.end - $0.start) }
+                } onRemove: {
+                    ed.updateTitle { title in
+                        // The last key leaves the title where it was.
+                        let state = title.motionState(at: t)
+                        title.keys.removeAll { abs($0.t - t) < 0.1 }
+                        if title.keys.isEmpty { title.place(state, at: t) }
+                    }
+                } onClear: {
+                    ed.updateTitle { title in
+                        let state = title.motionState(at: t)
+                        title.keys = []
+                        title.place(state, at: t)
+                    }
+                }
+                MText(title.keys.isEmpty
+                      ? localized("Set a key, move further in time and move the text: it travels between the keys by itself.")
+                      : localized("Keys: %d. Move, resize or turn the text at any moment: a key is created by itself.", title.keys.count),
+                      size: TextSize.caption, color: Theme.text2)
+                SectionLabel(text: localized("Ready-made motions"))
+                MotionPresetTiles { kind in
+                    ed.updateTitle { $0.keys = Motion.preset(kind, for: $0.motionState(at: max(0, t)), length: max(0.4, $0.end - $0.start)) }
+                }
+            }
         }
     }
 }

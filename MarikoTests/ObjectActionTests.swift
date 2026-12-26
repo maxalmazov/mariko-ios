@@ -14,8 +14,7 @@ struct ObjectActionTests {
         (.voice, [.split, .start, .duplicate, .volume, .delete, .processing, .fades, .points, .playback, .trackSubtitles]),
         (.window, [.split, .start, .duplicate, .look, .delete, .filters, .adjust, .mask, .chroma, .frame, .speed, .trim, .motion, .volume]),
         (.sticker, [.start, .duplicate, .look, .delete, .end, .motion]),
-        // No motion by keys for titles on iOS.
-        (.title, [.start, .duplicate, .text, .delete, .look, .appear, .end]),
+        (.title, [.start, .duplicate, .text, .delete, .look, .appear, .end, .motion]),
         (.subtitle, [.add, .split, .merge, .delete, .list, .allText, .transcript, .shift, .load, .save, .recognize, .clear]),
         // Not in the spec: a picture over the video, without what only a video has.
         (.windowPhoto, [.split, .start, .duplicate, .look, .delete, .filters, .adjust, .mask, .chroma, .frame, .motion]),
