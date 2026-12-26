@@ -179,8 +179,6 @@ final class SpeechAndSoundTests: AppTestCase {
         app.buttons["Воспроизвести"].tap()
         // A slow simulator starts the sound several seconds after the tap.
         try waitFor("the playback", 60) { self.playhead > 0.5 }
-        // On a slow machine the short video is over by now.
-        if app.buttons["Пауза"].exists { app.buttons["Пауза"].tap() }
     }
 
     /// Needs the 225 MB model from the internet; without it the test says so and is skipped.

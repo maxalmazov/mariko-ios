@@ -312,7 +312,9 @@ final class EditingTests: AppTestCase {
         title.pinch(withScale: 1.6, velocity: 0.8)
         try waitForProject("a larger title") {
             let now = self.number(self.list("titles").first?["style"] as? [String: Any], "scale")
-            return now > before * 1.2 && now < before * 2.2
+            // The fingers of the simulator start very close together: by the reports of the system they open up to 3.3 times,
+            // whatever is asked for. Applied twice, that would be 8, the limit.
+            return now > before * 1.2 && now < before * 3.5
         }
         screenshot("title-larger")
         app.buttons["Отменить"].tap()
