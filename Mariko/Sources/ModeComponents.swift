@@ -18,6 +18,7 @@ extension View {
 
 private struct HeldControlKey: EnvironmentKey { static let defaultValue: HeldControl? = nil }
 private struct HoldKey: EnvironmentKey { static let defaultValue: @MainActor (HeldControl?) -> Void = { _ in } }
+private struct ChoiceKey: EnvironmentKey { static let defaultValue: @MainActor () -> Void = {} }
 private struct IsFadeHandledKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
@@ -30,6 +31,11 @@ extension EnvironmentValues {
     var hold: @MainActor (HeldControl?) -> Void {
         get { self[HoldKey.self] }
         set { self[HoldKey.self] = newValue }
+    }
+    /// Something was chosen with a tile, a row or a button: not a slider, a switch or a chip, which are often used several times.
+    var onChoice: @MainActor () -> Void {
+        get { self[ChoiceKey.self] }
+        set { self[ChoiceKey.self] = newValue }
     }
     /// A view around this one fades already, or must stay bright.
     var isFadeHandled: Bool {
@@ -428,6 +434,8 @@ struct TouchSurface: View {
 /// The controls of an open tool in the panel: as high as they are, up to the height a panel may have.
 struct ToolControls<Content: View>: View {
     let maxHeight: CGFloat
+    /// Takes all the height it needs, up to the largest, whatever the views around it offer.
+    var isExpanded = false
     @ViewBuilder let content: () -> Content
     @State private var contentHeight: CGFloat = 0
 
@@ -439,7 +447,7 @@ struct ToolControls<Content: View>: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(minHeight: min(80, contentHeight), maxHeight: min(maxHeight, max(80, contentHeight)))
+        .frame(minHeight: min(isExpanded ? maxHeight : 80, contentHeight), maxHeight: min(maxHeight, max(80, contentHeight)))
     }
 }
 

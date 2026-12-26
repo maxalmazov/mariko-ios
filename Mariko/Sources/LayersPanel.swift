@@ -113,7 +113,6 @@ private struct LayerList: View {
     let onPickVideo: () -> Void
     @State private var photos: [PhotosPickerItem] = []
     @State private var isGalleryOpen = false
-    @State private var areFilesOpen = false
 
     var body: some View {
         let layers = ed.layers
@@ -143,9 +142,6 @@ private struct LayerList: View {
             ed.addPhotoOverlays(items)
             photos = []
         }
-        .fileImporter(isPresented: $areFilesOpen, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { ed.addPhotoOverlayFiles(urls) }
-        }
     }
 
     private func choosePhoto() {
@@ -158,7 +154,7 @@ private struct LayerList: View {
                     return
                 }
                 #endif
-                areFilesOpen = true
+                FilePicker.open([.image], allowsMultipleSelection: true) { ed.addPhotoOverlayFiles($0) }
             },
         ])
     }
