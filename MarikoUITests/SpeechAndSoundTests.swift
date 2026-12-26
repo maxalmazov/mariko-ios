@@ -66,26 +66,52 @@ final class SpeechAndSoundTests: AppTestCase {
         try waitForProject("the typed text", 90) { (self.cues.first?["text"] as? String ?? "").contains("длиннее") }
     }
 
+    /// A title is written in its window: lines, a list, the look of the whole text and of its parts.
     func testTypingATitle() throws {
         try launch(with: ["second.mp4"])
-        try addLayer("Текст")
-        try waitForProject("a title") { self.list("titles").count == 1 }
-        let f = field("Текст надписи")
-        try reveal(f, "the title field")
-        f.tap()
-        try expectVisible(f, "title")
-        // Opening the keyboard is not an edit: Undo takes the title itself away.
+        try openLayers()
+        app.buttons["action.layer.text"].tap()
+        try waitFor("the window") { self.titleField.exists }
+        try expectVisible(titleField, "new-title")
+        XCTAssertTrue(list("titles").isEmpty, "Nothing is added before the text is written")
+        titleField.typeText("Купить\n")
+        app.buttons["title.bullets"].tap()
+        XCTAssertTrue(app.buttons["title.bullets"].isSelected)
+        titleField.typeText("хлеб\nмолоко\n\n")
+        // An empty line has ended the list.
+        XCTAssertFalse(app.buttons["title.bullets"].isSelected)
+        titleField.typeText("и сыр")
+        app.buttons["title.italic"].tap()
+        app.buttons["title.larger"].tap()
+        XCTAssertTrue(app.buttons["title.italic"].isSelected)
+        let button = app.buttons["title.done"].frame, keyboard = app.keyboards.firstMatch.frame
+        XCTAssertLessThanOrEqual(button.maxY, keyboard.minY + 1, "The main button is under the keyboard")
+        try expectVisible(titleField, "written-title")
+        app.buttons["title.done"].tap()
+        try waitForProject("the title") { self.list("titles").count == 1 }
+        let title = list("titles")[0], text = "Купить\n• хлеб\n• молоко\nи сыр"
+        XCTAssertEqual(title["text"] as? String, text)
+        let runs = ((title["rich"] as? [String: Any])?["runs"] as? [[String: Any]]) ?? []
+        XCTAssertTrue(!runs.isEmpty && runs.allSatisfy { ($0["look"] as? [String: Any])?["isItalic"] as? Bool == true })
+        try waitFor("the title on the video") { self.app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Надпись: Купить'")).firstMatch.exists }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        screenshot("title-on-the-video")
+
+        // The same window again: one step of undo for all that is done in it.
+        app.buttons["action.text"].tap()
+        try write(" и чай")
+        try waitForProject("the longer text") { self.list("titles").first?["text"] as? String == text + " и чай" }
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the writing") { self.list("titles").first?["text"] as? String == text }
         app.buttons["Отменить"].tap()
         try waitForProject("undo of the title") { self.list("titles").isEmpty }
-        try addLayer("Текст")
-        try waitForProject("another title") { self.list("titles").count == 1 }
-        if !app.keyboards.firstMatch.exists { f.tap() }
-        f.typeText("Привет всем")
-        try waitForProject("the typed title", 90) { (self.list("titles").first?["text"] as? String ?? "").contains("Привет всем") }
-        try expectVisible(f, "typed-title")
-        // All of the typing is one step.
-        app.buttons["Отменить"].tap()
-        try waitForProject("undo of the typing") { (self.list("titles").first?["text"] as? String).map { !$0.contains("Привет") } ?? false }
+        // Closing the window adds nothing.
+        try openLayers()
+        app.buttons["action.layer.text"].tap()
+        try waitFor("the window") { self.titleField.exists }
+        app.buttons["Закрыть"].firstMatch.tap()
+        try waitFor("the closed window") { !self.titleField.exists }
+        XCTAssertTrue(list("titles").isEmpty)
     }
 
     func testTypingAnEmoji() throws {

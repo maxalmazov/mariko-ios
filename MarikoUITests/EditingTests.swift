@@ -305,6 +305,18 @@ final class EditingTests: AppTestCase {
         try addLayer("Текст")
         try waitForProject("a title") { self.list("titles").count == 1 }
         screenshot("title")
+        // Two fingers: the size is written dark on pink, and the text grows with them.
+        let before = number(list("titles")[0]["style"] as? [String: Any], "scale")
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Надпись: Привет'")).firstMatch
+        try waitFor("the title on the video") { title.exists }
+        title.pinch(withScale: 1.6, velocity: 0.8)
+        try waitForProject("a larger title") {
+            let now = self.number(self.list("titles").first?["style"] as? [String: Any], "scale")
+            return now > before * 1.2 && now < before * 2.2
+        }
+        screenshot("title-larger")
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the pinch") { abs(self.number(self.list("titles").first?["style"] as? [String: Any], "scale") - before) < 0.001 }
         try addLayer("Стикер")
         try tap("Мои / GIF")
         try tap("Добавить картинку или GIF")
