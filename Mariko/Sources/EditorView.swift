@@ -119,6 +119,7 @@ struct EditorView: View {
         .sheet(isPresented: $showSettings, onDismiss: { ed.startRequestedTour() }) { SettingsView(ed: ed) }
         .onChange(of: ed.tourRequested) { _, asked in if asked { showSettings = false } }
         .sheet(isPresented: $showTimelineOptions) { TimelineOptionsSheet(ed: ed) }
+        .sheet(item: $ed.titleDraft) { TitleEditorWindow(ed: ed, draft: $0) }
         .sheet(isPresented: $showExport) { ExportSheet(ed: ed) }
         .sheet(item: $ed.importFailure) { ImportErrorView(failure: $0) }
         .sheet(item: $ed.exported, onDismiss: { ed.discardExport() }) { ExportResultView(video: $0) }

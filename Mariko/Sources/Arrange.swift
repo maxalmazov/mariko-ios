@@ -83,10 +83,10 @@ extension Editor {
                                    size: CGSize(width: w, height: w * CGFloat(image.height) / CGFloat(max(1, image.width))), rotation: st.rot))
         }
         for t in project.titles where t.isVisible(at: pos) {
-            guard let r = TitleImages.render(t, canvas: canvas) else { continue }
-            let look = TitleAnimation.look(t, at: pos - t.start)
+            guard let r = TitleImages.posed(t, at: pos - t.start, canvas: canvas) else { continue }
+            let look = self.look(of: t, at: pos)
             out.append(PlacedLayer(layer: .title(t.id), center: CGPoint(x: r.center.x / scale, y: r.center.y / scale + CGFloat(look.dy) * size.height),
-                                   size: CGSize(width: r.size.width / scale, height: r.size.height / scale), rotation: r.rotation))
+                                   size: CGSize(width: r.size.width * r.factor / scale, height: r.size.height * r.factor / scale), rotation: r.rotation))
         }
         if let s = shownSubtitle, let r = SubtitleImageCache.shared.render(s.text, style: style, canvas: canvas, active: s.active, marks: s.marks) {
             out.append(PlacedLayer(layer: .subtitle, center: CGPoint(x: r.center.x / scale, y: r.center.y / scale),

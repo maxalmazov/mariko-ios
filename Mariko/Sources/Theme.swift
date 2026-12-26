@@ -96,6 +96,7 @@ enum Theme {
     static var bg: Color { c(0) }
     static var surface: Color { c(1) }
     static var surface2: Color { c(2) }
+    static var surface2ARGB: UInt32 { themes[index][2] }
     static var accent: Color { c(3) }
     static var accent2: Color { c(4) }
     static var text: Color { c(5) }

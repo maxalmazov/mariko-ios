@@ -124,6 +124,7 @@ struct OverlayHandles: View {
     @ObservedObject private var clock: Clock
     let size: CGSize
     @State private var start: MotionState?
+    @State private var way = FingerWay()
     /// Turns false also when the system cancels the touch, so nothing stays faded or unsaved.
     @GestureState private var isTouching = false
 
@@ -176,6 +177,7 @@ struct OverlayHandles: View {
             ed.pushUndo()
             ed.setMoving(true, .window(i))
             start = o.motionState(at: ed.pos - o.start)
+            way = FingerWay()
         }
         return start
     }
@@ -199,7 +201,7 @@ struct OverlayHandles: View {
 
     private func move(_ i: Int, by d: CGSize) {
         guard begin(i) != nil else { return }
-        let dx = Double(d.width / size.width), dy = Double(d.height / size.height)
+        let d = way.moved(d), dx = Double(d.width / size.width), dy = Double(d.height / size.height)
         change(i) { o, s in
             o.cx = max(-0.2, min(1.2, s.cx + dx))
             o.cy = max(-0.2, min(1.2, s.cy + dy))
@@ -208,11 +210,13 @@ struct OverlayHandles: View {
 
     private func resize(_ i: Int, by magnification: Double) {
         guard begin(i) != nil else { return }
+        let magnification = way.magnified(magnification)
         change(i) { o, s in o.scale = max(0.04, min(1.2, s.scale * magnification)) }
     }
 
     private func turn(_ i: Int, by degrees: Double) {
         guard begin(i) != nil else { return }
+        let degrees = way.turned(degrees)
         change(i) { o, s in
             var r = s.rot + degrees
             if abs(r.truncatingRemainder(dividingBy: 360)) < 4 { r = 0 }
@@ -220,22 +224,20 @@ struct OverlayHandles: View {
         }
     }
 
+    // The end of all three is `isTouching`: ending one of them while the others go on would take the window again in the middle.
     private func drag(_ i: Int) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { move(i, by: $0.translation) }
-            .onEnded { _ in finish() }
     }
 
     private func pinch(_ i: Int) -> some Gesture {
         MagnifyGesture()
             .onChanged { resize(i, by: Double($0.magnification)) }
-            .onEnded { _ in finish() }
     }
 
     private func turn(_ i: Int) -> some Gesture {
         RotateGesture()
             .onChanged { turn(i, by: $0.rotation.degrees) }
-            .onEnded { _ in finish() }
     }
 }
 
@@ -285,6 +287,7 @@ struct SubtitleOverlay: View {
     @State private var rotateStart: Double?
     @State private var liveAngle: Double?
     @State private var twoFingers = false
+    @State private var way = FingerWay()
     /// Once a second finger joins, moving stops until all fingers are lifted (no sliding while resizing).
     @State private var lockedDrag: CGPoint?
     @GestureState private var touching = false
@@ -367,6 +370,7 @@ struct SubtitleOverlay: View {
             dragStart = (ed.style.posXPct, ed.style.posPct)
         }
         guard let s = dragStart else { return }
+        let d = way.moved(d)
         livePos = (LiveTransform.position(from: s.x, moved: Double(d.width), length: Double(size.width)),
                    LiveTransform.position(from: s.y, moved: Double(d.height), length: Double(size.height)))
     }
@@ -390,11 +394,11 @@ struct SubtitleOverlay: View {
                 zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
                 zoomStart = min(ed.style.scale, zoomMax)
             }
-            liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: magnification, upTo: zoomMax)
+            liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: way.magnified(magnification), upTo: zoomMax)
         }
         if let degrees {
             if rotateStart == nil { rotateStart = ed.style.rotDeg }
-            liveAngle = LiveTransform.angle(from: rotateStart ?? ed.style.rotDeg, turn: degrees)
+            liveAngle = LiveTransform.angle(from: rotateStart ?? ed.style.rotDeg, turn: way.turned(degrees))
         }
     }
 
@@ -410,6 +414,7 @@ struct SubtitleOverlay: View {
         rotateStart = nil
         liveAngle = nil
         twoFingers = false
+        way = FingerWay()
     }
 }
 

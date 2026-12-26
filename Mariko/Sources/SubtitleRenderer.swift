@@ -186,6 +186,26 @@ enum SubtitleRenderer {
         return max(1, lines)
     }
 
+    /// The lines a text is drawn in, and the size it is drawn at: smaller than the style's when the text would not fit the frame.
+    static func lines(of text: String, style: StyleSettings, canvas: CGSize) -> (lines: [String], sizePct: Double) {
+        let words = Cue.words(in: text)
+        var s = style
+        guard !words.isEmpty else { return ([], s.sizePct) }
+        if !fits(text, style: s, canvas: canvas) { s.sizePct = fittingSize(text, style: s, canvas: canvas, upTo: s.sizePct) }
+        let ts = max(10, canvas.height * CGFloat(s.sizePct) / 100)
+        let width = max(60, canvas.width * CGFloat(s.maxWidthPct) / 100 - 2 * ts * 0.35 - (s.outline ? ts * 0.14 : 0))
+        let joined = layoutString(tokens(words, marks: [], style: s), font: font(s, size: ts))
+        let typesetter = CTTypesetterCreateWithAttributedString(joined)
+        var out: [String] = [], start = 0
+        while start < joined.length {
+            var n = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
+            if n <= 0 { n = joined.length - start }
+            out.append((joined.string as NSString).substring(with: NSRange(location: start, length: n)).trimmingCharacters(in: .whitespaces))
+            start += n
+        }
+        return (out, s.sizePct)
+    }
+
     /// Whether the text fits the frame at the style's size: no word wider than the text width and the block
     /// not taller than the frame. Text that does not fit is drawn at `fittingSize` instead, so it is never
     /// cut by the frame edges.

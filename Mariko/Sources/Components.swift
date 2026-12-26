@@ -207,6 +207,64 @@ struct IconButton: View {
 }
 
 /// One of several choices, or something that is on or off.
+/// A button with a sign of the system, for formatting text: everybody knows these from other apps.
+struct SymbolButton: View {
+    let symbol: String
+    let label: String
+    var isOn = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(isOn ? Theme.onAccent : Theme.text)
+                .frame(width: Metrics.touch, height: 38)
+                .background(RoundedRectangle(cornerRadius: Metrics.radiusSmall).fill(isOn ? Theme.accent : Theme.surface2))
+                .frame(height: Metrics.touch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Color circles in one row that scrolls sideways, with any other color at the end.
+struct ColorRow: View {
+    let colors: [UInt32]
+    let selected: UInt32?
+    let onPick: (UInt32) -> Void
+    @State private var custom: Color = .white
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(colors, id: \.self) { c in
+                    let isSelected = selected.map { $0 & 0xFFFFFF == c & 0xFFFFFF } ?? false
+                    Button { onPick(c) } label: {
+                        Circle()
+                            .fill(Color(argb: c))
+                            .overlay(Circle().stroke(isSelected ? Theme.accent : Color.white.opacity(0.4), lineWidth: isSelected ? 3 : 1))
+                            .frame(width: 32, height: 32)
+                            .frame(width: 40, height: Metrics.touch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(localized("Color") + " " + String(format: "#%06X", c & 0xFFFFFF))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+                ColorPicker(localized("Another color"), selection: Binding(get: { custom }, set: { c in
+                    custom = c
+                    onPick(UIColor(c).argb | 0xFF000000)
+                }), supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 40, height: Metrics.touch)
+            }
+        }
+    }
+}
+
 struct Chip: View {
     static let height: CGFloat = 40
     let label: String
@@ -592,6 +650,11 @@ extension View {
     func graphLook() -> some View { background(RoundedRectangle(cornerRadius: Metrics.radiusTile).fill(Theme.surface2)) }
 
     /// A field to type in.
+    /// The sheet a title is written on: light for dark letters.
+    func writingSheetLook(isLight: Bool) -> some View {
+        background(RoundedRectangle(cornerRadius: Metrics.radius).fill(isLight ? Color(argb: 0xFFD9DCE4) : Theme.surface2))
+    }
+
     func fieldLook() -> some View {
         font(AppFont.regular(TextSize.panelTitle))
             .foregroundStyle(Theme.text)
@@ -607,7 +670,8 @@ struct Badge: View {
     let text: String
 
     var body: some View {
-        MText(text, size: TextSize.caption, color: Theme.onAccent, bold: true)
+        // The dark background of the theme: white, and all the more pink, is hard to read on pink over a moving picture.
+        Text(verbatim: text).font(AppFont.semibold(TextSize.caption)).foregroundStyle(Theme.bg)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Capsule().fill(Theme.accent))
