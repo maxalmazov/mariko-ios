@@ -214,7 +214,7 @@ final class Editor: ObservableObject {
         let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self, self.playing, !self.seeking else { return }
-                self.pos = min(self.total, max(0, t.seconds))
+                self.pos = min(self.timelineEnd, max(0, t.seconds))
             }
         }
         timeObservation = TimeObservation(player: player, token: token)
@@ -225,6 +225,7 @@ final class Editor: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, let item = note.object as? AVPlayerItem, item === self.player.currentItem else { return }
                     self.playing = false
+                    item.forwardPlaybackEndTime = .invalid
                     if self.recorder != nil { self.stopRecording() }
                 }
             }
@@ -235,6 +236,8 @@ final class Editor: ObservableObject {
     // MARK: - Timeline geometry
 
     var total: Double { project.total }
+    /// See `Project.timelineEnd`: the playhead can go there.
+    var timelineEnd: Double { project.timelineEnd }
 
     func offset(of index: Int) -> Double {
         project.clips.prefix(index).reduce(0) { $0 + $1.duration }
@@ -322,7 +325,9 @@ final class Editor: ObservableObject {
         if playing {
             pause()
         } else {
-            if pos >= total - 0.05 { seek(to: 0) }
+            // At the end of the video, or of a sound that is longer: from the beginning.
+            if abs(pos - total) < 0.05 || pos >= timelineEnd - 0.05 { seek(to: 0) }
+            stopAtTheEndOfTheVideo()
             player.play()
             playing = true
         }
@@ -330,13 +335,20 @@ final class Editor: ObservableObject {
 
     func pause() {
         player.pause()
+        player.currentItem?.forwardPlaybackEndTime = .invalid
         playing = false
+    }
+
+    /// The result ends with the video. Playing on into a longer sound would hide that; started after the video, it plays to its end.
+    private func stopAtTheEndOfTheVideo() {
+        let hasRest = timelineEnd > total + 0.1 && pos < total
+        player.currentItem?.forwardPlaybackEndTime = hasRest ? CMTime(seconds: total, preferredTimescale: 600) : .invalid
     }
 
     /// Moves the playhead and the player (smooth seeking while scrubbing).
     /// - Parameter force: Seeks even to the current time, to redraw the frame after the look changed.
     func seek(to t: Double, force: Bool = false) {
-        let clamped = max(0, min(total, t))
+        let clamped = max(0, min(timelineEnd, t))
         if !force && clamped == pos && seekTarget == nil && !seeking { return }
         pos = clamped
         redraws = redraws || force
@@ -372,7 +384,7 @@ final class Editor: ObservableObject {
             // that is being drawn. A place a hair further inside the same frame makes the player draw again.
             // The places take turns, so a frame drawn before is never taken for the new one.
             redrawPlace = redrawPlace % 4 + 1
-            target = target + CMTime(value: target.seconds < total - 0.01 ? redrawPlace : -redrawPlace, timescale: 600)
+            target = target + CMTime(value: target.seconds < timelineEnd - 0.01 ? redrawPlace : -redrawPlace, timescale: 600)
         }
         redraws = false
         seekGeneration += 1
@@ -435,7 +447,7 @@ final class Editor: ObservableObject {
         pause()
         rebuildTask = Task {
             do {
-                let built = try await CompositionBuilder.build(project: p, renderSize: size, fps: p.fps, subtitles: nil)
+                let built = try await CompositionBuilder.build(project: p, renderSize: size, fps: p.fps, subtitles: nil, includesWholeSound: true)
                 if Task.isCancelled { return }
                 let item = AVPlayerItem(asset: built.asset)
                 item.videoComposition = built.video
@@ -585,7 +597,7 @@ final class Editor: ObservableObject {
         updateHistoryState()
         if let s = selectedAudio, s >= project.audios.count { selectedAudio = nil }
         if openLayer == nil { selectedLayer = nil }
-        pos = min(pos, total)
+        pos = min(pos, timelineEnd)
         clipsChanged()
     }
 
@@ -1301,8 +1313,6 @@ final class Editor: ObservableObject {
             a.voice = voice
             a.start = start ?? (project.clips.isEmpty ? 0 : min(pos, max(0, total - 0.2)))
             a.volPct = voice ? 100 : 60
-            // Music repeats by default, a voice does not.
-            a.loop = !voice
             pushUndo()
             project.audios.append(a)
             selectedAudio = project.audios.count - 1
@@ -1325,8 +1335,10 @@ final class Editor: ObservableObject {
     func deleteTrack(_ i: Int) {
         guard project.audios.indices.contains(i) else { return }
         pushUndo()
-        project.audios.remove(at: i)
+        // First the selection: a panel must not ask for a track that is gone.
         selectedAudio = nil
+        project.audios.remove(at: i)
+        pos = min(pos, timelineEnd)
         clipsChanged()
     }
 
@@ -1364,7 +1376,8 @@ final class Editor: ObservableObject {
     /// Moves a track on the timeline (drag), without rebuilding until the drag ends.
     func moveTrack(_ i: Int, to start: Double) {
         guard project.audios.indices.contains(i) else { return }
-        project.audios[i].start = max(0, min(start, max(0, total - 0.2)))
+        // Into the video or nearer to it; a piece that lies after the video does not leap there at the first touch.
+        project.audios[i].start = max(0, min(start, max(0, total - 0.2, project.audios[i].start)))
     }
 
     // MARK: - Voice recording
@@ -1402,6 +1415,7 @@ final class Editor: ObservableObject {
             recordStart = pos
             // The video plays without sound so the microphone does not pick it up.
             player.isMuted = true
+            stopAtTheEndOfTheVideo()
             player.play()
             playing = true
         } catch {
@@ -1422,6 +1436,7 @@ final class Editor: ObservableObject {
         guard let r = recorder, recordingPaused else { return }
         r.record()
         recordingPaused = false
+        stopAtTheEndOfTheVideo()
         player.play()
         playing = true
     }

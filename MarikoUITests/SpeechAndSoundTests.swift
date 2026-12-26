@@ -181,6 +181,65 @@ final class SpeechAndSoundTests: AppTestCase {
         try waitFor("the playback", 60) { self.playhead > 0.5 }
     }
 
+    /// A song longer than the video: seen whole, heard after the end of the video, cut, shortened, moved, and one piece deleted.
+    func testALongSong() throws {
+        // The song has 8 seconds, the video 4.
+        try launch(with: ["second.mp4"], files: ["audio": ["music.m4a"]])
+        try open("Звук")
+        try tap("Музыка из файла")
+        try waitForProject("the music") { self.list("audios").count == 1 }
+        func track(_ i: Int) -> (start: Double, length: Double) {
+            let all = list("audios")
+            guard all.indices.contains(i) else { return (.nan, .nan) }
+            let a = all[i]
+            return (number(a, "start"), number(a, "duration"))
+        }
+        XCTAssertEqual(track(0).length, 8, accuracy: 0.1, "All of the song")
+        XCTAssertEqual(list("audios")[0]["loop"] as? Bool, false, "It would end with the video")
+        // The video plays to its own end, not on into the song.
+        app.buttons["Воспроизвести"].tap()
+        try waitFor("the end of the video", 60) { self.playhead > 3.5 && self.app.buttons["Воспроизвести"].exists }
+        XCTAssertEqual(playhead, 4, accuracy: 0.15)
+        // After the video there is the rest of the song.
+        try seek(to: 6)
+        screenshot("after-the-video")
+        app.buttons["action.split"].tap()
+        try waitForProject("two pieces") { self.list("audios").count == 2 }
+        XCTAssertEqual(track(0).length + track(1).length, 8, accuracy: 0.1)
+        XCTAssertEqual(track(1).start, track(0).length, accuracy: 0.01)
+        // Deleting the right piece closed the app before.
+        app.buttons["action.delete"].tap()
+        try waitForProject("one piece") { self.list("audios").count == 1 }
+        XCTAssertEqual(app.state, .runningForeground)
+        screenshot("one-piece")
+        app.buttons["Отменить"].tap()
+        try waitForProject("both pieces") { self.list("audios").count == 2 }
+
+        /// A place on the lane of the sound, which is the last one.
+        func place(_ time: Double) -> XCUICoordinate {
+            let t = timeline.frame
+            return timeline.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: t.width / 2 + CGFloat((time - playhead) * 60), dy: t.height - 18))
+        }
+        func drag(from time: Double, by seconds: Double) {
+            let from = place(time)
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: seconds * 60, dy: 0)), withVelocity: 200, thenHoldForDuration: 0.2)
+        }
+        // The left piece is shortened by its right edge, then moved.
+        let cut = track(0).length
+        try seek(to: 5)
+        place(4.5).tap()
+        try waitFor("the actions of the piece") { self.app.buttons["action.split"].exists }
+        screenshot("left-piece")
+        drag(from: cut, by: -2)
+        try waitForProject("a shorter piece") { abs(track(0).length - (cut - 2)) < 0.4 }
+        XCTAssertEqual(track(0).start, 0, accuracy: 0.001)
+        drag(from: track(0).length - 1, by: 1)
+        try waitForProject("a moved piece") { abs(track(0).start - 1) < 0.4 }
+        XCTAssertEqual(track(0).length, cut - 2, accuracy: 0.4)
+        XCTAssertEqual(track(1).start, cut, accuracy: 0.01, "The other piece stays")
+        screenshot("moved-piece")
+    }
+
     /// Needs the 225 MB model from the internet; without it the test says so and is skipped.
     func testRecognition() throws {
         try launch(with: ["speech.mp4"])

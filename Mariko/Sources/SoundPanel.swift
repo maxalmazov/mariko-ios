@@ -52,7 +52,7 @@ struct SoundPanel: View {
         if let i = selected { TrackActions(ed: ed, index: i) }
         if !ed.project.audios.isEmpty {
             SectionLabel(text: localized("Tracks"))
-            ForEach(ed.project.audios.indices, id: \.self) { i in trackRow(i) }
+            ForEach(Array(ed.project.audios.enumerated()), id: \.element.id) { i, a in trackRow(i, a) }
             if selected == nil {
                 MText(localized("Select a track to set it up."), size: TextSize.secondary, color: Theme.text2)
             }
@@ -88,8 +88,7 @@ struct SoundPanel: View {
     }
 
     /// The selected track is framed and checked; a second tap leaves it.
-    private func trackRow(_ i: Int) -> some View {
-        let a = ed.project.audios[i]
+    private func trackRow(_ i: Int, _ a: AudioTrack) -> some View {
         let sel = ed.selectedAudio == i
         return ListRow(icon: a.voice ? "ic_mic" : "ic_music", title: a.name,
                        subtitle: localized("from %@ · %@ · %d%%", TimeFmt.tenths(a.start), TimeFmt.clock(a.duration), Int(a.volPct))
@@ -105,9 +104,11 @@ private struct TrackActions: View {
     let index: Int
 
     var body: some View {
-        let a = ed.project.audios[index]
-        SelectedLine(text: localized("%@ · from %@ to %@", a.name, TimeFmt.precise(a.start), TimeFmt.precise(min(ed.total, a.end(total: ed.total)))))
-        ObjectActions(kind: a.voice ? .voice : .music) { tile($0, a) }
+        // After a deletion this can be asked once more about the track that is gone.
+        if let a = ed.project.audios[safe: index] {
+            SelectedLine(text: localized("%@ · from %@ to %@", a.name, TimeFmt.precise(a.start), TimeFmt.precise(a.end(total: ed.total))))
+            ObjectActions(kind: a.voice ? .voice : .music) { tile($0, a) }
+        }
     }
 
     private func tile(_ action: ObjectAction, _ a: AudioTrack) -> ContextAction {

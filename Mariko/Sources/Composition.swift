@@ -127,7 +127,8 @@ final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     let containsTweening = true
     let requiredSourceTrackIDs: [NSValue]?
     let passthroughTrackID = kCMPersistentTrackID_Invalid
-    let main: MainLayer
+    /// Nil after the end of the video, where only a longer sound plays: the picture is black.
+    let main: MainLayer?
     let overlays: [OverlayLayer]
     let subtitles: SubtitleTrack?
     let stickers: StickerTrack?
@@ -135,7 +136,7 @@ final class FrameInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
     /// Set around a cut with a dissolve.
     let dissolve: DissolveLayer?
 
-    init(timeRange: CMTimeRange, main: MainLayer, overlays: [OverlayLayer], subtitles: SubtitleTrack?, stickers: StickerTrack?,
+    init(timeRange: CMTimeRange, main: MainLayer?, overlays: [OverlayLayer], subtitles: SubtitleTrack?, stickers: StickerTrack?,
          titles: TitleTrack? = nil, dissolve: DissolveLayer? = nil) {
         self.titles = titles
         self.dissolve = dissolve
@@ -451,7 +452,7 @@ final class MarikoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
                 let size = request.renderContext.size
                 let frame = CGRect(origin: .zero, size: size)
                 let t = request.compositionTime.seconds
-                var image = picture(of: inst.main, request, size: size, time: t) ?? CIImage(color: .black).cropped(to: frame)
+                var image = inst.main.flatMap { picture(of: $0, request, size: size, time: t) } ?? CIImage(color: .black).cropped(to: frame)
                 if let d = inst.dissolve, let other = picture(of: d.other, request, size: size, time: t) {
                     image = Self.mix(image, d, other, time: t, frame: frame)
                 }
@@ -522,6 +523,8 @@ enum CompositionBuilder {
         var overlays: [OverlaySlot] = []
         /// Length of the whole composition: the instructions must reach it, or the player refuses the item.
         var end: CMTime = .zero
+        /// Where the video ends; a longer sound of the preview goes on after it.
+        var videoEnd: CMTime = .zero
     }
 
     static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {
@@ -547,8 +550,9 @@ enum CompositionBuilder {
     private static func cm(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: scale) }
     private static func ticks(_ t: CMTime) -> Int64 { CMTimeConvertScale(t, timescale: scale, method: .roundHalfAwayFromZero).value }
 
+    /// - Parameter includesWholeSound: For the preview: tracks longer than the video are heard to their end, over a black picture.
     static func build(project: Project, renderSize: CGSize, fps: Int, subtitles: SubtitleTrack?,
-                      stickers: StickerTrack? = nil, titles: TitleTrack? = nil) async throws -> Built {
+                      stickers: StickerTrack? = nil, titles: TitleTrack? = nil, includesWholeSound: Bool = false) async throws -> Built {
         let clips = project.clips
         let comp = AVMutableComposition()
         guard let vTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
@@ -623,6 +627,7 @@ enum CompositionBuilder {
             cursor = cursor + target
         }
         let total = cursor
+        layout.videoEnd = total
         layout.dissolves = try await addDissolves(between: clips, mains: layout.mains, to: comp)
 
         // Windows over the video: each on its own track, trimmed to the timeline.
@@ -656,7 +661,7 @@ enum CompositionBuilder {
                                          orientation: orientation(transform), overlayIndex: index))
         }
 
-        // Sound: the video's own track plus added tracks and windows, never longer than the video.
+        // Sound: the video's own track plus added tracks and windows; in the export never longer than the video.
         var params: [AVMutableAudioMixInputParameters] = []
         if let aTrack {
             let p = AVMutableAudioMixInputParameters(track: aTrack)
@@ -696,7 +701,7 @@ enum CompositionBuilder {
             guard let src = try await asset.loadTracks(withMediaType: .audio).first,
                   let t = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             let fileDur = try await asset.load(.duration)
-            let end = min(a.end(total: total.seconds), total.seconds)
+            let end = min(a.end(total: total.seconds), includesWholeSound ? .infinity : total.seconds), heardEnd = min(end, total.seconds)
             let from = max(0, min(a.srcStart, fileDur.seconds - 0.05))
             let pass = max(0.05, min(a.duration, fileDur.seconds - from))
             var at = a.start
@@ -719,7 +724,9 @@ enum CompositionBuilder {
             if duck.isEmpty && a.volumeKeys.isEmpty && a.fadeIn < 0.01 && a.fadeOut < 0.01 {
                 // Constant volume: nothing more to set.
             } else {
-                for r in AudioEnvelope.ramps(of: a, end: end, duck: duck) { apply(r, to: p) }
+                for r in AudioEnvelope.ramps(of: a, end: heardEnd, duck: duck) { apply(r, to: p) }
+                // A fade ends with the video; the rest is heard as it is.
+                if end > heardEnd + 0.1 { p.setVolume(Float(min(1, vol)), at: cm(max(a.start, heardEnd) + 0.05)) }
             }
             let noise = a.noiseReduction > 0.01
                 ? [NoiseStart(time: 0, level: try await NoiseFloorStore.shared.level(of: SpeechSource(track: a)))] : []
@@ -821,14 +828,16 @@ enum CompositionBuilder {
                         DissolveLayer(other: layer(other, trackID: d.trackID), isOtherNext: !isAtStart, cut: cut, half: d.half))
             }
         }
-        let endTicks = ticks(layout.end)
+        let endTicks = ticks(layout.end), videoEndTicks = ticks(layout.videoEnd)
+        // Rounding makes the sound a hair longer than the video; a real rest gets a black picture of its own.
+        let hasRest = endTicks - videoEndTicks > Int64(scale) / 10
         var instructions: [FrameInstruction] = []
         for (n, slot) in layout.mains.enumerated() where clips.indices.contains(slot.clipIndex) {
             let main = layer(slot, trackID: slot.trackID)
             let around = dissolves(in: slot)
             let a = ticks(slot.range.start)
             var b = ticks(slot.range.end)
-            if n == layout.mains.count - 1 { b = max(b, endTicks) }
+            if n == layout.mains.count - 1 { b = max(b, hasRest ? videoEndTicks : endTicks) }
             var cuts = Set([a, b])
             for o in overlays {
                 for x in [ticks(o.range.start), ticks(o.range.end)] where x > a && x < b { cuts.insert(x) }
@@ -845,6 +854,10 @@ enum CompositionBuilder {
                 instructions.append(FrameInstruction(timeRange: r, main: main, overlays: active, subtitles: subtitles, stickers: stickers,
                                                      titles: titles, dissolve: around.first { $0.range.contains(mid) }?.layer))
             }
+        }
+        if hasRest, let last = instructions.last?.timeRange.end, last.value < endTicks {
+            instructions.append(FrameInstruction(timeRange: CMTimeRange(start: last, end: CMTime(value: endTicks, timescale: scale)), main: nil,
+                                                 overlays: [], subtitles: nil, stickers: nil))
         }
         let video = AVMutableVideoComposition()
         video.customVideoCompositorClass = MarikoCompositor.self
