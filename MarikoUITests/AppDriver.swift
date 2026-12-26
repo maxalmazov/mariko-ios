@@ -268,11 +268,19 @@ class AppTestCase: XCTestCase {
     /// The window where a title is written.
     var titleField: XCUIElement { app.textViews["title.text"] }
 
+    /// Types into the open window of a title. On a slow simulator the letters arrive later than the next tap would.
+    func type(_ text: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        func letters(_ s: String) -> Int { s.filter(\.isLetter).count }
+        let before = letters(titleField.value as? String ?? "")
+        titleField.typeText(text)
+        try waitFor("the typed letters", 60, file: file, line: line) { letters(self.titleField.value as? String ?? "") == before + letters(text) }
+    }
+
     /// Types into the open window of a title and puts it on the video.
     func write(_ text: String) throws {
         try waitFor("the window of the text", 20) { self.titleField.exists }
         try waitFor("the keyboard", 30) { self.app.keyboards.firstMatch.exists }
-        titleField.typeText(text)
+        try type(text)
         settle(app.buttons["title.done"])
         app.buttons["title.done"].tap()
         try waitFor("the closed window") { !self.titleField.exists }

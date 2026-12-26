@@ -74,13 +74,13 @@ final class SpeechAndSoundTests: AppTestCase {
         try waitFor("the window") { self.titleField.exists }
         try expectVisible(titleField, "new-title")
         XCTAssertTrue(list("titles").isEmpty, "Nothing is added before the text is written")
-        titleField.typeText("Купить\n")
+        try type("Купить\n")
         app.buttons["title.bullets"].tap()
         XCTAssertTrue(app.buttons["title.bullets"].isSelected)
-        titleField.typeText("хлеб\nмолоко\n\n")
+        try type("хлеб\nмолоко\n\n")
         // An empty line has ended the list.
         XCTAssertFalse(app.buttons["title.bullets"].isSelected)
-        titleField.typeText("и сыр")
+        try type("и сыр")
         app.buttons["title.italic"].tap()
         app.buttons["title.larger"].tap()
         XCTAssertTrue(app.buttons["title.italic"].isSelected)
