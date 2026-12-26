@@ -96,6 +96,8 @@ final class Editor: ObservableObject {
     }
     /// Only the header of the panel is shown, so the video is large.
     @Published var isPanelFolded = false
+    /// The text being written in its window.
+    @Published var titleDraft: TitleDraft?
     /// The panel covers the timeline and the video, to look through what it has.
     @Published var isPanelExpanded = false
     /// The tool in the panel, and the tool that has taken the whole screen (it can lie over the first one).
@@ -312,11 +314,6 @@ final class Editor: ObservableObject {
 
     /// A frame of the video's shape, for checking how large a text can be (only the shape matters).
     var fitCanvas: CGSize { CGSize(width: 1920 * canvasAspect, height: 1920) }
-
-    /// The largest title size (2...30) at which the title still fits the frame.
-    func largestSize(of title: TextTitle) -> Double {
-        max(2, SubtitleRenderer.fittingSize(title.text, style: title.style, canvas: fitCanvas, upTo: 30))
-    }
 
     // MARK: - Playback
 

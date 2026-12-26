@@ -309,6 +309,7 @@ struct StickerOverlay: View {
     @State private var dragLocked = false
     /// Bumped when a GIF finishes decoding in the background, so it appears without waiting for playback.
     @State private var gifsReady = 0
+    @State private var way = FingerWay()
     @State private var pinch: Double?
     @State private var turn: Double?
     /// Turns false also when the system cancels the touch, so nothing stays faded or unsaved.
@@ -382,6 +383,7 @@ struct StickerOverlay: View {
 
     private func begin(_ s: Sticker) {
         guard start == nil, pinch == nil, turn == nil else { return }
+        way = FingerWay()
         ed.pause()
         ed.pushUndo()
         ed.setMoving(true, .sticker(s.id))
@@ -403,6 +405,7 @@ struct StickerOverlay: View {
             start = s.eval(ed.pos - s.start)
         }
         guard let b = start else { return }
+        let d = way.moved(d)
         change(i) { x in
             let dx = Double(d.width / size.width), dy = Double(d.height / size.height)
             x.cx = max(-0.2, min(1.2, b.cx + dx))
@@ -415,7 +418,7 @@ struct StickerOverlay: View {
             begin(s)
             pinch = s.eval(ed.pos - s.start).scale
         }
-        let base = pinch ?? s.scale
+        let base = pinch ?? s.scale, magnification = way.magnified(magnification)
         change(i) { $0.scale = max(0.04, min(1.5, base * magnification)) }
     }
 
@@ -424,7 +427,7 @@ struct StickerOverlay: View {
             begin(s)
             turn = s.eval(ed.pos - s.start).rot
         }
-        var r = (turn ?? 0) + degrees
+        var r = (turn ?? 0) + way.turned(degrees)
         if abs(r.truncatingRemainder(dividingBy: 360)) < 4 { r = 0 }
         change(i) { $0.rot = r.rounded() }
     }
@@ -436,29 +439,14 @@ struct StickerOverlay: View {
                 guard !dragLocked else { return }
                 moveSticker(i, s, by: v.translation)
             }
-            .onEnded { _ in
-                start = nil
-                dragLocked = false
-                if pinch == nil && turn == nil { ed.setMoving(false) }
-                ed.scheduleAutosave()
-            }
     }
 
+    // The end of all three is `isTouching`: ending one of them while the others go on would take the sticker again in the middle.
     private func pinchGesture(_ i: Int, _ s: Sticker) -> some Gesture {
-        MagnifyGesture()
-            .onChanged { resizeSticker(i, s, by: Double($0.magnification)) }
-            .onEnded { _ in
-                pinch = nil
-                if start == nil && turn == nil { ed.setMoving(false) }
-            }
+        MagnifyGesture().onChanged { resizeSticker(i, s, by: Double($0.magnification)) }
     }
 
     private func rotateGesture(_ i: Int, _ s: Sticker) -> some Gesture {
-        RotateGesture()
-            .onChanged { turnSticker(i, s, by: $0.rotation.degrees) }
-            .onEnded { _ in
-                turn = nil
-                if start == nil && pinch == nil { ed.setMoving(false) }
-            }
+        RotateGesture().onChanged { turnSticker(i, s, by: $0.rotation.degrees) }
     }
 }

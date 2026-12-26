@@ -154,8 +154,7 @@ enum ObjectKind: CaseIterable, Sendable {
         // A picture has no speed, no ends in a file and no sound.
         case .windowPhoto: return [(.picture, [.filters, .adjust, .mask, .frame])]
         case .sticker: return [(.time, [.start, .end, .motion])]
-        // Titles do not move by keys on iOS.
-        case .title: return [(.look, [.look, .appear]), (.time, [.start, .end])]
+        case .title: return [(.look, [.look, .appear]), (.time, [.start, .end, .motion])]
         case .subtitle: return [(.text, [.shift]), (.file, [.load, .save]), (.speech, [.recognize, .clear])]
         }
     }

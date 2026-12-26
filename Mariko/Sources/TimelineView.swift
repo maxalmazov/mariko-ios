@@ -85,8 +85,10 @@ struct TimelineView: View {
     /// The thin speech strip under the main track.
     private var speechY: CGFloat { clipY + clipH + 2 }
     private var subY: CGFloat { clipY + clipH + (focus == nil ? 8 : 3) }
-    private var subH: CGFloat { metrics.sub }
-    private var overlayY: CGFloat { subY + subH + (focus == nil ? 6 : 3) }
+    /// Without subtitles the lane is only an offer to make them; while something else is edited it gives its room to the panel.
+    private var hasSubtitleLane: Bool { ed.cueCount > 0 || ed.panel == nil || ed.panel == .captions || ed.panel == .style }
+    private var subH: CGFloat { hasSubtitleLane ? metrics.sub : 0 }
+    private var overlayY: CGFloat { hasSubtitleLane ? subY + subH + (focus == nil ? 6 : 3) : subY }
     private var laneH: CGFloat { metrics.lane }
     /// Window lanes are taller: they show frames of the window video, like the main track.
     private var overlayH: CGFloat { metrics.window }
@@ -117,8 +119,8 @@ struct TimelineView: View {
         audioY + (musicPlaceholder ? laneH + 3 : rows(.audio, laneCount) * (rowH(.audio) + 3)) + 6
     }
 
-    /// With video but no music or voice yet, an empty dashed lane invites adding them.
-    private var musicPlaceholder: Bool { ed.project.audios.isEmpty && !ed.project.clips.isEmpty && (focus == nil || focus == .lane(.audio)) }
+    /// With video but no music or voice yet, an empty dashed lane invites adding them, unless something else is being edited.
+    private var musicPlaceholder: Bool { ed.project.audios.isEmpty && !ed.project.clips.isEmpty && (ed.panel == nil || ed.panel == .sound) }
 
     /// An empty lane: dashed outline and a hint, the same look for every kind of lane.
     private func drawEmptyLane(_ ctx: inout GraphicsContext, y: CGFloat, height: CGFloat, w: CGFloat, text: String, color: Color) {
@@ -510,6 +512,10 @@ struct TimelineView: View {
                 l.draw(Text(verbatim: "T  " + title.text.replacingOccurrences(of: "\n", with: " "))
                         .font(AppFont.regular(TextSize.caption)).foregroundColor(.white),
                        at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY), anchor: .leading)
+                for k in title.keys {
+                    let kx = xOf(title.start + k.t, w)
+                    l.fill(Path(ellipseIn: CGRect(x: kx - 3, y: r.midY - 3, width: 6, height: 6)), with: .color(.white))
+                }
             } }
             if ed.isOpen(.title(title.id)) {
                 ctx.stroke(shape, with: .color(Theme.accent), lineWidth: 2.5)
@@ -617,7 +623,7 @@ struct TimelineView: View {
             ctx.draw(label, at: CGPoint(x: box.midX, y: box.midY))
         }
 
-        if !ed.project.clips.isEmpty && ed.cueCount == 0 && (focus == nil || focus == .subtitles) {
+        if !ed.project.clips.isEmpty && ed.cueCount == 0 && hasSubtitleLane && (focus == nil || focus == .subtitles) {
             drawEmptyLane(&ctx, y: subY, height: subH, w: w, text: localized("No subtitles · create"), color: Theme.cue)
         }
         if musicPlaceholder {
@@ -810,7 +816,7 @@ struct TimelineView: View {
                 case .titleTrimStart:
                     if ed.project.titles.indices.contains(trackIndex) {
                         let ns = max(0, min(ed.project.titles[trackIndex].end - 0.2, snappedEdge(trackStart + dt, tol)))
-                        ed.project.titles[trackIndex].start = ns
+                        ed.project.titles[trackIndex].moveStart(to: ns)
                         ed.pos = ns
                     }
                 case .titleTrimEnd:
@@ -1056,7 +1062,7 @@ struct TimelineView: View {
 
     private func beginLongPress(at p: CGPoint, w: CGFloat) {
         let t = timeAt(p.x, w)
-        if p.y >= subY - 4 && p.y <= subY + subH + 4, let o = ed.cueOwner(at: t) {
+        if hasSubtitleLane, p.y >= subY - 4 && p.y <= subY + subH + 4, let o = ed.cueOwner(at: t) {
             let off = ed.ownerOffset(o)
             let list = ed.cues(o)
             if let qi = list.firstIndex(where: { t >= off + $0.start && t < off + $0.end }) {
@@ -1128,7 +1134,7 @@ struct TimelineView: View {
                 return
             }
         }
-        if p.y >= subY - 4 && p.y <= subY + subH + 4 {
+        if hasSubtitleLane, p.y >= subY - 4 && p.y <= subY + subH + 4 {
             if ed.cueCount == 0 {
                 ed.panel = .captions
                 return
