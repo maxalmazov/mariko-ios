@@ -88,6 +88,46 @@ final class ExportAndProjectTests: AppTestCase {
         XCTAssertEqual(v.duration, 90, accuracy: 0.1)
     }
 
+    /// The real picker of the system opens from every button; the other tests get their files without it.
+    func testSystemFilePickers() throws {
+        try launch(with: ["second.mp4"])
+        // The next start has no files prepared.
+        app.terminate()
+        launch(reset: false)
+        let picker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        var closed: [String] = []
+        func check(_ name: String, _ tapButton: () throws -> Void) throws {
+            try tapButton()
+            if wait(40, { picker.exists }) {
+                screenshot("picker-" + name)
+                picker.buttons.firstMatch.exists ? cancelPicker(picker) : app.swipeDown()
+                _ = wait(20) { !picker.exists }
+                settle(app.buttons["editor.export"])
+            } else {
+                closed.append(name)
+                screenshot("no-picker-" + name)
+            }
+        }
+        try check("photo") { try open("Видео"); try tap("Фото из Файлов") }
+        try check("video") { try open("Видео"); try tap("Добавить видео"); try tap("Из «Файлов»") }
+        try check("music") { try open("Звук"); try tap("Музыка из файла") }
+        try check("photo-layer") {
+            try openLayers()
+            app.buttons["action.layer.photo"].tap()
+            try tap("Из «Файлов»")
+        }
+        try check("srt") { try openMore("Загрузить .srt", in: "Субтитры") }
+        XCTAssertEqual(closed, [], "These buttons open nothing")
+    }
+
+    private func cancelPicker(_ picker: XCUIElement) {
+        for name in ["Cancel", "Отменить", "Отмена"] where picker.buttons[name].exists {
+            picker.buttons[name].tap()
+            return
+        }
+        app.swipeDown(velocity: .fast)
+    }
+
     func testConversionOfProRes() async throws {
         try launch(with: ["prores.mov"])
         screenshot("converted")
