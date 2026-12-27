@@ -278,7 +278,7 @@ struct TimelineView: View {
 
     private func trackRect(_ i: Int, _ w: CGFloat, lanes: [Int]) -> CGRect {
         let a = ed.project.audios[i]
-        let x0 = xOf(a.start, w), x1 = xOf(min(a.end(total: ed.total), ed.total), w)
+        let x0 = xOf(a.start, w), x1 = xOf(a.end(total: ed.total), w)
         let lane = folded(.audio) ? 0 : lanes[i]
         let y = audioY + CGFloat(lane) * (rowH(.audio) + 3)
         return CGRect(x: x0 + 1, y: y, width: max(8, x1 - x0 - 2), height: rowH(.audio))
@@ -298,7 +298,7 @@ struct TimelineView: View {
         let endSec = ed.pos + Double(w / 2) / pxPerSec
         var s = (startSec / step).rounded(.down) * step
         while s <= endSec {
-            if s >= 0 && s <= total + 0.0001 {
+            if s >= 0 && s <= ed.timelineEnd + 0.0001 {
                 let x = xOf(s, w)
                 ctx.fill(Path(CGRect(x: x - 0.5, y: rulerH - 7, width: 1, height: 5)), with: .color(.white.opacity(0.27)))
                 let label = step < 1 ? TimeFmt.tenths(s) : TimeFmt.clock(s)
@@ -564,7 +564,8 @@ struct TimelineView: View {
                 }
                 if !a.volumeKeys.isEmpty || a.fadeIn > 0.01 || a.fadeOut > 0.01 {
                     // Volume line: keys and fades.
-                    let end = min(a.end(total: ed.total), ed.total)
+                    // Fades end with the video, as they are heard.
+                    let end = a.start < ed.total ? min(a.end(total: ed.total), ed.total) : a.end(total: ed.total)
                     var line = Path()
                     var x = max(r.minX, 0)
                     var first = true
@@ -595,6 +596,8 @@ struct TimelineView: View {
                 drawHandle(&ctx, edge: min(r.maxX, xOf(a.start + a.duration, w)), top: r.minY, bottom: r.maxY, left: false)
             }
         }
+
+        if ed.timelineEnd > total + 0.05 { drawRest(&ctx, from: xOf(total, w), w: w, height: size.height) }
 
         // A part being moved: a ghost under the finger and a marker where it will go.
         if mode == .reorderClip, ed.project.clips.indices.contains(reorderTarget) {
@@ -711,6 +714,17 @@ struct TimelineView: View {
         }
     }
 
+    /// What lies after the end of the video is dimmed: it is here to be cut and moved, and is not in the result.
+    private func drawRest(_ ctx: inout GraphicsContext, from x: CGFloat, w: CGFloat, height: CGFloat) {
+        guard x < w else { return }
+        let left = max(0, x)
+        ctx.fill(Path(CGRect(x: left, y: audioY - 2, width: w - left, height: height - audioY)), with: .color(Theme.bg.opacity(0.55)))
+        ctx.fill(Path(CGRect(x: x - 0.75, y: rulerH, width: 1.5, height: height - rulerH)), with: .color(Theme.text2))
+        guard clipH > 20 else { return }
+        ctx.draw(Text(verbatim: localized("Not in the video")).font(AppFont.regular(TextSize.caption)).foregroundColor(Theme.text2),
+                 at: CGPoint(x: max(x + clipH + 16, 8), y: clipY + clipH / 2), anchor: .leading)
+    }
+
     private func cueBox(_ ctx: inout GraphicsContext, _ r: CGRect, text: String, color: Color, isSelected: Bool = false) {
         ctx.fill(Path(roundedRect: r, cornerRadius: 5), with: .color(color))
         if isSelected { ctx.stroke(Path(roundedRect: r, cornerRadius: 5), with: .color(Theme.accent), lineWidth: 2.5) }
@@ -782,10 +796,12 @@ struct TimelineView: View {
                     dt = snappedEdge(edge + dt, tol) - edge
                     if mode == .audioTrimStart {
                         a.trimStart(by: dt)
-                        ed.pos = min(ed.total, a.start)
+                        ed.pos = min(ed.timelineEnd, a.start)
                     } else {
+                        // The user says where it ends: repeating would take it to the end of the video again.
+                        a.loop = false
                         a.trimEnd(by: dt)
-                        ed.pos = min(ed.total, a.start + a.duration)
+                        ed.pos = min(ed.timelineEnd, a.start + a.duration)
                     }
                     ed.project.audios[trackIndex] = a
                 case .reorderClip:
@@ -1148,7 +1164,7 @@ struct TimelineView: View {
                 }
             }
         }
-        if t >= 0 && t <= total { ed.seek(to: t) }
+        if t >= 0 && t <= ed.timelineEnd { ed.seek(to: t) }
     }
 }
 

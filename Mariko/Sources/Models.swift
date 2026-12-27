@@ -1311,6 +1311,10 @@ struct Project: Codable, Identifiable {
 
     var total: Double { clips.reduce(0) { $0 + $1.duration } }
 
+    /// Where the timeline ends: with the video, or with a longer track. What lies after the video is not exported, but it can be heard,
+    /// cut and moved into the video.
+    var timelineEnd: Double { clips.isEmpty ? 0 : max(total, audios.map { $0.end(total: total) }.max() ?? 0) }
+
     /// The subtitle export mode stored in `burn` and `subtitleTrack`.
     var subtitleExport: ExportOptions.Subtitles {
         get {
