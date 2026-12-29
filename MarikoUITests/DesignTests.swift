@@ -188,6 +188,7 @@ final class DesignTests: AppTestCase {
         designShot("32-arrange")
         XCTAssertGreaterThanOrEqual(stage.frame.height, app.frame.height * 0.6)
         app.buttons["focus.done"].tap()
+        try tap("Другие действия")
         try tap("Хромакей")
         try tap("Убрать цвет фона")
         try tap("Взять цвет с видео")
