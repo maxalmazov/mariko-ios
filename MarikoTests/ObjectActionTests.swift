@@ -33,7 +33,7 @@ struct ObjectActionTests {
         #expect(ObjectKind.video.bar == [.split, .speed, .volume, .frame, .filters, .duplicate, .delete])
         #expect(ObjectKind.photo.bar == [.split, .photo, .frame, .filters, .adjust, .duplicate, .delete])
         #expect(ObjectKind.music.bar == [.split, .start, .duplicate, .volume, .processing, .points, .delete] && ObjectKind.voice.bar == ObjectKind.music.bar)
-        #expect(ObjectKind.window.bar == [.split, .start, .duplicate, .look, .chroma, .motion, .delete])
+        #expect(ObjectKind.window.bar == [.split, .start, .duplicate, .look, .frame, .motion, .delete] && ObjectKind.windowPhoto.bar == ObjectKind.window.bar)
         #expect(ObjectKind.sticker.bar == [.duplicate, .look, .delete] && ObjectKind.title.bar == [.text, .duplicate, .delete])
         #expect(ObjectKind.subtitle.bar == [.add, .split, .merge, .list, .allText, .transcript, .delete])
     }

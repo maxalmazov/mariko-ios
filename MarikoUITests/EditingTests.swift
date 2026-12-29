@@ -204,6 +204,8 @@ final class EditingTests: AppTestCase {
         try waitFor("the green window", 20) {
             Pixels(self.stage.screenshot().image.cgImage!).map { let c = $0.color(at: corner); return c.g > c.r + 60 } ?? false
         }
+        XCTAssertTrue(app.buttons["Кадр"].exists && !app.buttons["Хромакей"].exists, "The crop is on the panel, the key behind the dots")
+        try tap("Другие действия")
         try tap("Хромакей")
         try tap("Убрать цвет фона")
         try waitForProject("the key") { (self.list("overlays").first?["chroma"] as? [String: Any])?["on"] as? Bool == true }
