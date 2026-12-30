@@ -157,6 +157,13 @@ jobs:
           # Lets a simulator that has just been made settle, and wakes its media services before the first import.
           xcrun simctl addmedia "$UDID" ui-media/second.mp4 || true
           sleep 60
+          pip3 install -q --break-system-packages pillow opencv-python-headless || pip3 install -q pillow opencv-python-headless
+          ( for n in a-pinch-out b-pinch-in c-stage d-slider; do
+              until [ -e screens/$n.start ]; do sleep 0.3; [ ! -e screens/over ] || exit; done
+              xcrun simctl io "$UDID" recordVideo --codec h264 --force films-$n.mp4 & r=$!
+              until [ -e screens/$n.stop ]; do sleep 0.3; [ ! -e screens/over ] || break; done
+              kill -INT $r; wait $r || true
+            done ) > film.log 2>&1 &
           run_tests() {
             # The start can also hang for hours.
             ( sleep 900; grep -q "^Test Case" ui.log || pkill -x xcodebuild ) &
@@ -170,6 +177,21 @@ jobs:
             xcrun simctl shutdown "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
             run_tests
           fi
+          touch screens/over; sleep 5; tail -5 film.log
+          python3 - <<'PY'
+          import cv2, glob
+          for f in sorted(glob.glob("films-*.mp4")):
+              v = cv2.VideoCapture(f); fps = v.get(5) or 60; n = 0; k = 0; last = None; last_t = -9
+              while True:
+                  ok, im = v.read()
+                  if not ok: break
+                  t = v.get(cv2.CAP_PROP_POS_MSEC) / 1000; n += 1
+                  h, w = im.shape[:2]; im = cv2.resize(im[: h // 2], (354, round(h // 2 * 354 / w)))
+                  if last is None or (t - last_t > 0.12 and cv2.absdiff(im, last).mean() > 0.4):
+                      if k < 48: cv2.imwrite(f"screens/{f[6:-4].replace('-', '')}-{k:02d}-{t:.2f}.png", im); k += 1
+                      last, last_t = im, t
+              print("UITEST video", f, n, "frames", fps, "kept", k)
+          PY
           echo "=== RESULTS ${{ matrix.device }}"
           grep -E "^Test Case .*(passed|failed|skipped)|error:|^UITEST|Executed [0-9]+ test" ui.log | sort | uniq | cut -c1-1200 | head -400
           awk '/^UITEST-TREE/{n=150} n-->0' ui.log | cut -c1-220 | head -900

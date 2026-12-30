@@ -141,6 +141,22 @@ enum TitleAnimation {
     }
 }
 
+final class Tracer {
+    static var lines: [String] = []
+    static func log(_ s: String) {
+        lines.append(String(format: "%.3f ", CACurrentMediaTime().truncatingRemainder(dividingBy: 1000)) + s)
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("trace.txt")
+        let all = lines.joined(separator: "\n")
+        q.async { try? all.write(to: u, atomically: true, encoding: .utf8) }
+    }
+    static let q = DispatchQueue(label: "trace")
+    static func time<T>(_ name: String, _ f: () -> T) -> T {
+        let a = CACurrentMediaTime(); let r = f(); let d = (CACurrentMediaTime() - a) * 1000
+        if d > 1.5 { log(String(format: "%@ %.1f ms", name, d)) }
+        return r
+    }
+}
+
 /// Title pictures, made by the subtitle renderer and kept for a few titles and sizes.
 enum TitleImages {
     static let capacity = 24
@@ -194,8 +210,8 @@ enum TitleImages {
             s.order.append(k)
             return r
         }) { return placed(hit, title, canvas) }
-        let drawn = title.rich.map { $0.render(style: title.style, canvas: canvas) }
-            ?? SubtitleRenderer.render(title.text, style: title.style, canvas: canvas, active: -1)
+        let drawn = Tracer.time("render \(title.style.scale) \(Int(canvas.width))") { title.rich.map { $0.render(style: title.style, canvas: canvas) }
+            ?? SubtitleRenderer.render(title.text, style: title.style, canvas: canvas, active: -1) }
         guard let r = drawn else { return nil }
         if let k {
             state.withLockUnchecked { s in
@@ -231,7 +247,7 @@ enum TitleImages {
         // The picture can be smaller than asked for, see `maxScale`; for the usual case there is nothing to measure.
         var factor = 1.0
         if s.scale != drawn.style.scale {
-            let cap = title.maxScale(canvas: canvas)
+            let cap = Tracer.time("cap") { title.maxScale(canvas: canvas) }
             factor = min(s.scale, cap) / max(0.01, min(drawn.style.scale, cap))
         }
         return Posed(image: r.image, size: r.size, center: CGPoint(x: canvas.width * CGFloat(s.cx), y: canvas.height * CGFloat(s.cy)),
@@ -490,6 +506,7 @@ struct TitleOverlay: View {
     }
 
     private func resize(_ title: TextTitle, _ magnification: Double?, _ degrees: Double?) {
+        defer { Tracer.log(String(format: "m %.3f live %.3f taken %.3f", magnification ?? -1, live?.scale ?? -1, taken?.scale ?? -1)) }
         begin(title)
         twoFingers = true
         guard let taken else { return }
@@ -499,6 +516,7 @@ struct TitleOverlay: View {
 
     /// Saves what the gesture set, as one undo step, and clears the gesture.
     private func commit() {
+        Tracer.log("commit")
         ed.setMoving(false)
         if let id = editedID, let live, live != taken, let i = ed.project.titles.firstIndex(where: { $0.id == id }) {
             var title = ed.project.titles[i]
@@ -594,6 +612,7 @@ struct TitleLookControls: View {
     }
 
     private func setScale(_ percent: Double, undo: Bool) {
+        Tracer.log("slider \(percent)")
         ed.updateTitle(undo: undo) { t in
             let at = ed.pos - t.start
             var state = t.motionState(at: at)

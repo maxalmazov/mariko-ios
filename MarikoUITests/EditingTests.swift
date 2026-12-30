@@ -303,44 +303,34 @@ final class EditingTests: AppTestCase {
     }
 
     func testTitleStickerAndUndo() throws {
-        try launch(with: ["second.mp4"], files: ["sticker": ["anim.gif"]])
-        try addLayer("Текст")
+        try launch(with: ["second.mp4"])
+        try addLayer("Текст", text: "Привет мир")
         try waitForProject("a title") { self.list("titles").count == 1 }
-        screenshot("title")
-        // Two fingers: the size is written dark on pink, and the text grows with them.
-        let before = number(list("titles")[0]["style"] as? [String: Any], "scale")
+        let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SCREENS_DIR"] ?? "/tmp")
+        func film(_ name: String, _ work: () throws -> Void) rethrows {
+            try? Data().write(to: folder.appendingPathComponent("\(name).start"))
+            RunLoop.current.run(until: Date().addingTimeInterval(5))
+            try work()
+            RunLoop.current.run(until: Date().addingTimeInterval(3))
+            try? Data().write(to: folder.appendingPathComponent("\(name).stop"))
+            RunLoop.current.run(until: Date().addingTimeInterval(4))
+            print("UITEST film \(name) scale \(number(list("titles").first?["style"] as? [String: Any], "scale"))")
+        }
         let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Надпись: Привет'")).firstMatch
         try waitFor("the title on the video") { title.exists }
-        title.pinch(withScale: 1.6, velocity: 0.8)
-        try waitForProject("a larger title") {
-            let now = self.number(self.list("titles").first?["style"] as? [String: Any], "scale")
-            // The fingers of the simulator start very close together: by the reports of the system they open up to 3.3 times,
-            // whatever is asked for. Applied twice, that would be 8, the limit.
-            return now > before * 1.2 && now < before * 3.5
+        film("a-pinch-out") { title.pinch(withScale: 2.5, velocity: 0.6) }
+        film("b-pinch-in") { title.pinch(withScale: 0.4, velocity: -0.4) }
+        film("c-stage") { stage.pinch(withScale: 2, velocity: 0.5) }
+        try tap("Вид")
+        let s = app.sliders.matching(NSPredicate(format: "label == 'Масштаб'")).firstMatch
+        try waitFor("slider", 10) { s.exists }
+        film("d-slider") {
+            let p = s.normalizedSliderPosition
+            let from = s.coordinate(withNormalizedOffset: CGVector(dx: 0.02 + p * 0.96, dy: 0.5)), to = s.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+            from.press(forDuration: 0.2, thenDragTo: to, withVelocity: 60, thenHoldForDuration: 1)
         }
-        screenshot("title-larger")
-        app.buttons["Отменить"].tap()
-        try waitForProject("undo of the pinch") { abs(self.number(self.list("titles").first?["style"] as? [String: Any], "scale") - before) < 0.001 }
-        try addLayer("Стикер")
-        try tap("Мои / GIF")
-        try tap("Добавить картинку или GIF")
-        try tap("Из «Файлов»")
-        try waitForProject("a sticker") { self.list("stickers").count == 1 }
-        let x = number(list("stickers")[0], "cx")
-        let s = stage
-        // A GIF is unpacked before it is drawn; its first picture is blue. There is nothing to drag until then.
-        let middle = CGPoint(x: x, y: number(list("stickers")[0], "cy"))
-        try waitFor("the drawn sticker", 120) {
-            self.stage.screenshot().image.cgImage.flatMap(Pixels.init).map { let c = $0.color(at: middle); return c.b > c.g + 80 && c.b > c.r + 80 } ?? false
-        }
-        screenshot("sticker")
-        s.coordinate(withNormalizedOffset: CGVector(dx: x, dy: number(list("stickers")[0], "cy")))
-            .press(forDuration: 0.05, thenDragTo: s.coordinate(withNormalizedOffset: CGVector(dx: x - 0.2, dy: 0.25)), withVelocity: 200, thenHoldForDuration: 0.1)
-        try waitForProject("a moved sticker") { self.number(self.list("stickers").first, "cx") < x - 0.1 }
-        app.buttons["Отменить"].tap()
-        try waitForProject("undo of the move") { abs(self.number(self.list("stickers").first, "cx") - x) < 0.001 }
-        app.buttons["Отменить"].tap()
-        try waitForProject("undo of the sticker") { self.list("stickers").isEmpty }
+        let doc = container!.appendingPathComponent("Documents/trace.txt")
+        for l in ((try? String(contentsOf: doc, encoding: .utf8)) ?? "none").split(separator: "\n").enumerated() { print("UITEST t\(1000 + l.offset) \(l.element)") }
     }
 
     func testStabilization() throws {

@@ -395,7 +395,7 @@ class AppTestCase: XCTestCase {
     // MARK: What is saved
 
     /// Folder of the app's data. The simulator keeps it next to that of the test runner.
-    private var container: URL? {
+    var container: URL? {
         let all = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
         let folders = (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: nil)) ?? []
         return folders.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Documents/Media").path) }
