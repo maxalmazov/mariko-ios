@@ -319,8 +319,10 @@ final class EditingTests: AppTestCase {
         let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Надпись: Привет'")).firstMatch
         try waitFor("the title on the video") { title.exists }
         film("a-pinch-out") { title.pinch(withScale: 2.5, velocity: 0.6) }
-        film("b-pinch-in") { title.pinch(withScale: 0.4, velocity: -0.4) }
+        film("b-pinch-in") { stage.pinch(withScale: 0.4, velocity: -0.4) }
+        screenshot("after-b")
         film("c-stage") { stage.pinch(withScale: 2, velocity: 0.5) }
+        screenshot("after-c")
         try tap("Вид")
         let s = app.sliders.matching(NSPredicate(format: "label == 'Масштаб'")).firstMatch
         try waitFor("slider", 10) { s.exists }

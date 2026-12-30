@@ -158,12 +158,23 @@ jobs:
           xcrun simctl addmedia "$UDID" ui-media/second.mp4 || true
           sleep 60
           pip3 install -q --break-system-packages pillow opencv-python-headless || pip3 install -q pillow opencv-python-headless
-          ( for n in a-pinch-out b-pinch-in c-stage d-slider; do
-              until [ -e screens/$n.start ]; do sleep 0.3; [ ! -e screens/over ] || exit; done
-              xcrun simctl io "$UDID" recordVideo --codec h264 --force films-$n.mp4 & r=$!
-              until [ -e screens/$n.stop ]; do sleep 0.3; [ ! -e screens/over ] || break; done
-              kill -INT $r; wait $r || true
-            done ) > film.log 2>&1 &
+          cat > film.py <<'PY'
+          import os, signal, subprocess, sys, time
+          for n in ["a-pinch-out", "b-pinch-in", "c-stage", "d-slider"]:
+              def until(kind):
+                  while not os.path.exists(f"screens/{n}.{kind}"):
+                      if os.path.exists("screens/over"): return False
+                      time.sleep(0.2)
+                  return True
+              if not until("start"): break
+              p = subprocess.Popen(["xcrun", "simctl", "io", sys.argv[1], "recordVideo", "--codec", "h264", "--force", f"films-{n}.mp4"], restore_signals=True,
+                                   preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+              until("stop")
+              p.send_signal(signal.SIGINT)
+              try: p.wait(60)
+              except Exception: p.kill()
+          PY
+          python3 film.py "$UDID" > film.log 2>&1 &
           run_tests() {
             # The start can also hang for hours.
             ( sleep 900; grep -q "^Test Case" ui.log || pkill -x xcodebuild ) &
