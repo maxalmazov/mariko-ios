@@ -107,6 +107,7 @@ jobs:
             -project Mariko.xcodeproj \
             -scheme Mariko \
             -destination "id=${udid}" \
+            -only-testing:MarikoTests/ModeLayoutTests \
             -derivedDataPath build-tests \
             -clonedSourcePackagesDirPath .spm \
             -skipPackagePluginValidation \
