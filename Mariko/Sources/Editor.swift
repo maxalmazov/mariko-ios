@@ -116,6 +116,7 @@ final class Editor: ObservableObject {
     /// The object two fingers hold on the main screen. Its own gesture for one finger waits meanwhile.
     var pinched: LayerRef?
     var isPinchBegun = false
+    var lastPinch = Date.distantPast
     /// The object chosen in "Arrange".
     @Published var arranged: LayerRef?
     /// Points per second of the timeline: kept while the timeline is not on the screen.

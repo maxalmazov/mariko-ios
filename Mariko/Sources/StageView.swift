@@ -47,7 +47,7 @@ struct StageView: View {
                     ZStack {
                         PlayerLayerView(player: ed.player)
                             .contentShape(Rectangle())
-                            .onTapGesture { ed.togglePlay() }
+                            .onTapGesture { if !ed.isTapOfAPinch { ed.togglePlay() } }
                             .onLongPressGesture(minimumDuration: 0.2) {
                                 ed.isComparing = ed.adjust?.withoutEffect(ed.project, at: ed.selectedClipIndex) != nil
                             } onPressingChanged: { pressing in
@@ -81,7 +81,9 @@ struct StageView: View {
                     .clipShape(RoundedRectangle(cornerRadius: ed.focus == nil ? 26 : 0))
                     .overlay(alignment: .bottomTrailing) {
                         if ed.panel != nil && ed.focus == nil && ed.work == nil {
-                            PictureButton(icon: "ic_expand", label: localized("Arrange")) { ed.open(.arrange) }
+                            PictureButton(icon: "ic_expand", label: localized("Arrange")) {
+                                if !ed.isTapOfAPinch { ed.open(.arrange) }
+                            }
                                 .fadesWhileHeld()
                                 .accessibilityHint(localized("Shows the whole picture large, to move things on it."))
                                 .accessibilityIdentifier("stage.expand")

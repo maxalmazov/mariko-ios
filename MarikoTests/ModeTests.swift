@@ -406,7 +406,7 @@ private final class EditorScreen {
         guard let cg = image.cgImage, let pixels = PixelColors(cg) else { return 0 }
         var white = 0
         for y in 0..<100 {
-            for x in 0..<100 where pixels.color(at: CGPoint(x: (Double(x) + 0.5) / 100, y: (Double(y) + 0.5) / 100)) & 0xFFFFFF > 0xE0E0E0 { white += 1 }
+            for x in 0..<100 where pixels.color(at: CGPoint(x: (Double(x) + 0.5) / 100, y: (Double(y) + 0.5) / 100), radius: 0) & 0xFFFFFF > 0xE0E0E0 { white += 1 }
         }
         return Double(white) / 10_000
     }

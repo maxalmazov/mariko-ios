@@ -1,3 +1,4 @@
+import Combine
 import CoreGraphics
 import Foundation
 import Testing
@@ -61,6 +62,51 @@ struct FingerPairTests {
         #expect(between(CGPoint(x: 10, y: 190), CGPoint(x: 190, y: 190), nil) == nil)
         // The selected one is not on the screen now.
         #expect(between(CGPoint(x: 60, y: 300), CGPoint(x: 140, y: 300), .subtitle) == .window(0))
+    }
+}
+
+@Suite("A pinch on the main screen", .serialized)
+@MainActor
+struct PinchTests {
+    private func editor() -> (Editor, UUID) {
+        let ed = Editor()
+        ed.project = TestMedia.project(file: "a.mp4", duration: 8)
+        ed.project.titles = [TextTitle(RichText("Hi"), start: 0, end: 6)]
+        let id = ed.project.titles[0].id
+        ed.openLayer(.title(id))
+        return (ed, id)
+    }
+
+    @Test func itIsToldFromItsBeginningAndIsNotATap() {
+        let (ed, id) = editor(), size = CGSize(width: 300, height: 500)
+        var told: [String] = []
+        let listener = ed.layerTouches.sink { touch in
+            guard touch.layer == .title(id) else { return }
+            switch touch.phase {
+            case .pinch(let m, _): told.append(String(format: "%.1f", m ?? 0))
+            case .end: told.append("end")
+            default: told.append("other")
+            }
+        }
+        defer { listener.cancel() }
+        #expect(ed.startPinch(CGPoint(x: 100, y: 400), CGPoint(x: 200, y: 400), on: size, scale: 2) && ed.pinched == .title(id))
+        #expect(told.isEmpty && !ed.isTapOfAPinch)
+        var pair = FingerPair(CGPoint(x: 100, y: 400), CGPoint(x: 200, y: 400))
+        pair.move(CGPoint(x: 50, y: 400), CGPoint(x: 250, y: 400))
+        ed.movePinch(pair)
+        #expect(ed.isTapOfAPinch)
+        ed.endPinch()
+        ed.endPinch()
+        #expect(told == ["1.0", "2.0", "end"] && ed.pinched == nil && ed.isTapOfAPinch)
+    }
+
+    @Test func theModesHaveTheirOwnFingers() {
+        let (ed, _) = editor()
+        ed.open(.arrange)
+        #expect(!ed.startPinch(CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 100), on: CGSize(width: 300, height: 500), scale: 2))
+        ed.closeFocus(.keep)
+        ed.isPanelExpanded = true
+        #expect(!ed.startPinch(CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 100), on: CGSize(width: 300, height: 500), scale: 2), "The panel lies over the video")
     }
 }
 

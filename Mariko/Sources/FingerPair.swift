@@ -195,9 +195,13 @@ extension Editor {
     func endPinch() {
         guard let layer = pinched else { return }
         pinched = nil
+        if isPinchBegun { lastPinch = Date() }
         isPinchBegun = false
         layerTouches.send(LayerTouch(layer: layer, phase: .end))
     }
+
+    /// A finger of a pinch that is lifted over a button or the video is not a tap on it.
+    var isTapOfAPinch: Bool { isPinchBegun || Date().timeIntervalSince(lastPinch) < 0.4 }
 
     /// Shows an object at another zoom while a slider is held. It is saved, as one step, by `endZoom`.
     func zoom(_ layer: LayerRef, to scale: Double) { layerTouches.send(LayerTouch(layer: layer, phase: .zoom(scale))) }
