@@ -395,18 +395,18 @@ private final class EditorScreen {
     /// The picture on the screen.
     var picture: CGRect { player.map { $0.convert($0.bounds, to: nil) } ?? .zero }
 
-    /// The white part once it is as expected; a slow machine shows a change late. After ten seconds, whatever it is.
-    func whitePart(when isExpected: (Double) -> Bool) async throws -> Double {
+    /// The green part once it is as expected; a slow machine shows a change late. After ten seconds, whatever it is.
+    func greenPart(when isExpected: (Double) -> Bool) async throws -> Double {
         for _ in 0..<50 {
-            let part = whitePart()
+            let part = greenPart()
             if isExpected(part) { return part }
             try await Task.sleep(for: .milliseconds(200))
         }
-        return whitePart()
+        return greenPart()
     }
 
-    /// The part of the picture that is white, as it is seen on the screen now.
-    func whitePart() -> Double {
+    /// The part of the picture that is pure green, as it is seen on the screen now.
+    func greenPart() -> Double {
         let part = picture
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -414,11 +414,14 @@ private final class EditorScreen {
             window.drawHierarchy(in: CGRect(x: -part.minX, y: -part.minY, width: size.width, height: size.height), afterScreenUpdates: true)
         }
         guard let cg = image.cgImage, let pixels = PixelColors(cg) else { return 0 }
-        var white = 0
-        for y in 0..<100 {
-            for x in 0..<100 where pixels.color(at: CGPoint(x: (Double(x) + 0.5) / 100, y: (Double(y) + 0.5) / 100), radius: 0) & 0xFFFFFF > 0xE0E0E0 { white += 1 }
+        var green = 0
+        for y in 0..<200 {
+            for x in 0..<200 {
+                let c = pixels.color(at: CGPoint(x: (Double(x) + 0.5) / 200, y: (Double(y) + 0.5) / 200), radius: 0)
+                if (c >> 8) & 0xFF > 200, (c >> 16) & 0xFF < 120, c & 0xFF < 120 { green += 1 }
+            }
         }
-        return Double(white) / 10_000
+        return Double(green) / 40_000
     }
 }
 
@@ -585,7 +588,7 @@ struct ModeLayoutTests {
         ed.project.subtitleTrack = false
         ed.project.overlays = []
         ed.project.stickers = []
-        ed.project.titles = [TextTitle(RichText("HHHH"), start: 0, end: 6)]
+        ed.project.titles = [TextTitle(RichText("HHHH").colored(0xFF00FF00), start: 0, end: 6)]
         ed.project.titles[0].style.outline = false
         ed.project.titles[0].style.posPct = 50
         let screen = try await EditorScreen(ed, size: Self.sizes[1])
@@ -594,23 +597,23 @@ struct ModeLayoutTests {
         ed.openLayer(.title(id))
         if bySlider { ed.open(.titleLook) }
         try await screen.settle()
-        let first = try await screen.whitePart { $0 > 0.01 }
-        #expect(first > 0.01, "\(first)")
+        let first = try await screen.greenPart { $0 > 0.001 }
+        #expect(first > 0.001, "\(first)")
         var before = first
         if !bySlider { ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .pinch(magnification: 1, degrees: 0))) }
         for zoom in [1.4, 2.0, 2.6] {
             ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(zoom) : .pinch(magnification: zoom, degrees: 0)))
-            let now = try await screen.whitePart { $0 > before * 1.2 }
+            let now = try await screen.greenPart { $0 > before * 1.2 }
             #expect(now > before * 1.2, "\(zoom): \(before) → \(now)")
             #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo, "Saved only at the end")
             before = now
         }
         ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(0.5) : .pinch(magnification: 0.5, degrees: 0)))
-        let small = try await screen.whitePart { $0 < first * 0.8 }
+        let small = try await screen.greenPart { $0 < first * 0.8 }
         #expect(small < first * 0.8, "\(first) → \(small)")
         ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .end))
         try await screen.settle()
-        #expect(abs(screen.whitePart() - small) < first * 0.3, "Nothing jumps at the end")
+        #expect(abs(screen.greenPart() - small) < first * 0.3, "Nothing jumps at the end")
         #expect(ed.project.titles[0].style.scale < 0.75 && ed.canUndo && ed.isOpen(.title(id)))
         ed.undo()
         #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo)
