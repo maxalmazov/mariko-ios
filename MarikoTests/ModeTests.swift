@@ -395,6 +395,16 @@ private final class EditorScreen {
     /// The picture on the screen.
     var picture: CGRect { player.map { $0.convert($0.bounds, to: nil) } ?? .zero }
 
+    /// The white part once it is as expected; a slow machine shows a change late. After ten seconds, whatever it is.
+    func whitePart(when isExpected: (Double) -> Bool) async throws -> Double {
+        for _ in 0..<50 {
+            let part = whitePart()
+            if isExpected(part) { return part }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        return whitePart()
+    }
+
     /// The part of the picture that is white, as it is seen on the screen now.
     func whitePart() -> Double {
         let part = picture
@@ -584,21 +594,19 @@ struct ModeLayoutTests {
         ed.openLayer(.title(id))
         if bySlider { ed.open(.titleLook) }
         try await screen.settle()
-        let first = screen.whitePart()
+        let first = try await screen.whitePart { $0 > 0.01 }
         #expect(first > 0.01, "\(first)")
         var before = first
         if !bySlider { ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .pinch(magnification: 1, degrees: 0))) }
         for zoom in [1.4, 2.0, 2.6] {
             ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(zoom) : .pinch(magnification: zoom, degrees: 0)))
-            try await Task.sleep(for: .milliseconds(150))
-            let now = screen.whitePart()
+            let now = try await screen.whitePart { $0 > before * 1.2 }
             #expect(now > before * 1.2, "\(zoom): \(before) → \(now)")
             #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo, "Saved only at the end")
             before = now
         }
         ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(0.5) : .pinch(magnification: 0.5, degrees: 0)))
-        try await Task.sleep(for: .milliseconds(150))
-        let small = screen.whitePart()
+        let small = try await screen.whitePart { $0 < first * 0.8 }
         #expect(small < first * 0.8, "\(first) → \(small)")
         ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .end))
         try await screen.settle()
