@@ -112,6 +112,12 @@ extension TextTitle {
 
     /// The largest zoom on a frame of `canvas` pixels.
     func maxScale(canvas: CGSize) -> Double { rich?.maxScale(canvas: canvas) ?? SubtitleRenderer.maxScale(text, style: style, canvas: canvas) }
+
+    /// The largest zoom fingers and the slider give; a title that is larger already keeps its size.
+    func usefulScale(canvas: CGSize) -> Double {
+        let largest = maxScale(canvas: canvas)
+        return max(rich?.usefulScale(canvas: canvas) ?? largest, min(largest, style.scale))
+    }
 }
 
 /// Appearance and disappearance of titles; the same numbers drive preview and export.
@@ -144,10 +150,14 @@ enum TitleAnimation {
 /// Title pictures, made by the subtitle renderer and kept for a few titles and sizes.
 enum TitleImages {
     static let capacity = 24
+    /// Large texts take tens of megabytes each.
+    static let memoryLimit = 96 << 20
 
     private struct State {
         var items: [String: SubtitleRenderer.Result] = [:]
         var order: [String] = []
+
+        var memory: Int { items.values.reduce(0) { $0 + $1.image.bytesPerRow * $1.image.height } }
     }
 
     /// `uncheckedState`: results hold immutable CGImages; the dictionary is only touched under the lock.
@@ -168,8 +178,10 @@ enum TitleImages {
         s.posPct = 0
         s.rotDeg = 0
         guard let data = try? keyEncoder.encode(s) else { return nil }
-        let rich = title.rich.flatMap { try? keyEncoder.encode($0) }
-        return "\(title.text.hashValue)|\(rich?.hashValue ?? 0)|\(data.hashValue)|\(Int(canvas.width))x\(Int(canvas.height))"
+        // The whole data, never its `hashValue`: that of `Data` looks only at the first 80 bytes, and the zoom stands after them. Titles
+        // of 125 % and 137 % had one key, and the text was shown in the size of another one until the number got a digit more or less.
+        let rich = title.rich.flatMap { try? keyEncoder.encode($0) } ?? Data()
+        return "\(Int(canvas.width))x\(Int(canvas.height))|\(String(decoding: data, as: UTF8.self))|\(String(decoding: rich, as: UTF8.self))|\(title.text)"
     }
 
     /// The cached picture placed by the title's own position and rotation (as the renderer places it).
@@ -202,7 +214,7 @@ enum TitleImages {
                 s.items[k] = r
                 s.order.removeAll { $0 == k }
                 s.order.append(k)
-                while s.order.count > capacity { s.items.removeValue(forKey: s.order.removeFirst()) }
+                while s.order.count > capacity || s.order.count > 1 && s.memory > memoryLimit { s.items.removeValue(forKey: s.order.removeFirst()) }
             }
         }
         return placed(r, title, canvas)
@@ -390,13 +402,14 @@ struct TitleOverlay: View {
         }
         .frame(width: size.width, height: size.height)
         .onChange(of: touching) { _, now in
-            if !now { commit() }
+            if !now, ed.pinched == nil { commit() }
         }
         .onReceive(ed.layerTouches) { touch in
             guard case .title(let id) = touch.layer, let title = ed.project.titles.first(where: { $0.id == id }) else { return }
             switch touch.phase {
             case .move(let d): move(title, by: d)
             case .pinch(let magnification, let degrees): resize(title, magnification, degrees)
+            case .zoom(let scale): zoom(title, to: scale)
             case .end: commit()
             }
         }
@@ -406,9 +419,9 @@ struct TitleOverlay: View {
     private func titleView(_ title: TextTitle, at t: Double) -> some View {
         let canvas = CGSize(width: size.width * scale, height: size.height * scale)
         let editing = editedID == title.id
-        // While fingers are on it: the picture from before, enlarged on the screen; with keys there is one picture for all sizes.
+        // While fingers are on it: the picture from before, stretched on the screen; with keys there is one picture for all sizes.
         if let r = TitleImages.posed(title, at: t - title.start, canvas: canvas, pose: editing ? live : nil,
-                                     drawnScale: editing && title.keys.isEmpty ? taken?.scale : nil) {
+                                     drawnScale: editing && title.keys.isEmpty ? drawnZoom : nil) {
             let look = editing ? TitleAnimation.Look() : ed.look(of: title, at: t)
             let selected = ed.focus == nil ? ed.isOpen(.title(title.id)) || editing : ed.arranged == .title(title.id)
             // A motion can hide the title too; the selected one stays in sight while it is edited.
@@ -430,7 +443,7 @@ struct TitleOverlay: View {
                 .contentShape(Rectangle())
                 // Before its animation has shown it, a title must not catch the finger meant for a sticker under it.
                 .allowsHitTesting(alpha > 0.05 || ed.isOpen(.title(title.id)) || editing)
-                .gesture(drag(title).simultaneously(with: resize(title)).updating($touching) { _, state, _ in state = true })
+                .gesture(drag(title).updating($touching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
                     // The selected title is opened for writing by one more tap.
@@ -450,15 +463,17 @@ struct TitleOverlay: View {
 
     /// Gestures only select the title: the panel opens on a tap. Opening it mid-drag would resize the preview
     /// under the finger and make the title jump.
-    private func begin(_ title: TextTitle) {
+    private func begin(_ title: TextTitle, byHand: Bool = true) {
         guard editedID != title.id || taken == nil else { return }
         ed.pause()
-        ed.setMoving(true, .title(title.id))
+        if byHand { ed.setMoving(true, .title(title.id)) }
         editedID = title.id
-        maxZoom = title.maxScale(canvas: CGSize(width: size.width * scale, height: size.height * scale))
+        let canvas = CGSize(width: size.width * scale, height: size.height * scale)
+        maxZoom = title.usefulScale(canvas: canvas)
         var state = title.motionState(at: ed.pos - title.start)
         // The picture is drawn at most at the largest zoom, so the gesture starts from there.
-        state.scale = min(state.scale, maxZoom)
+        state.scale = min(state.scale, title.maxScale(canvas: canvas))
+        maxZoom = max(maxZoom, state.scale)
         taken = state
         live = state
         way = FingerWay()
@@ -468,7 +483,7 @@ struct TitleOverlay: View {
         // Global coordinates: the title moves with the finger, so its own coordinates would shift under it.
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
-                if twoFingers { lockedDrag = v.startLocation }
+                if ed.pinched != nil { lockedDrag = v.startLocation }
                 guard lockedDrag != v.startLocation else { return }
                 move(title, by: v.translation)
             }
@@ -482,11 +497,16 @@ struct TitleOverlay: View {
         live?.cy = LiveTransform.position(from: taken.cy * 100, moved: Double(d.height), length: Double(size.height)) / 100
     }
 
-    /// Pinch and turn as one gesture, so lifting the turn does not restart the resize.
-    private func resize(_ title: TextTitle) -> some Gesture {
-        pinchAndTurn { resize(title, $0, $1) } onEnded: {
-            if twoFingers { commit() }
-        }
+    /// The zoom of the picture that is stretched while the title is being changed.
+    private var drawnZoom: Double? {
+        guard let taken, let live else { return nil }
+        return min(maxZoom, LiveTransform.drawnZoom(from: taken.scale, now: live.scale))
+    }
+
+    /// The slider is held: the title is drawn from `live`, as under fingers, and saved when the slider is let go.
+    private func zoom(_ title: TextTitle, to scale: Double) {
+        begin(title, byHand: false)
+        live?.scale = min(maxZoom, scale)
     }
 
     private func resize(_ title: TextTitle, _ magnification: Double?, _ degrees: Double?) {
@@ -570,12 +590,12 @@ struct TitleLookControls: View {
             let t = ed.project.titles[i]
             VStack(alignment: .leading, spacing: 8) {
                 // Enlarges the text as a whole, like two fingers on the video. The slider ends where the text does not get larger.
-                let largest = max(0.3, t.maxScale(canvas: ed.fitCanvas)), state = t.motionState(at: ed.pos - t.start)
+                let largest = max(0.3, t.usefulScale(canvas: ed.fitCanvas)), state = t.motionState(at: ed.pos - t.start)
                 FineSliderRow(title: localized("Scale"), range: 20...(largest * 100), step: 1, value: min(state.scale, largest) * 100,
-                              format: { TimeFmt.decimal($0, places: 0) + "%" },
-                              onBegin: { ed.pushUndo() },
-                              onChange: { setScale($0, undo: false) },
-                              onStep: { setScale($0, undo: true) })
+                              format: { TimeFmt.decimal($0, places: 0) + "%" }, isGeometric: true,
+                              onChange: { ed.zoom(.title(t.id), to: $0 / 100) },
+                              onStep: { setScale($0) },
+                              onEnd: { ed.endZoom(.title(t.id)) })
                 MText(localized("Text color"), size: TextSize.secondary, color: Theme.text2)
                 colorRow(selected: t.color, label: localized("Text color")) { c in ed.updateTitle { $0.setColor(c) } }
                 Chip(label: localized("Outline"), selected: t.style.outline) { ed.updateTitle { $0.style.outline.toggle() } }
@@ -593,8 +613,8 @@ struct TitleLookControls: View {
         }
     }
 
-    private func setScale(_ percent: Double, undo: Bool) {
-        ed.updateTitle(undo: undo) { t in
+    private func setScale(_ percent: Double) {
+        ed.updateTitle { t in
             let at = ed.pos - t.start
             var state = t.motionState(at: at)
             state.scale = percent / 100

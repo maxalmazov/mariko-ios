@@ -358,7 +358,10 @@ struct TouchSurface: View {
     @State private var last: Touch?
     @State private var isDragging = false
     @State private var isPinching = false
+    @State private var isPinchTold = false
     @State private var isEnlarging = false
+    /// Where the finger that is down now started.
+    @State private var lastStart: CGPoint?
     /// Where the finger started that does nothing any more, since a second one joined it.
     @State private var lockedStart: CGPoint?
     @State private var zoomStart: (zoom: ViewZoom, anchor: CGPoint, translation: CGSize)?
@@ -368,8 +371,12 @@ struct TouchSurface: View {
             let area = geo.size
             Color.white.opacity(0.001)
                 .contentShape(Rectangle())
-                .gesture(drag(area).simultaneously(with: pinch(area)).updating($isTouching) { _, state, _ in state = true })
-                .onChange(of: isTouching) { _, now in if !now { finish() } }
+                .gesture(drag(area).updating($isTouching) { _, state, _ in state = true })
+                .onChange(of: isTouching) { _, now in if !now, !isPinching, !isEnlarging { finish() } }
+                .onTwoFingers { _, _ in
+                    beginPinch()
+                    return true
+                } move: { pinch($0, area) } end: { endPinch() }
         }
     }
 
@@ -379,6 +386,7 @@ struct TouchSurface: View {
                 func middle(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - area.width / 2, y: p.y - area.height / 2) }
                 let touch = Touch(start: middle(v.startLocation), location: middle(v.location), translation: v.translation)
                 last = touch
+                lastStart = v.startLocation
                 if isPinching || isEnlarging { lockedStart = v.startLocation }
                 guard lockedStart != v.startLocation else { return }
                 if !isDragging, hypot(v.translation.width, v.translation.height) < slop { return }
@@ -387,45 +395,50 @@ struct TouchSurface: View {
             }
     }
 
-    private func pinch(_ area: CGSize) -> some Gesture {
-        pinchAndTurn { magnification, degrees in
-            if !isPinching && !isEnlarging {
-                if isDragging { onEnd(true); isDragging = false }
-                if zoomsView() {
-                    isEnlarging = true
-                    zoomStart = (zoom, last?.location ?? .zero, last?.translation ?? .zero)
-                } else {
-                    isPinching = true
-                }
-            }
-            if isPinching {
-                onPinch(magnification, degrees)
-            } else if let zoomStart {
-                let moved = last.map { CGSize(width: $0.translation.width - zoomStart.translation.width, height: $0.translation.height - zoomStart.translation.height) }
-                zoom = zoomStart.zoom.changed(by: magnification ?? 1, around: zoomStart.anchor, moved: moved ?? .zero, picture: picture, area: area)
-            }
-        } onEnded: {
-            if isPinching { onEnd(true) }
-            isPinching = false
-            isEnlarging = false
-            zoomStart = nil
+    private func beginPinch() {
+        if isDragging { onEnd(true); isDragging = false }
+        lockedStart = lastStart
+        if zoomsView() {
+            isEnlarging = true
+            zoomStart = (zoom, last?.location ?? .zero, last?.translation ?? .zero)
+        } else {
+            isPinching = true
         }
     }
 
+    private func pinch(_ pair: FingerPair, _ area: CGSize) {
+        if isPinching {
+            // The first change is told from its beginning.
+            if !isPinchTold { onPinch(1, 0) }
+            isPinchTold = true
+            onPinch(pair.magnification, pair.degrees)
+        } else if let zoomStart {
+            let moved = last.map { CGSize(width: $0.translation.width - zoomStart.translation.width, height: $0.translation.height - zoomStart.translation.height) }
+            zoom = zoomStart.zoom.changed(by: pair.magnification, around: zoomStart.anchor, moved: moved ?? .zero, picture: picture, area: area)
+        }
+    }
+
+    private func endPinch() {
+        if isPinchTold { onEnd(true) }
+        isPinching = false
+        isPinchTold = false
+        isEnlarging = false
+        zoomStart = nil
+        if !isTouching { finish() }
+    }
+
+    /// The last finger is lifted.
     private func finish() {
-        let wasPinch = isPinching || isEnlarging || lockedStart != nil
-        if isPinching || isDragging {
+        if isDragging {
             onEnd(true)
-        } else if !wasPinch, let last {
+        } else if lockedStart == nil, let last {
             onTap(last.location)
             onEnd(false)
         }
         last = nil
+        lastStart = nil
         isDragging = false
-        isPinching = false
-        isEnlarging = false
         lockedStart = nil
-        zoomStart = nil
     }
 }
 

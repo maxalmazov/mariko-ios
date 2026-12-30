@@ -394,6 +394,35 @@ private final class EditorScreen {
 
     /// The picture on the screen.
     var picture: CGRect { player.map { $0.convert($0.bounds, to: nil) } ?? .zero }
+
+    /// The green part once it is as expected; a slow machine shows a change late. After ten seconds, whatever it is.
+    func greenPart(when isExpected: (Double) -> Bool) async throws -> Double {
+        for _ in 0..<50 {
+            let part = greenPart()
+            if isExpected(part) { return part }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        return greenPart()
+    }
+
+    /// The part of the picture that is pure green, as it is seen on the screen now.
+    func greenPart() -> Double {
+        let part = picture
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: part.size, format: format).image { _ in
+            window.drawHierarchy(in: CGRect(x: -part.minX, y: -part.minY, width: size.width, height: size.height), afterScreenUpdates: true)
+        }
+        guard let cg = image.cgImage, let pixels = PixelColors(cg) else { return 0 }
+        var green = 0
+        for y in 0..<200 {
+            for x in 0..<200 {
+                let c = pixels.color(at: CGPoint(x: (Double(x) + 0.5) / 200, y: (Double(y) + 0.5) / 200), radius: 0)
+                if (c >> 8) & 0xFF > 200, (c >> 16) & 0xFF < 120, c & 0xFF < 120 { green += 1 }
+            }
+        }
+        return Double(green) / 40_000
+    }
 }
 
 @Suite("The size of the video in every mode", .serialized)
@@ -550,6 +579,47 @@ struct ModeLayoutTests {
         #expect(abs(ed.project.titles[0].style.scale - 1.8) < 0.011, "\(ed.project.titles[0].style.scale)")
         ed.undo()
         #expect(abs(ed.project.titles[0].style.scale - 1.5) < 0.001)
+    }
+
+    /// The text grows and shrinks on the screen while the slider or the fingers are still held, and is saved once, at the end.
+    @Test(arguments: [false, true]) func aTextIsSeenChangingUnderTheFingers(bySlider: Bool) async throws {
+        let ed = fullEditor()
+        ed.project.burn = false
+        ed.project.subtitleTrack = false
+        ed.project.overlays = []
+        ed.project.stickers = []
+        ed.project.titles = [TextTitle(RichText("HHHH").colored(0xFF00FF00), start: 0, end: 6)]
+        ed.project.titles[0].style.outline = false
+        ed.project.titles[0].style.posPct = 50
+        let screen = try await EditorScreen(ed, size: Self.sizes[1])
+        defer { screen.close() }
+        let id = ed.project.titles[0].id
+        ed.openLayer(.title(id))
+        if bySlider { ed.open(.titleLook) }
+        try await screen.settle()
+        let first = try await screen.greenPart { $0 > 0.001 }
+        #expect(first > 0.001, "\(first)")
+        var before = first
+        if !bySlider { ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .pinch(magnification: 1, degrees: 0))) }
+        for zoom in [1.4, 2.0, 2.6] {
+            ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(zoom) : .pinch(magnification: zoom, degrees: 0)))
+            let now = try await screen.greenPart { $0 > before * 1.2 }
+            #expect(now > before * 1.2, "\(zoom): \(before) → \(now)")
+            #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo, "Saved only at the end")
+            before = now
+        }
+        ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(0.5) : .pinch(magnification: 0.5, degrees: 0)))
+        let small = try await screen.greenPart { $0 < first * 0.8 }
+        #expect(small < first * 0.8, "\(first) → \(small)")
+        ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .end))
+        try await screen.settle()
+        let last = screen.greenPart()
+        #expect(abs(last - small) < first * 0.3, "Nothing jumps at the end: \(small) → \(last)")
+        #expect(ed.project.titles[0].style.scale < 0.75 && ed.canUndo && ed.isOpen(.title(id)))
+        ed.undo()
+        #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo)
+        let undone = try await screen.greenPart { abs($0 - first) < first * 0.3 }
+        #expect(abs(undone - first) < first * 0.3, "\(first) → \(undone)")
     }
 
     @Test func titlesAndSubtitlesMoveInArrangeToo() async throws {
