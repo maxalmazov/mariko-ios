@@ -30,6 +30,7 @@ struct PlayerLayerView: UIViewRepresentable {
 struct StageView: View {
     @ObservedObject var ed: Editor
     let onPickVideo: () -> Void
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         GeometryReader { geo in
@@ -99,6 +100,10 @@ struct StageView: View {
                 }
             }
             .frame(width: avail.width, height: avail.height)
+            .onTwoFingers { a, b in
+                func onPicture(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - (avail.width - fit.width) / 2, y: p.y - (avail.height - fit.height) / 2) }
+                return ed.startPinch(onPicture(a), onPicture(b), on: fit, scale: scale)
+            } move: { ed.movePinch($0) } end: { ed.endPinch() }
             .overlay(alignment: .topTrailing) {
                 if ed.focus != nil && ed.viewZoom.isEnlarged { ViewZoomChip { withAnimation(ModeMotion.change) { ed.viewZoom = ViewZoom() } } }
             }
@@ -149,8 +154,8 @@ struct OverlayHandles: View {
                 .frame(width: w, height: h)
                 .rotationEffect(.degrees(st.rot))
                 .contentShape(Rectangle())
-                .gesture(drag(i).simultaneously(with: pinch(i)).simultaneously(with: turn(i)).updating($isTouching) { _, state, _ in state = true })
-                .onChange(of: isTouching) { _, now in if !now { finish() } }
+                .gesture(drag(i).updating($isTouching) { _, state, _ in state = true })
+                .onChange(of: isTouching) { _, now in if !now, ed.pinched == nil { finish() } }
                 .onTapGesture {
                     ed.pause()
                     ed.selectOnVideo(.window(i))
@@ -164,6 +169,7 @@ struct OverlayHandles: View {
                     case .pinch(let magnification, let degrees):
                         if let magnification { resize(w, by: magnification) }
                         if let degrees { turn(w, by: degrees) }
+                    case .zoom: break
                     case .end: finish()
                     }
                 }
@@ -224,20 +230,9 @@ struct OverlayHandles: View {
         }
     }
 
-    // The end of all three is `isTouching`: ending one of them while the others go on would take the window again in the middle.
     private func drag(_ i: Int) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .onChanged { move(i, by: $0.translation) }
-    }
-
-    private func pinch(_ i: Int) -> some Gesture {
-        MagnifyGesture()
-            .onChanged { resize(i, by: Double($0.magnification)) }
-    }
-
-    private func turn(_ i: Int) -> some Gesture {
-        RotateGesture()
-            .onChanged { turn(i, by: $0.rotation.degrees) }
+            .onChanged { if ed.pinched == nil { move(i, by: $0.translation) } }
     }
 }
 
@@ -319,7 +314,7 @@ struct SubtitleOverlay: View {
                     // A larger touch area, so the second finger lands on the subtitle too.
                     .padding(24)
                     .contentShape(Rectangle())
-                    .gesture(dragGesture.simultaneously(with: resizeGesture).updating($touching) { _, state, _ in state = true })
+                    .gesture(dragGesture.updating($touching) { _, state, _ in state = true })
                     .onTapGesture {
                         ed.pause()
                         if ed.panel != .style { ed.selectOnVideo(.subtitle) }
@@ -329,13 +324,14 @@ struct SubtitleOverlay: View {
         }
         .frame(width: size.width, height: size.height)
         .onChange(of: touching) { _, now in
-            if !now { commit() }
+            if !now, ed.pinched == nil { commit() }
         }
         .onReceive(ed.layerTouches) { touch in
             guard touch.layer == .subtitle else { return }
             switch touch.phase {
             case .move(let d): move(by: d)
             case .pinch(let magnification, let degrees): resize(magnification, degrees)
+            case .zoom(let scale): zoom(to: scale)
             case .end: commit()
             }
         }
@@ -357,7 +353,7 @@ struct SubtitleOverlay: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { v in
-                if twoFingers { lockedDrag = v.startLocation }
+                if ed.pinched != nil { lockedDrag = v.startLocation }
                 guard lockedDrag != v.startLocation else { return }
                 move(by: v.translation)
             }
@@ -375,11 +371,17 @@ struct SubtitleOverlay: View {
                    LiveTransform.position(from: s.y, moved: Double(d.height), length: Double(size.height)))
     }
 
-    /// Pinch and turn as one gesture, so ending one of them does not restart the other.
-    private var resizeGesture: some Gesture {
-        pinchAndTurn { resize($0, $1) } onEnded: {
-            if twoFingers { commit() }
-        }
+    private func beginZoom() {
+        guard zoomStart == nil else { return }
+        let current = ed.shownSubtitle
+        zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
+        zoomStart = min(ed.style.scale, zoomMax)
+    }
+
+    private func zoom(to scale: Double) {
+        ed.pause()
+        beginZoom()
+        liveZoom = min(scale, zoomMax)
     }
 
     private func resize(_ magnification: Double?, _ degrees: Double?) {
@@ -389,11 +391,7 @@ struct SubtitleOverlay: View {
             twoFingers = true
         }
         if let magnification {
-            if zoomStart == nil {
-                let current = ed.shownSubtitle
-                zoomMax = SubtitleRenderer.maxScale(current?.text ?? "", style: ed.style, canvas: canvas, marks: current?.marks ?? [])
-                zoomStart = min(ed.style.scale, zoomMax)
-            }
+            beginZoom()
             liveZoom = LiveTransform.zoom(from: zoomStart ?? 1, magnification: way.magnified(magnification), upTo: zoomMax)
         }
         if let degrees {

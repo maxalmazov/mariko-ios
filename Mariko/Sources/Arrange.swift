@@ -15,6 +15,8 @@ struct LayerTouch {
         /// How far the finger is from where it started, in points of the picture.
         case move(CGSize)
         case pinch(magnification: Double?, degrees: Double?)
+        /// A zoom from a slider, for texts.
+        case zoom(Double)
         case end
     }
 

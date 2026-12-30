@@ -746,6 +746,8 @@ struct FineSliderRow: View {
     var step: Double = 0.1
     let value: Double
     var format: (Double) -> String = { TimeFmt.decimal($0) }
+    /// Equal ways of the finger multiply the value equally: for zooms, where half and double are equally far from 100 %.
+    var isGeometric = false
     /// Before the first change of a slider move (for one undo step).
     var onBegin: () -> Void = {}
     /// Every change, live.
@@ -771,8 +773,8 @@ struct FineSliderRow: View {
             }
             HStack(spacing: 4) {
                 stepButton(-1)
-                Slider(value: Binding(get: { moving ? live : value }, set: { v in
-                    let r = Self.snapped(v, step: step, in: range)
+                Slider(value: Binding(get: { onTrack(moving ? live : value) }, set: { v in
+                    let r = Self.snapped(isGeometric ? exp(v) : v, step: step, in: range)
                     if !moving {
                         // The slider can repeat its value after the finger has left.
                         guard abs(r - value) >= step / 2 else { return }
@@ -784,7 +786,7 @@ struct FineSliderRow: View {
                         live = r
                         onChange(r)
                     }
-                }), in: range) { editing in
+                }), in: onTrack(range.lowerBound)...onTrack(range.upperBound)) { editing in
                     guard editing else { return end() }
                     guard TouchWatch.isTouching else { return }
                     isHeld = true
@@ -800,6 +802,9 @@ struct FineSliderRow: View {
         .staysBrightWhile(isHeld)
         .whenReleased(live) { end() }
     }
+
+    /// Where a value is on the slider.
+    private func onTrack(_ value: Double) -> Double { isGeometric ? log(max(0.001, min(range.upperBound, max(range.lowerBound, value)))) : value }
 
     private func end() {
         if isHeld {

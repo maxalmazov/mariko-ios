@@ -25,6 +25,13 @@ enum LiveTransform {
         return (z * 100).rounded() / 100
     }
 
+    /// The zoom at which a text is drawn while it is being resized from `start` and is seen at `now`: the picture is only stretched on
+    /// the screen, and drawn again, twice as large, before that can be seen.
+    static func drawnZoom(from start: Double, now: Double) -> Double {
+        let start = max(0.05, start), steps = (log2(max(0.05, now) / start / 1.5)).rounded(.up)
+        return start * pow(2, max(0, steps))
+    }
+
     /// The angle after turning by `turn` degrees: within -180...180, whole degrees, snapped to straight near 0.
     static func angle(from start: Double, turn: Double) -> Double {
         var r = (start + turn).truncatingRemainder(dividingBy: 360)

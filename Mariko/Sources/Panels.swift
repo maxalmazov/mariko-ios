@@ -569,10 +569,11 @@ struct StylePanel: View {
                       onEnd: { ed.endStyleAdjustment() })
         // Scale enlarges the laid-out subtitle without changing its line breaks, like two fingers on the video.
         FineSliderRow(title: localized("Scale"), range: 20...800, step: 1, value: ed.style.scale * 100,
-                      format: { TimeFmt.decimal($0, places: 0) + "%" },
-                      onChange: { v in ed.adjustStyle { $0.scale = v / 100 } },
+                      format: { TimeFmt.decimal($0, places: 0) + "%" }, isGeometric: true,
+                      // Hidden subtitles have nothing to show the zoom on.
+                      onChange: { v in if ed.shownSubtitle == nil { ed.adjustStyle { $0.scale = v / 100 } } else { ed.zoom(.subtitle, to: v / 100) } },
                       onStep: { v in ed.changeStyle { $0.scale = v / 100 } },
-                      onEnd: { ed.endStyleAdjustment() })
+                      onEnd: { if ed.shownSubtitle == nil { ed.endStyleAdjustment() } else { ed.endZoom(.subtitle) } })
     }
 
     @ViewBuilder private var color: some View {

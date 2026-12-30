@@ -311,16 +311,26 @@ final class EditingTests: AppTestCase {
         let before = number(list("titles")[0]["style"] as? [String: Any], "scale")
         let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Надпись: Привет'")).firstMatch
         try waitFor("the title on the video") { title.exists }
+        func size() -> Double { number(list("titles").first?["style"] as? [String: Any], "scale") }
         title.pinch(withScale: 1.6, velocity: 0.8)
-        try waitForProject("a larger title") {
-            let now = self.number(self.list("titles").first?["style"] as? [String: Any], "scale")
-            // The fingers of the simulator start very close together: by the reports of the system they open up to 3.3 times,
-            // whatever is asked for. Applied twice, that would be 8, the limit.
-            return now > before * 1.2 && now < before * 3.5
-        }
+        // The fingers of the simulator start very close together and open further than is asked for.
+        try waitForProject("a larger title") { size() > before * 1.2 && size() < before * 3.5 }
         screenshot("title-larger")
         app.buttons["Отменить"].tap()
-        try waitForProject("undo of the pinch") { abs(self.number(self.list("titles").first?["style"] as? [String: Any], "scale") - before) < 0.001 }
+        try waitForProject("undo of the pinch") { abs(size() - before) < 0.001 }
+        // The fingers are around the text, not on it: the selected title is meant all the same.
+        stage.pinch(withScale: 0.5, velocity: -0.8)
+        try waitForProject("a smaller title") { size() < before * 0.85 && size() > before * 0.25 }
+        screenshot("title-smaller")
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the second pinch") { abs(size() - before) < 0.001 }
+        try tap("Вид")
+        try setSlider("Масштаб", to: 0.9)
+        try waitForProject("a larger title by the slider") { size() > before * 1.5 }
+        screenshot("title-slider")
+        app.buttons["panel.back"].tap()
+        app.buttons["Отменить"].tap()
+        try waitForProject("undo of the slider") { size() < before * 1.5 }
         try addLayer("Стикер")
         try tap("Мои / GIF")
         try tap("Добавить картинку или GIF")

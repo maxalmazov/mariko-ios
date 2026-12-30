@@ -394,6 +394,22 @@ private final class EditorScreen {
 
     /// The picture on the screen.
     var picture: CGRect { player.map { $0.convert($0.bounds, to: nil) } ?? .zero }
+
+    /// The part of the picture that is white, as it is seen on the screen now.
+    func whitePart() -> Double {
+        let part = picture
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: part.size, format: format).image { _ in
+            window.drawHierarchy(in: CGRect(x: -part.minX, y: -part.minY, width: size.width, height: size.height), afterScreenUpdates: true)
+        }
+        guard let cg = image.cgImage, let pixels = PixelColors(cg) else { return 0 }
+        var white = 0
+        for y in 0..<100 {
+            for x in 0..<100 where pixels.color(at: CGPoint(x: (Double(x) + 0.5) / 100, y: (Double(y) + 0.5) / 100)) & 0xFFFFFF > 0xE0E0E0 { white += 1 }
+        }
+        return Double(white) / 10_000
+    }
 }
 
 @Suite("The size of the video in every mode", .serialized)
@@ -550,6 +566,46 @@ struct ModeLayoutTests {
         #expect(abs(ed.project.titles[0].style.scale - 1.8) < 0.011, "\(ed.project.titles[0].style.scale)")
         ed.undo()
         #expect(abs(ed.project.titles[0].style.scale - 1.5) < 0.001)
+    }
+
+    /// The text grows and shrinks on the screen while the slider or the fingers are still held, and is saved once, at the end.
+    @Test(arguments: [false, true]) func aTextIsSeenChangingUnderTheFingers(bySlider: Bool) async throws {
+        let ed = fullEditor()
+        ed.project.burn = false
+        ed.project.subtitleTrack = false
+        ed.project.overlays = []
+        ed.project.stickers = []
+        ed.project.titles = [TextTitle(RichText("HHHH"), start: 0, end: 6)]
+        ed.project.titles[0].style.outline = false
+        ed.project.titles[0].style.posPct = 50
+        let screen = try await EditorScreen(ed, size: Self.sizes[1])
+        defer { screen.close() }
+        let id = ed.project.titles[0].id
+        ed.openLayer(.title(id))
+        if bySlider { ed.open(.titleLook) }
+        try await screen.settle()
+        let first = screen.whitePart()
+        #expect(first > 0.01, "\(first)")
+        var before = first
+        if !bySlider { ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .pinch(magnification: 1, degrees: 0))) }
+        for zoom in [1.4, 2.0, 2.6] {
+            ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(zoom) : .pinch(magnification: zoom, degrees: 0)))
+            try await Task.sleep(for: .milliseconds(150))
+            let now = screen.whitePart()
+            #expect(now > before * 1.2, "\(zoom): \(before) → \(now)")
+            #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo, "Saved only at the end")
+            before = now
+        }
+        ed.layerTouches.send(LayerTouch(layer: .title(id), phase: bySlider ? .zoom(0.5) : .pinch(magnification: 0.5, degrees: 0)))
+        try await Task.sleep(for: .milliseconds(150))
+        let small = screen.whitePart()
+        #expect(small < first * 0.8, "\(first) → \(small)")
+        ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .end))
+        try await screen.settle()
+        #expect(abs(screen.whitePart() - small) < first * 0.3, "Nothing jumps at the end")
+        #expect(ed.project.titles[0].style.scale < 0.75 && ed.canUndo && ed.isOpen(.title(id)))
+        ed.undo()
+        #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo)
     }
 
     @Test func titlesAndSubtitlesMoveInArrangeToo() async throws {

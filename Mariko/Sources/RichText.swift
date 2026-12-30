@@ -1,13 +1,14 @@
 import CoreGraphics
 import UIKit
+import os
 
 /// The text of a title as it was written: its own line breaks and lists, and a look of every piece of it.
 ///
 /// It is laid out once, on a sheet of a fixed width, the same in the window where it is typed and on the video. The video only
 /// enlarges the sheet, so the lines never change with the size, the format of the video or the phone.
-struct RichText: Codable, Equatable {
+struct RichText: Codable, Hashable {
     /// How a piece of the text looks. Sizes are in points of the sheet.
-    struct Look: Codable, Equatable {
+    struct Look: Codable, Hashable {
         var family = "asset:Montserrat-ExtraBold"
         var size: Double = 32
         var isBold = false
@@ -39,7 +40,7 @@ struct RichText: Codable, Equatable {
         }
     }
 
-    struct Run: Codable, Equatable {
+    struct Run: Codable, Hashable {
         var text: String
         var look: Look
     }
@@ -184,7 +185,28 @@ extension RichText {
     static func unit(_ canvas: CGSize) -> CGFloat { min(canvas.width, canvas.height) * 0.9 / width }
 
     /// The largest zoom: the block stays within twice the longer side of the frame, which keeps its picture reasonable.
-    func maxScale(canvas: CGSize) -> Double { Self.maxScale(of: blockSize(Sheet(attributed).used), canvas: canvas) }
+    func maxScale(canvas: CGSize) -> Double { Self.maxScale(of: block, canvas: canvas) }
+
+    /// The largest zoom fingers and the slider give: the text is up to one and a half times as wide or as high as the frame. A larger one
+    /// is only letters cut off by the frame.
+    func usefulScale(canvas: CGSize) -> Double {
+        let block = block, k = Self.unit(canvas)
+        guard block.width > 0, block.height > 0, k > 0 else { return 1 }
+        return min(maxScale(canvas: canvas), max(0.4, Double(min(canvas.width / block.width, canvas.height / block.height) * 1.5 / k)))
+    }
+
+    /// The size of the block. Asked for on every step of a gesture, so the last ones are kept.
+    private var block: CGSize {
+        if let known = Self.blocks.withLock({ $0[self] }) { return known }
+        let size = blockSize(Sheet(attributed).used)
+        Self.blocks.withLock {
+            if $0.count >= 32 { $0.removeAll() }
+            $0[self] = size
+        }
+        return size
+    }
+
+    private static let blocks = OSAllocatedUnfairLock(initialState: [RichText: CGSize]())
 
     private static func maxScale(of block: CGSize, canvas: CGSize) -> Double {
         let largest = max(block.width, block.height) * unit(canvas)
@@ -205,7 +227,9 @@ extension RichText {
         let k = Self.unit(canvas) * CGFloat(min(s.scale, Self.maxScale(of: block, canvas: canvas)))
         let size = CGSize(width: max(2, ceil(block.width * k)), height: max(2, ceil(block.height * k)))
         guard let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                                  // The order the screen uses: a picture in another one is converted every time it is shown anew.
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         // The origin of text is at the top.
         ctx.translateBy(x: 0, y: size.height)
         ctx.scaleBy(x: k, y: -k)

@@ -113,6 +113,9 @@ final class Editor: ObservableObject {
     @Published var pages = FocusPages()
     /// Fingers of "Arrange", for the views of the objects.
     let layerTouches = PassthroughSubject<LayerTouch, Never>()
+    /// The object two fingers hold on the main screen. Its own gesture for one finger waits meanwhile.
+    var pinched: LayerRef?
+    var isPinchBegun = false
     /// The object chosen in "Arrange".
     @Published var arranged: LayerRef?
     /// Points per second of the timeline: kept while the timeline is not on the screen.

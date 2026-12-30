@@ -1,0 +1,97 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import Mariko
+
+@Suite("Two fingers on the video")
+@MainActor
+struct FingerPairTests {
+    private func opened(from start: CGFloat, to end: CGFloat) -> [Double] {
+        var pair = FingerPair(CGPoint(x: 100 - start / 2, y: 50), CGPoint(x: 100 + start / 2, y: 50)), out: [Double] = []
+        for k in 1...20 {
+            let d = start + (end - start) * CGFloat(k) / 20
+            pair.move(CGPoint(x: 100 - d / 2, y: 50), CGPoint(x: 100 + d / 2, y: 50))
+            out.append(pair.magnification)
+        }
+        #expect(pair.degrees == 0)
+        return out
+    }
+
+    @Test func theSizeFollowsTheDistance() throws {
+        #expect(abs(try #require(opened(from: 100, to: 200).last) - 2) < 0.001)
+        #expect(abs(try #require(opened(from: 200, to: 100).last) - 0.5) < 0.001)
+    }
+
+    /// Five points between the fingers must not make a text forty times as large.
+    @Test func fingersThatStartCloseDoNotJump() throws {
+        let sizes = opened(from: 5, to: 125)
+        #expect(abs(try #require(sizes.last) - 3) < 0.001)
+        #expect(zip([1] + sizes, sizes).allSatisfy { $1 > $0 && $1 - $0 < 0.2 })
+    }
+
+    @Test func aSmallTurnIsNotMeant() {
+        var pair = FingerPair(CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0))
+        func turn(_ degrees: Double) { pair.move(.zero, CGPoint(x: 100 * cos(degrees * .pi / 180), y: 100 * sin(degrees * .pi / 180))) }
+        turn(5)
+        #expect(pair.degrees == 0)
+        turn(-6)
+        #expect(pair.degrees == 0)
+        for d in stride(from: 0.0, through: 98, by: 7) { turn(d) }
+        #expect(abs(pair.degrees - 90) < 0.01, "\(pair.degrees)")
+        // Over the half circle, without a leap back.
+        for d in stride(from: 98.0, through: 208, by: 10) { turn(d) }
+        #expect(abs(pair.degrees - 200) < 0.01, "\(pair.degrees)")
+        #expect(abs(pair.magnification - 1) < 0.001)
+    }
+
+    @Test func theSelectedObjectIsMeant() {
+        let text = LayerRef.title(UUID())
+        func at(_ layer: LayerRef, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> PlacedLayer {
+            PlacedLayer(layer: layer, center: CGPoint(x: x, y: y), size: CGSize(width: w, height: h), rotation: 0)
+        }
+        let placed = [at(.window(0), 100, 300, 180, 100), at(text, 100, 100, 60, 20)]
+        func between(_ a: CGPoint, _ b: CGPoint, _ selected: LayerRef?) -> LayerRef? { Editor.layer(between: a, b, selected: selected, placed: placed) }
+        // Around a small text and nowhere near it.
+        #expect(between(CGPoint(x: 100, y: 20), CGPoint(x: 100, y: 180), text) == text)
+        #expect(between(CGPoint(x: 10, y: 190), CGPoint(x: 190, y: 190), text) == text)
+        // Both fingers on another object.
+        #expect(between(CGPoint(x: 60, y: 300), CGPoint(x: 140, y: 300), text) == .window(0))
+        // Nothing is selected: what is between the fingers.
+        #expect(between(CGPoint(x: 20, y: 100), CGPoint(x: 180, y: 100), nil) == text)
+        #expect(between(CGPoint(x: 10, y: 190), CGPoint(x: 190, y: 190), nil) == nil)
+        // The selected one is not on the screen now.
+        #expect(between(CGPoint(x: 60, y: 300), CGPoint(x: 140, y: 300), .subtitle) == .window(0))
+    }
+}
+
+@Suite("Zoom of a text")
+struct TextZoomTests {
+    @Test func theZoomEndsWhereTheTextLeavesTheFrame() throws {
+        for canvas in [CGSize(width: 1080, height: 1920), CGSize(width: 1920, height: 1080)] {
+            for text in ["Привет", "A", "Several lines\nof a text\nof a title", Array(repeating: "line", count: 40).joined(separator: "\n")] {
+                let t = RichText(text), most = t.usefulScale(canvas: canvas)
+                #expect(most <= t.maxScale(canvas: canvas) && most > 0.2)
+                var s = TextTitle.defaultStyle
+                s.scale = most
+                let size = try #require(t.render(style: s, canvas: canvas)).size
+                #expect(size.width <= canvas.width * 1.51 && (size.height <= canvas.height * 1.51 || most == 0.4), "\(text) \(size)")
+            }
+        }
+        // A title from before that is larger stays as it is.
+        var old = TextTitle(RichText("Привет"), start: 0, end: 3)
+        old.style.scale = old.maxScale(canvas: CGSize(width: 1080, height: 1920))
+        #expect(old.usefulScale(canvas: CGSize(width: 1080, height: 1920)) == old.style.scale)
+    }
+
+    /// The picture is drawn again a few times, not on every step, and is never seen stretched much.
+    @Test func aGestureDrawsFewPictures() {
+        var drawn = Set<Double>()
+        for k in 0...400 {
+            let now = 0.2 * pow(20, Double(k) / 400), zoom = LiveTransform.drawnZoom(from: 0.2, now: now)
+            drawn.insert(zoom)
+            #expect(now / zoom <= 1.5001)
+        }
+        #expect(drawn.count <= 5)
+        #expect(LiveTransform.drawnZoom(from: 2, now: 0.3) == 2, "A smaller text needs no new picture")
+    }
+}

@@ -324,7 +324,7 @@ struct StickerOverlay: View {
         .frame(width: size.width, height: size.height)
         .id(gifsReady)
         .onReceive(NotificationCenter.default.publisher(for: GifStore.notificationName).receive(on: RunLoop.main)) { _ in gifsReady += 1 }
-        .onChange(of: isTouching) { _, now in if !now { finish() } }
+        .onChange(of: isTouching) { _, now in if !now, ed.pinched == nil { finish() } }
         .onReceive(ed.layerTouches) { touch in
             guard case .sticker(let id) = touch.layer, let i = ed.project.stickers.firstIndex(where: { $0.id == id }) else { return }
             let s = ed.project.stickers[i]
@@ -333,6 +333,7 @@ struct StickerOverlay: View {
             case .pinch(let magnification, let degrees):
                 if let magnification { resizeSticker(i, s, by: magnification) }
                 if let degrees { turnSticker(i, s, by: degrees) }
+            case .zoom: break
             case .end: finish()
             }
         }
@@ -360,8 +361,7 @@ struct StickerOverlay: View {
                 .opacity(st.alpha)
                 .rotationEffect(.degrees(st.rot + a.rot))
                 .contentShape(Rectangle())
-                .gesture(drag(i, s).simultaneously(with: pinchGesture(i, s)).simultaneously(with: rotateGesture(i, s))
-                    .updating($isTouching) { _, state, _ in state = true })
+                .gesture(drag(i, s).updating($isTouching) { _, state, _ in state = true })
                 .onTapGesture {
                     ed.pause()
                     ed.selectOnVideo(.sticker(s.id))
@@ -435,18 +435,9 @@ struct StickerOverlay: View {
     private func drag(_ i: Int, _ s: Sticker) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { v in
-                if pinch != nil || turn != nil { dragLocked = true }
+                if ed.pinched != nil || pinch != nil || turn != nil { dragLocked = true }
                 guard !dragLocked else { return }
                 moveSticker(i, s, by: v.translation)
             }
-    }
-
-    // The end of all three is `isTouching`: ending one of them while the others go on would take the sticker again in the middle.
-    private func pinchGesture(_ i: Int, _ s: Sticker) -> some Gesture {
-        MagnifyGesture().onChanged { resizeSticker(i, s, by: Double($0.magnification)) }
-    }
-
-    private func rotateGesture(_ i: Int, _ s: Sticker) -> some Gesture {
-        RotateGesture().onChanged { turnSticker(i, s, by: $0.rotation.degrees) }
     }
 }
