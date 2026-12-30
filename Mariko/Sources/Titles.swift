@@ -424,9 +424,10 @@ struct TitleOverlay: View {
             let selected = ed.focus == nil ? ed.isOpen(.title(title.id)) || editing : ed.arranged == .title(title.id)
             // A motion can hide the title too; the selected one stays in sight while it is edited.
             let alpha = look.alpha * (selected && !ed.playing ? max(0.35, r.alpha) : r.alpha)
-            Image(decorative: r.image, scale: scale)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5 / max(0.2, r.factor)))
-                .scaleEffect(look.scale * r.factor)
+            let stretch = CGFloat(r.factor * look.scale) / scale
+            DrawnPicture(image: r.image)
+                .frame(width: r.size.width * stretch, height: r.size.height * stretch)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
                 .rotationEffect(.degrees(r.rotation))
                 .opacity(alpha)
                 .overlay {

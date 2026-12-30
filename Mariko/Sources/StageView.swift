@@ -25,6 +25,28 @@ struct PlayerLayerView: UIViewRepresentable {
     }
 }
 
+/// A drawn text on the preview, stretched to the frame it is given.
+///
+/// An `Image` of SwiftUI goes on showing the picture from before when it gets one of another size, until something else changes on the
+/// screen: a text that was being resized stood still and then leapt. Here the picture is handed to the screen directly.
+struct DrawnPicture: UIViewRepresentable {
+    let image: CGImage
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        v.layer.contentsGravity = .resize
+        v.layer.contents = image
+        return v
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { view.layer.contents = image }
+
+    /// Any size: the frame around it says how large the text is.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
+}
+
 /// Preview: the video in the output frame plus the live subtitle that can be dragged,
 /// pinched (size) and rotated, like in stories.
 struct StageView: View {
@@ -306,8 +328,10 @@ struct SubtitleOverlay: View {
         let style = shownStyle
         ZStack {
             if let current, let r = picture(current, style: style) {
-                Image(decorative: r.image, scale: scale)
-                    .scaleEffect(liveZoom.map { $0 / max(0.01, zoomStart ?? 1) } ?? 1)
+                let stretch = CGFloat(liveZoom.map { $0 / max(0.01, zoomStart ?? 1) } ?? 1) / scale
+                DrawnPicture(image: r.image)
+                    .frame(width: r.size.width * stretch, height: r.size.height * stretch)
+                    .accessibilityHidden(true)
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(ed.arranged == .subtitle ? Theme.accent : .clear, lineWidth: 1.5))
                     .rotationEffect(.degrees(r.rotation))
                     .overlay(alignment: .top) {

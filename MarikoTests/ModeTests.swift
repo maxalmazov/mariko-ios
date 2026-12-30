@@ -613,10 +613,13 @@ struct ModeLayoutTests {
         #expect(small < first * 0.8, "\(first) → \(small)")
         ed.layerTouches.send(LayerTouch(layer: .title(id), phase: .end))
         try await screen.settle()
-        #expect(abs(screen.greenPart() - small) < first * 0.3, "Nothing jumps at the end")
+        let last = screen.greenPart()
+        #expect(abs(last - small) < first * 0.3, "Nothing jumps at the end: \(small) → \(last)")
         #expect(ed.project.titles[0].style.scale < 0.75 && ed.canUndo && ed.isOpen(.title(id)))
         ed.undo()
         #expect(ed.project.titles[0].style.scale == 1 && !ed.canUndo)
+        let undone = try await screen.greenPart { abs($0 - first) < first * 0.3 }
+        #expect(abs(undone - first) < first * 0.3, "\(first) → \(undone)")
     }
 
     @Test func titlesAndSubtitlesMoveInArrangeToo() async throws {

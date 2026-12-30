@@ -324,6 +324,7 @@ final class EditingTests: AppTestCase {
         screenshot("title-smaller")
         app.buttons["Отменить"].tap()
         try waitForProject("undo of the second pinch") { abs(size() - before) < 0.001 }
+        try tap("Другие действия")
         try tap("Вид")
         try setSlider("Масштаб", to: 0.9)
         try waitForProject("a larger title by the slider") { size() > before * 1.5 }
