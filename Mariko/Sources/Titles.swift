@@ -178,8 +178,10 @@ enum TitleImages {
         s.posPct = 0
         s.rotDeg = 0
         guard let data = try? keyEncoder.encode(s) else { return nil }
-        let rich = title.rich.flatMap { try? keyEncoder.encode($0) }
-        return "\(title.text.hashValue)|\(rich?.hashValue ?? 0)|\(data.hashValue)|\(Int(canvas.width))x\(Int(canvas.height))"
+        // The whole data, never its `hashValue`: that of `Data` looks only at the first 80 bytes, and the zoom stands after them. Titles
+        // of 125 % and 137 % had one key, and the text was shown in the size of another one until the number got a digit more or less.
+        let rich = title.rich.flatMap { try? keyEncoder.encode($0) } ?? Data()
+        return "\(Int(canvas.width))x\(Int(canvas.height))|\(String(decoding: data, as: UTF8.self))|\(String(decoding: rich, as: UTF8.self))|\(title.text)"
     }
 
     /// The cached picture placed by the title's own position and rotation (as the renderer places it).
@@ -424,10 +426,9 @@ struct TitleOverlay: View {
             let selected = ed.focus == nil ? ed.isOpen(.title(title.id)) || editing : ed.arranged == .title(title.id)
             // A motion can hide the title too; the selected one stays in sight while it is edited.
             let alpha = look.alpha * (selected && !ed.playing ? max(0.35, r.alpha) : r.alpha)
-            let stretch = CGFloat(r.factor * look.scale) / scale
-            DrawnPicture(image: r.image)
-                .frame(width: r.size.width * stretch, height: r.size.height * stretch)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5))
+            Image(decorative: r.image, scale: scale)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? Theme.accent : .clear, lineWidth: 1.5 / max(0.2, r.factor)))
+                .scaleEffect(look.scale * r.factor)
                 .rotationEffect(.degrees(r.rotation))
                 .opacity(alpha)
                 .overlay {

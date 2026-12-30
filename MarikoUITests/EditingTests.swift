@@ -329,7 +329,7 @@ final class EditingTests: AppTestCase {
         try setSlider("Масштаб", to: 0.9)
         try waitForProject("a larger title by the slider") { size() > before * 1.5 }
         screenshot("title-slider")
-        app.buttons["panel.back"].tap()
+        app.buttons["panel.done"].tap()
         app.buttons["Отменить"].tap()
         try waitForProject("undo of the slider") { size() < before * 1.5 }
         try addLayer("Стикер")

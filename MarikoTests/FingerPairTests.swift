@@ -129,6 +129,27 @@ struct TextZoomTests {
         #expect(old.usefulScale(canvas: CGSize(width: 1080, height: 1920)) == old.style.scale)
     }
 
+    /// Every size has its own picture, whatever is in the cache already.
+    @Test func aPictureOfAnotherSizeIsNeverShown() throws {
+        let canvas = CGSize(width: 300, height: 500)
+        for rich in [nil, RichText("Size \(UUID().uuidString.prefix(4))")] {
+            var t = TextTitle(text: rich?.text ?? "Old \(UUID().uuidString.prefix(4))", start: 0, end: 3)
+            t.rich = rich
+            t.style.scale = 1
+            let one = try #require(TitleImages.render(t, canvas: canvas)).size
+            for scale in [1.25, 1.37, 2, 0.5, 0.75, 1.25] {
+                t.style.scale = scale
+                let size = try #require(TitleImages.render(t, canvas: canvas)).size
+                #expect(abs(size.width / one.width - scale) < 0.03, "\(scale): \(one) → \(size)")
+            }
+        }
+        // The look of the letters far into the text.
+        var t = TextTitle(RichText(runs: [.init(text: "aaaaaaaaaaaa ", look: .init()), .init(text: "bbb", look: .init())]), start: 0, end: 3)
+        let before = try #require(TitleImages.render(t, canvas: canvas))
+        t.rich?.runs[1].look.size = 64
+        #expect(try #require(TitleImages.render(t, canvas: canvas)).image !== before.image)
+    }
+
     /// The picture is drawn again a few times, not on every step, and is never seen stretched much.
     @Test func aGestureDrawsFewPictures() {
         var drawn = Set<Double>()
